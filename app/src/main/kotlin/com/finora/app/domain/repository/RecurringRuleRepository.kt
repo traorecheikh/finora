@@ -1,0 +1,10 @@
+package com.finora.app.domain.repository
+
+import com.finora.app.domain.model.RecurringRule
+import kotlinx.coroutines.flow.Flow
+
+interface RecurringRuleRepository {
+    fun getAllRecurringRules(): Flow<List<RecurringRule>>
+    suspend fun insertRecurringRule(rule: RecurringRule)
+    suspend fun deleteRecurringRule(rule: RecurringRule)
+}

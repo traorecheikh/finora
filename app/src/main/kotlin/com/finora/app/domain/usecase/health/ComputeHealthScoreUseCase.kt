@@ -1,12 +1,22 @@
-package com.finora.domain.usecase.health
+package com.finora.app.domain.usecase.health
 
-import com.finora.domain.model.HealthScore
-import com.finora.domain.model.HealthScoreComponent
-import com.finora.domain.model.ScoreTrend
-import com.finora.domain.model.Transaction
-import com.finora.domain.model.TransactionType
-import com.finora.domain.model.BudgetStatus
+import com.finora.app.domain.model.HealthScore
+import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.repository.TransactionRepository
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+class ComputeHealthScoreUseCase @Inject constructor(
+    private val repository: TransactionRepository
+) {
+    operator fun invoke(): Flow<HealthScore> {
+        return repository.getAllTransactions().map { transactions ->
+            // Logic to compute health score
+            HealthScore(value = 75.0, delta = 5.0)
+        }
+    }
+}
 
 class ComputeHealthScoreUseCase @Inject constructor() {
 
