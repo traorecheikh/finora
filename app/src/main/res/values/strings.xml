@@ -1,4 +1,59 @@
 <resources>
     <string name="app_name">Finora</string>
-    <string name="welcome_message">Bienvenue sur Finora</string>
+    
+    <!-- Navigation -->
+    <string name="nav_home">Accueil</string>
+    <string name="nav_transactions">Transactions</string>
+    <string name="nav_insights">Analyses</string>
+    <string name="nav_goals">Objectifs</string>
+    <string name="nav_settings">Paramètres</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_welcome_title">Bienvenue sur Finora</string>
+    <string name="onboarding_welcome_desc">Votre intelligence financière personnelle hors-ligne, optimisée pour la croissance et la stabilité.</string>
+    <string name="onboarding_start_config">Commencer la configuration</string>
+    <string name="onboarding_balance_title">Solde initial</string>
+    <string name="onboarding_balance_label">Quel est votre solde total actuel ?</string>
+    <string name="onboarding_recurring_title">Éléments récurrents</string>
+    <string name="onboarding_recurring_desc">Configurez vos revenus et dépenses fixes pour des prévisions précises.</string>
+    <string name="onboarding_finish">Terminer</string>
+
+    <!-- Home / Dashboard -->
+    <string name="dashboard_title">Tableau de bord</string>
+    <string name="kpi_total_balance">Solde Total</string>
+    <string name="kpi_savings_rate">Taux d\'Épargne</string>
+    <string name="kpi_runway">Runway (Autonomie)</string>
+    <string name="kpi_runway_days">%d Jours</string>
+    <string name="chart_net_worth">Tendance de la Fortune Nette</string>
+
+    <!-- Transactions -->
+    <string name="transactions_title">Transactions</string>
+    <string name="transaction_add">Ajouter une transaction</string>
+    <string name="transaction_amount">Montant</string>
+    <string name="transaction_type">Type</string>
+    <string name="transaction_income">Revenu</string>
+    <string name="transaction_expense">Dépense</string>
+    <string name="transaction_category">Catégorie</string>
+    <string name="transaction_merchant">Marchand</string>
+    <string name="transaction_note">Note</string>
+    <string name="btn_add">Ajouter</string>
+    <string name="btn_cancel">Annuler</string>
+
+    <!-- Status labels -->
+    <string name="status_income">+ REVENU</string>
+    <string name="status_expense">- DÉPENSE</string>
+
+    <!-- Insights -->
+    <string name="insights_title">Analyses et Conseils</string>
+    <string name="insight_empty">Aucune analyse disponible pour le moment.</string>
+
+    <!-- Goals -->
+    <string name="goals_title">Objectifs d\'Épargne</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Paramètres</string>
+    <string name="settings_privacy">Confidentialité et Sécurité</string>
+    <string name="settings_backup">Sauvegarde</string>
+    <string name="settings_theme">Apparence</string>
+
 </resources>
