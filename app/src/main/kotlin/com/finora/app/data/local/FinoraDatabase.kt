@@ -2,6 +2,9 @@ package com.finora.app.data.local
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import com.finora.app.data.local.dao.BudgetDao
+import com.finora.app.data.local.dao.GoalDao
+import com.finora.app.data.local.dao.RecurringRuleDao
 import com.finora.app.data.local.dao.TransactionDao
 import com.finora.app.data.local.entities.*
 
@@ -18,4 +21,7 @@ import com.finora.app.data.local.entities.*
 )
 abstract class FinoraDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
+    abstract fun budgetDao(): BudgetDao
+    abstract fun goalDao(): GoalDao
+    abstract fun recurringRuleDao(): RecurringRuleDao
 }
