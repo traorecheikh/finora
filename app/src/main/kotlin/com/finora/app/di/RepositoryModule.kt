@@ -1,10 +1,12 @@
 package com.finora.app.di
 
 import com.finora.app.data.repository.BudgetRepositoryImpl
+import com.finora.app.data.repository.CategoryRepositoryImpl
 import com.finora.app.data.repository.GoalRepositoryImpl
 import com.finora.app.data.repository.RecurringRuleRepositoryImpl
 import com.finora.app.data.repository.TransactionRepositoryImpl
 import com.finora.app.domain.repository.BudgetRepository
+import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.GoalRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
@@ -41,4 +43,10 @@ abstract class RepositoryModule {
     abstract fun bindRecurringRuleRepository(
         impl: RecurringRuleRepositoryImpl
     ): RecurringRuleRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindCategoryRepository(
+        impl: CategoryRepositoryImpl
+    ): CategoryRepository
 }

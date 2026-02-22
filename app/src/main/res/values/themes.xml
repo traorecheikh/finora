@@ -2,7 +2,7 @@
     <style name="Theme.Finora" parent="android:Theme.Material.Light.NoActionBar" />
 
     <style name="Theme.Finora.Starter" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#FFFFFF</item>
+        <item name="windowSplashScreenBackground">#F8FAFC</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="postSplashScreenTheme">@style/Theme.Finora</item>
     </style>
