@@ -9,7 +9,7 @@ import javax.inject.Inject
 class DetectDuplicatesUseCase @Inject constructor(
     private val transactionRepository: TransactionRepository
 ) {
-    suspend fun invoke(newTransaction: Transaction, existingTransactions: List<Transaction>): Boolean {
+    suspend operator fun invoke(newTransaction: Transaction, existingTransactions: List<Transaction>): Boolean {
         return existingTransactions.any { existing ->
             Math.abs(existing.amountPositive - newTransaction.amountPositive) < 0.01 &&
             existing.type == newTransaction.type &&

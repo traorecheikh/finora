@@ -1,17 +1,17 @@
 package com.finora.app.data.local.dao
 
 import androidx.room.*
-import com.finora.app.data.local.entities.BudgetEntity
+import com.finora.app.domain.model.Budget
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface BudgetDao {
     @Query("SELECT * FROM budgets")
-    fun getAllBudgets(): Flow<List<BudgetEntity>>
+    fun getAllBudgets(): Flow<List<Budget>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertBudget(budget: BudgetEntity)
+    suspend fun insertBudget(budget: Budget)
 
     @Delete
-    suspend fun deleteBudget(budget: BudgetEntity)
+    suspend fun deleteBudget(budget: Budget)
 }

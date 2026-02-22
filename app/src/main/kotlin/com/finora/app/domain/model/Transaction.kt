@@ -1,13 +1,17 @@
 package com.finora.app.domain.model
 
-import kotlinx.serialization.Serializable
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
 
-enum class TransactionType {
-    INCOME, EXPENSE
-}
+enum class TransactionType { INCOME, EXPENSE }
 
+@Entity(
+    tableName = "transactions",
+    indices = [Index(value = ["recurringRuleId", "occurredAt"], unique = true)]
+)
 data class Transaction(
-    val id: Long = 0,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val occurredAt: Long,
     val amountPositive: Double,
     val type: TransactionType,

@@ -7,14 +7,15 @@ lifecycleRuntimeKtx     = "2.8.7"
 activityCompose         = "1.10.0"
 composeBom              = "2025.02.00"
 navigationCompose       = "2.8.7"
-hilt                    = "2.52"
+hilt                    = "2.56"
 hiltNavigationCompose   = "1.2.0"
 room                    = "2.7.0"
 datastore               = "1.1.2"
 workManager             = "2.10.1"
 coroutines              = "1.9.0"
 kotlinSerialization     = "1.8.0"
-biometric               = "1.2.0-alpha05"
+kotlinCsv               = "1.10.0"
+coil                    = "3.3.0"
 splashscreen            = "1.0.1"
 junit                   = "4.13.2"
 junitAndroid            = "1.2.1"
@@ -67,8 +68,9 @@ kotlinx-coroutines-android          = { group = "org.jetbrains.kotlinx",   name 
 # Serialization
 kotlinx-serialization-json          = { group = "org.jetbrains.kotlinx",   name = "kotlinx-serialization-json",     version.ref = "kotlinSerialization" }
 
-# Biometric
-androidx-biometric-ktx              = { group = "androidx.biometric",      name = "biometric-ktx",                  version.ref = "biometric" }
+# CSV
+kotlin-csv-jvm                      = { group = "com.github.doyaaaaaken",   name = "kotlin-csv-jvm",                  version.ref = "kotlinCsv" }
+coil-compose                        = { group = "io.coil-kt.coil3",         name = "coil-compose",                    version.ref = "coil" }
 
 # Testing
 junit                               = { group = "junit",                   name = "junit",                          version.ref = "junit" }

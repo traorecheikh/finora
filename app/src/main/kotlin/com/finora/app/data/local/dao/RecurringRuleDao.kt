@@ -1,20 +1,20 @@
 package com.finora.app.data.local.dao
 
 import androidx.room.*
-import com.finora.app.data.local.entities.RecurringRuleEntity
+import com.finora.app.domain.model.RecurringRule
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface RecurringRuleDao {
     @Query("SELECT * FROM recurring_rules")
-    fun getAllRules(): Flow<List<RecurringRuleEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertRule(rule: RecurringRuleEntity)
-
-    @Delete
-    suspend fun deleteRule(rule: RecurringRuleEntity)
+    fun getAllRules(): Flow<List<RecurringRule>>
 
     @Query("SELECT * FROM recurring_rules WHERE isActive = 1")
-    fun getActiveRules(): Flow<List<RecurringRuleEntity>>
+    fun getActiveRules(): Flow<List<RecurringRule>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRule(rule: RecurringRule)
+
+    @Delete
+    suspend fun deleteRule(rule: RecurringRule)
 }

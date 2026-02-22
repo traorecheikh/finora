@@ -13,7 +13,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class RootViewModel @Inject constructor(
-    preferenceManager: PreferenceManager,
+    private val preferenceManager: PreferenceManager,
     private val processRecurringRulesUseCase: ProcessRecurringRulesUseCase
 ) : ViewModel() {
 
@@ -24,12 +24,14 @@ class RootViewModel @Inject constructor(
             initialValue = null
         )
 
+    val isDarkMode: StateFlow<Boolean> = preferenceManager.isDarkMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     init {
         viewModelScope.launch {
             try {
                 processRecurringRulesUseCase.invoke()
             } catch (e: Exception) {
-                // Log error or handle silently for now
                 e.printStackTrace()
             }
         }
