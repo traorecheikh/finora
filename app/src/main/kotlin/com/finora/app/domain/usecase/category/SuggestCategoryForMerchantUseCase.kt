@@ -1,0 +1,155 @@
+package com.finora.app.domain.usecase.category
+
+import com.finora.app.domain.model.ConfidencePolicy
+import com.finora.app.domain.model.SuggestionAction
+import com.finora.app.domain.repository.MerchantCategoryLearningRepository
+import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
+import javax.inject.Inject
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+data class CategorySuggestion(
+    val categoryId: Long,
+    val confidencePercent: Int,
+    val action: SuggestionAction,
+    val observations: Int
+)
+
+class SuggestCategoryForMerchantUseCase @Inject constructor(
+    private val learningRepository: MerchantCategoryLearningRepository,
+    private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
+) {
+    suspend operator fun invoke(rawMerchant: String?): CategorySuggestion? {
+        val normalized = sanitizeMerchantUseCase(rawMerchant).normalizedKey ?: return null
+        if (normalized.length < 3) return null
+
+        val exact = learningRepository.getCandidatesForMerchant(normalized)
+        if (exact.isNotEmpty()) {
+            return buildSuggestion(exact, similarityFactor = 1.0)
+        }
+
+        val recentMerchants = learningRepository.getRecentMerchantUsage(limit = 120)
+            .map { (merchantKey, usageCount) ->
+                SimilarMerchant(
+                    merchantKey = merchantKey,
+                    similarity = merchantSimilarity(normalized, merchantKey),
+                    usageCount = usageCount
+                )
+            }
+            .filter { it.similarity >= 0.62 }
+            .sortedWith(compareByDescending<SimilarMerchant> { it.similarity }.thenByDescending { it.usageCount })
+            .take(5)
+
+        if (recentMerchants.isEmpty()) return null
+
+        val weightedByCategory = mutableMapOf<Long, Double>()
+        var weightedEvidence = 0.0
+        recentMerchants.forEach { similar ->
+            val candidates = learningRepository.getCandidatesForMerchant(similar.merchantKey)
+            candidates.forEach { candidate ->
+                val weight = candidate.usageCount.toDouble() * similar.similarity
+                weightedByCategory[candidate.categoryId] = (weightedByCategory[candidate.categoryId] ?: 0.0) + weight
+                weightedEvidence += weight
+            }
+        }
+
+        if (weightedByCategory.isEmpty()) return null
+        val topCategory = weightedByCategory.maxByOrNull { it.value } ?: return null
+        val observations = weightedEvidence.roundToInt().coerceAtLeast(1)
+        val topShare = (topCategory.value / weightedEvidence) * 100.0
+        val confidence = (topShare * evidenceFactor(observations) * averageSimilarity(recentMerchants)).roundToInt()
+            .coerceIn(0, 100)
+        val action = ConfidencePolicy.decide(confidence)
+        if (action == SuggestionAction.NO_GUESS) return null
+
+        return CategorySuggestion(
+            categoryId = topCategory.key,
+            confidencePercent = confidence,
+            action = action,
+            observations = observations
+        )
+    }
+
+    private fun buildSuggestion(
+        candidates: List<com.finora.app.domain.model.MerchantCategoryLearning>,
+        similarityFactor: Double
+    ): CategorySuggestion? {
+        val total = candidates.sumOf { it.usageCount }.coerceAtLeast(1)
+        val top = candidates.first()
+        val topShare = (top.usageCount.toDouble() / total.toDouble()) * 100.0
+        val confidence = (topShare * evidenceFactor(total) * similarityFactor).roundToInt().coerceIn(0, 100)
+        val action = ConfidencePolicy.decide(confidence)
+        if (action == SuggestionAction.NO_GUESS) return null
+        return CategorySuggestion(
+            categoryId = top.categoryId,
+            confidencePercent = confidence,
+            action = action,
+            observations = total
+        )
+    }
+
+    private fun evidenceFactor(total: Int): Double = when {
+        total <= 1 -> 0.35
+        total == 2 -> 0.55
+        total == 3 -> 0.70
+        total <= 5 -> 0.82
+        total <= 7 -> 0.90
+        else -> 1.0
+    }
+
+    private fun averageSimilarity(items: List<SimilarMerchant>): Double {
+        val weightedSum = items.sumOf { it.similarity * it.usageCount.toDouble() }
+        val totalWeight = items.sumOf { it.usageCount }.coerceAtLeast(1).toDouble()
+        return (weightedSum / totalWeight).coerceIn(0.55, 1.0)
+    }
+
+    private fun merchantSimilarity(a: String, b: String): Double {
+        if (a == b) return 1.0
+        val aTokens = a.split(" ").filter { it.isNotBlank() }.toSet()
+        val bTokens = b.split(" ").filter { it.isNotBlank() }.toSet()
+        val tokenScore = if (aTokens.isEmpty() || bTokens.isEmpty()) {
+            0.0
+        } else {
+            val inter = aTokens.intersect(bTokens).size.toDouble()
+            val union = aTokens.union(bTokens).size.toDouble().coerceAtLeast(1.0)
+            inter / union
+        }
+        val editScore = normalizedLevenshteinSimilarity(a, b)
+        return (tokenScore * 0.6 + editScore * 0.4).coerceIn(0.0, 1.0)
+    }
+
+    private fun normalizedLevenshteinSimilarity(a: String, b: String): Double {
+        val distance = levenshtein(a, b)
+        val maxLen = max(a.length, b.length).coerceAtLeast(1)
+        return 1.0 - (distance.toDouble() / maxLen.toDouble())
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]
+            dp[0] = i
+            for (j in 1..b.length) {
+                val temp = dp[j]
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[j] = minOf(
+                    dp[j] + 1,
+                    dp[j - 1] + 1,
+                    prev + cost
+                )
+                prev = temp
+            }
+        }
+        return dp[b.length]
+    }
+}
+
+private data class SimilarMerchant(
+    val merchantKey: String,
+    val similarity: Double,
+    val usageCount: Int
+)
