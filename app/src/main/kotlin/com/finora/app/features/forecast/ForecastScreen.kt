@@ -1,41 +1,40 @@
 package com.finora.app.features.forecast
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.domain.model.ConfidenceLevel
 import com.finora.app.domain.model.ForecastPoint
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.nativeCanvas
-import android.graphics.Paint
-import android.graphics.Typeface
 import com.finora.app.ui.theme.FinoraBlue
 import com.finora.app.ui.theme.FinoraGreen
 import com.finora.app.ui.theme.FinoraOrange
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,12 +44,23 @@ fun ForecastScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val formatter = DateTimeFormatter.ofPattern("dd MMM")
+    
+    // Animation State
+    val chartAnim = remember { Animatable(0f) }
+    LaunchedEffect(state.result) {
+        if (state.result != null) {
+            chartAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 1500, delayMillis = 300)
+            )
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Analyse de Liquidité", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
+                title = { Text("Projection 90 Jours", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
@@ -76,14 +86,15 @@ fun ForecastScreen(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // 1. Technical Chart Card
+            // 1. Technical Chart Card (Dematerialized)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(300.dp),
+                    .height(320.dp),
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(
@@ -92,19 +103,24 @@ fun ForecastScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("Projection 90 Jours", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Tendance", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             val highConfidenceRatio = result.points.count { it.confidence == ConfidenceLevel.HIGH }.toFloat() / result.points.size
                             val confidenceDisplay = "${"%.0f".format(highConfidenceRatio * 100)}%"
                             val confColor = if (highConfidenceRatio > 0.6f) FinoraGreen else FinoraOrange
-                            Text("Indice de Confiance: $confidenceDisplay", style = MaterialTheme.typography.bodySmall, color = confColor)
+                            
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.size(6.dp).background(confColor, CircleShape))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Confiance $confidenceDisplay", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
+                            }
                         }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .background(FinoraBlue.copy(alpha = 0.1f))
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text("LIVE", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            Text("EN DIRECT", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = FinoraBlue))
                         }
                     }
                     
@@ -112,6 +128,7 @@ fun ForecastScreen(
                     
                     ForecastChart(
                         points = result.points,
+                        animationProgress = chartAnim.value,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -132,14 +149,14 @@ fun ForecastScreen(
             if (result.isNegativeProjected) {
                 CrisisCard(
                     date = result.lowestPointDate?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) ?: "",
-                    deficit = kotlin.math.abs(result.lowestPoint?.projectedBalance ?: 0.0),
-                    monthlyIncome = state.currentBalance
+                    deficit = kotlin.math.abs(result.lowestPoint?.projectedBalance ?: 0L),
+                    monthlyIncome = state.monthlyIncome30d
                 )
             }
 
             // 3. Weekly Milestones
             Text(
-                "Points de Contrôle Hebdomadaires",
+                "Points de Contrôle",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -155,63 +172,69 @@ fun ForecastScreen(
 }
 
 @Composable
-fun ForecastChart(points: List<ForecastPoint>, modifier: Modifier = Modifier) {
+fun ForecastChart(
+    points: List<ForecastPoint>,
+    animationProgress: Float,
+    modifier: Modifier = Modifier
+) {
     if (points.isEmpty()) return
     
-    val maxBalance = points.maxOf { it.projectedBalance }.coerceAtLeast(100000.0)
-    val minBalance = points.minOf { it.projectedBalance }.coerceAtMost(0.0)
-    val range = maxBalance - minBalance
+    val maxBalance = points.maxOf { it.projectedBalance }.coerceAtLeast(100_000L)
+    val minBalance = points.minOf { it.projectedBalance }.coerceAtMost(0L)
+    val range = (maxBalance - minBalance).toDouble().coerceAtLeast(1.0)
     
     val lineColor = FinoraBlue
-    val areaColor = FinoraBlue.copy(alpha = 0.05f)
+    val areaBrush = Brush.verticalGradient(
+        colors = listOf(FinoraBlue.copy(alpha = 0.2f), Color.Transparent)
+    )
 
-    Canvas(modifier = modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
         val width = size.width
         val height = size.height
         
         val path = Path()
-        val bandPath = Path()
+        val areaPath = Path()
         
-        points.forEachIndexed { index, point ->
-            val bandWidth = when (point.confidence) {
-                ConfidenceLevel.HIGH -> 0.05f
-                ConfidenceLevel.MEDIUM -> 0.12f
-                ConfidenceLevel.LOW -> 0.20f
-            }
+        // Calculate how many points to draw based on animation progress
+        val pointsToDraw = (points.size * animationProgress).toInt().coerceAtLeast(1)
+        val visiblePoints = points.take(pointsToDraw)
+        
+        visiblePoints.forEachIndexed { index, point ->
             val x = (index.toFloat() / (points.size - 1)) * width
-            val yCenter = height - (((point.projectedBalance - minBalance) / range).toFloat() * height)
-            val yUpper = (yCenter - bandWidth * height).coerceAtLeast(0f)
-            val yLower = (yCenter + bandWidth * height).coerceAtMost(height)
+            val y = height - ((((point.projectedBalance - minBalance).toDouble() / range).toFloat()) * height)
 
             if (index == 0) {
-                path.moveTo(x, yCenter)
-                bandPath.moveTo(x, yUpper)
+                path.moveTo(x, y)
+                areaPath.moveTo(x, height) // Start from bottom
+                areaPath.lineTo(x, y)
             } else {
-                path.lineTo(x, yCenter)
-                bandPath.lineTo(x, yUpper)
+                // Bezier smoothing could be added here, but linear is fine for technical chart
+                path.lineTo(x, y)
+                areaPath.lineTo(x, y)
             }
             
-            if (index == points.size - 1) {
-                (points.size - 1 downTo 0).forEach { i2 ->
-                    val bw = when (points[i2].confidence) {
-                        ConfidenceLevel.HIGH -> 0.05f
-                        ConfidenceLevel.MEDIUM -> 0.12f
-                        ConfidenceLevel.LOW -> 0.20f
-                    }
-                    val x2 = (i2.toFloat() / (points.size - 1)) * width
-                    val yC2 = height - (((points[i2].projectedBalance - minBalance) / range).toFloat() * height)
-                    bandPath.lineTo(x2, (yC2 + bw * height).coerceAtMost(height))
-                }
-                bandPath.close()
+            if (index == visiblePoints.size - 1) {
+                areaPath.lineTo(x, height)
+                areaPath.close()
             }
         }
         
-        drawPath(bandPath, color = lineColor.copy(alpha = 0.08f))
-        drawPath(path, color = lineColor, style = Stroke(width = 3.dp.toPx()))
+        // Draw Area (Gradient)
+        drawPath(
+            path = areaPath,
+            brush = areaBrush
+        )
+        
+        // Draw Line
+        drawPath(
+            path = path,
+            color = lineColor,
+            style = Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        )
         
         // Draw Zero Line if applicable
-        if (minBalance < 0) {
-            val zeroY = height - (((0 - minBalance) / range).toFloat() * height)
+        if (minBalance < 0L) {
+            val zeroY = height - ((((0L - minBalance).toDouble() / range).toFloat()) * height)
             drawLine(
                 color = Color.Red.copy(alpha = 0.3f),
                 start = androidx.compose.ui.geometry.Offset(0f, zeroY),
@@ -224,11 +247,27 @@ fun ForecastChart(points: List<ForecastPoint>, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun CrisisCard(date: String, deficit: Double, monthlyIncome: Double) {
-    val cutPercent = if (monthlyIncome > 0) ((deficit / monthlyIncome) * 100).toInt().coerceIn(5, 50) else 15
+fun CrisisCard(date: String, deficit: Long, monthlyIncome: Long) {
+    val rawPercent = if (monthlyIncome > 0L) {
+        (deficit.toDouble() / monthlyIncome.toDouble()) * 100.0
+    } else {
+        0.0
+    }
+    val cutPercent = when {
+        deficit <= 0L -> 0
+        monthlyIncome <= 0L -> 10
+        rawPercent < 3.0 -> 3
+        else -> rawPercent.roundToInt().coerceIn(3, 40)
+    }
+    val recommendation = if (monthlyIncome > 0L) {
+        "Insolvabilité prévue le $date. Réduisez vos dépenses variables d'environ $cutPercent%."
+    } else {
+        "Insolvabilité prévue le $date. Sans revenu récent, réduisez vos dépenses et ajoutez une entrée de revenu."
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(16.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -238,7 +277,7 @@ fun CrisisCard(date: String, deficit: Double, monthlyIncome: Double) {
             Spacer(modifier = Modifier.width(16.dp))
             Column {
                 Text("ALERTE LIQUIDITÉ", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.error)
-                Text("Insolvabilité prévue le $date. Réduisez vos dépenses variables de ${cutPercent}% immédiatement.", style = MaterialTheme.typography.bodySmall)
+                Text(recommendation, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -246,23 +285,28 @@ fun CrisisCard(date: String, deficit: Double, monthlyIncome: Double) {
 
 @Composable
 fun SummaryCard(
-    currentBalance: Double,
+    currentBalance: Long,
     isNegativeProjected: Boolean,
-    lowestBalance: Double?,
+    lowestBalance: Long?,
     lowestDate: String?,
     divergenceDetected: Boolean,
     divergencePercent: Double
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Résumé de la projection", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Solde actuel", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     currentBalance.formatFcfa(),
                     fontWeight = FontWeight.SemiBold,
-                    color = if (currentBalance >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    color = if (currentBalance >= 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                 )
             }
             if (lowestBalance != null) {
@@ -271,7 +315,7 @@ fun SummaryCard(
                     Text(
                         lowestBalance.formatFcfa(),
                         fontWeight = FontWeight.SemiBold,
-                        color = if (lowestBalance >= 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+                        color = if (lowestBalance >= 0L) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -289,15 +333,11 @@ fun SummaryCard(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { /* TODO: recalibrate */ },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Recalibrer le modèle", style = MaterialTheme.typography.labelMedium)
-                }
+                Text(
+                    "Le modèle est automatiquement recalibré en mode conservateur.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -306,7 +346,7 @@ fun SummaryCard(
 @Composable
 fun WeeklyMilestoneItem(point: ForecastPoint, formatter: DateTimeFormatter) {
     val balanceColor = when {
-        point.projectedBalance < 0 -> MaterialTheme.colorScheme.error
+        point.projectedBalance < 0L -> MaterialTheme.colorScheme.error
         point.projectedBalance < 50_000 -> Color(0xFFF57F17) // Orange
         else -> MaterialTheme.colorScheme.primary
     }
@@ -327,7 +367,8 @@ fun WeeklyMilestoneItem(point: ForecastPoint, formatter: DateTimeFormatter) {
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()
     ) {

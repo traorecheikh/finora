@@ -8,13 +8,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.finora.app.data.local.dao.BudgetDao
 import com.finora.app.data.local.dao.CategoryDao
 import com.finora.app.data.local.dao.GoalDao
+import com.finora.app.data.local.dao.MerchantCategoryLearningDao
 import com.finora.app.data.local.dao.RecurringRuleDao
 import com.finora.app.data.local.dao.TransactionDao
+import com.finora.app.data.local.dao.TransactionTemplateDao
+import com.finora.app.data.local.dao.WaveSuggestionDao
 import com.finora.app.domain.model.Budget
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.Goal
+import com.finora.app.domain.model.MerchantCategoryLearning
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.TransactionTemplate
+import com.finora.app.domain.model.WaveSuggestion
 
 @Database(
     entities = [
@@ -22,9 +28,12 @@ import com.finora.app.domain.model.Transaction
         Category::class,
         RecurringRule::class,
         Budget::class,
-        Goal::class
+        Goal::class,
+        TransactionTemplate::class,
+        MerchantCategoryLearning::class,
+        WaveSuggestion::class
     ],
-    version = 3,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -34,6 +43,9 @@ abstract class FinoraDatabase : RoomDatabase() {
     abstract fun goalDao(): GoalDao
     abstract fun recurringRuleDao(): RecurringRuleDao
     abstract fun categoryDao(): CategoryDao
+    abstract fun transactionTemplateDao(): TransactionTemplateDao
+    abstract fun merchantCategoryLearningDao(): MerchantCategoryLearningDao
+    abstract fun waveSuggestionDao(): WaveSuggestionDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -60,6 +72,244 @@ abstract class FinoraDatabase : RoomDatabase() {
         // Entity/domain merge + TypeConverters added — no schema column changes.
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(database: SupportSQLiteDatabase) { }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS transactions_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        occurredAt INTEGER NOT NULL,
+                        amountPositive INTEGER NOT NULL,
+                        type TEXT NOT NULL,
+                        categoryId INTEGER NOT NULL,
+                        merchant TEXT,
+                        normalizedMerchant TEXT,
+                        note TEXT,
+                        recurringRuleId INTEGER,
+                        source TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    """
+                    INSERT INTO transactions_new (
+                        id, occurredAt, amountPositive, type, categoryId, merchant, normalizedMerchant, note, recurringRuleId, source
+                    )
+                    SELECT
+                        id,
+                        occurredAt,
+                        CAST(ROUND(amountPositive) AS INTEGER),
+                        type,
+                        categoryId,
+                        merchant,
+                        CASE
+                            WHEN merchant IS NULL OR TRIM(merchant) = '' THEN NULL
+                            ELSE LOWER(TRIM(merchant))
+                        END,
+                        note,
+                        recurringRuleId,
+                        source
+                    FROM transactions
+                    """.trimIndent()
+                )
+                database.execSQL("DROP TABLE transactions")
+                database.execSQL("ALTER TABLE transactions_new RENAME TO transactions")
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_transactions_recurringRuleId_occurredAt ON transactions(recurringRuleId, occurredAt)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transactions_occurredAt ON transactions(occurredAt)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transactions_type_occurredAt ON transactions(type, occurredAt)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transactions_categoryId_occurredAt ON transactions(categoryId, occurredAt)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transactions_normalizedMerchant ON transactions(normalizedMerchant)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transactions_normalizedMerchant_type_amountPositive_occurredAt ON transactions(normalizedMerchant, type, amountPositive, occurredAt)"
+                )
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS recurring_rules_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        label TEXT NOT NULL,
+                        type TEXT NOT NULL,
+                        amountPositive INTEGER NOT NULL,
+                        cadence TEXT NOT NULL,
+                        nextDate INTEGER NOT NULL,
+                        categoryId INTEGER,
+                        isActive INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    """
+                    INSERT INTO recurring_rules_new (
+                        id, label, type, amountPositive, cadence, nextDate, categoryId, isActive
+                    )
+                    SELECT
+                        id,
+                        label,
+                        type,
+                        CAST(ROUND(amountPositive) AS INTEGER),
+                        cadence,
+                        nextDate,
+                        categoryId,
+                        isActive
+                    FROM recurring_rules
+                    """.trimIndent()
+                )
+                database.execSQL("DROP TABLE recurring_rules")
+                database.execSQL("ALTER TABLE recurring_rules_new RENAME TO recurring_rules")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS budgets_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        period TEXT NOT NULL,
+                        scope TEXT NOT NULL,
+                        categoryId INTEGER,
+                        limitAmount INTEGER NOT NULL,
+                        rolloverPolicy TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    """
+                    INSERT INTO budgets_new (
+                        id, period, scope, categoryId, limitAmount, rolloverPolicy
+                    )
+                    SELECT
+                        id,
+                        period,
+                        scope,
+                        categoryId,
+                        CAST(ROUND(limitAmount) AS INTEGER),
+                        rolloverPolicy
+                    FROM budgets
+                    """.trimIndent()
+                )
+                database.execSQL("DROP TABLE budgets")
+                database.execSQL("ALTER TABLE budgets_new RENAME TO budgets")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS goals_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        targetAmount INTEGER NOT NULL,
+                        currentAmount INTEGER NOT NULL,
+                        deadline INTEGER,
+                        isCompleted INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    """
+                    INSERT INTO goals_new (
+                        id, name, targetAmount, currentAmount, deadline, isCompleted
+                    )
+                    SELECT
+                        id,
+                        name,
+                        CAST(ROUND(targetAmount) AS INTEGER),
+                        CAST(ROUND(currentAmount) AS INTEGER),
+                        deadline,
+                        isCompleted
+                    FROM goals
+                    """.trimIndent()
+                )
+                database.execSQL("DROP TABLE goals")
+                database.execSQL("ALTER TABLE goals_new RENAME TO goals")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS transaction_templates (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        amountPositive INTEGER NOT NULL,
+                        type TEXT NOT NULL,
+                        categoryId INTEGER,
+                        merchant TEXT,
+                        note TEXT,
+                        usageCount INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transaction_templates_updatedAt ON transaction_templates(updatedAt)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transaction_templates_categoryId ON transaction_templates(categoryId)"
+                )
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transactions_normalizedMerchant_type_amountPositive_occurredAt ON transactions(normalizedMerchant, type, amountPositive, occurredAt)"
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS merchant_category_learning (
+                        normalizedMerchant TEXT NOT NULL,
+                        categoryId INTEGER NOT NULL,
+                        usageCount INTEGER NOT NULL,
+                        lastUsedAt INTEGER NOT NULL,
+                        PRIMARY KEY(normalizedMerchant, categoryId)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_merchant_category_learning_normalizedMerchant ON merchant_category_learning(normalizedMerchant)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_merchant_category_learning_categoryId ON merchant_category_learning(categoryId)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_merchant_category_learning_lastUsedAt ON merchant_category_learning(lastUsedAt)"
+                )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS wave_suggestions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        amount INTEGER NOT NULL,
+                        type TEXT NOT NULL,
+                        counterparty TEXT NOT NULL,
+                        fee INTEGER,
+                        waveBalance INTEGER,
+                        rawText TEXT NOT NULL,
+                        detectedAt INTEGER NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending'
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_wave_suggestions_status ON wave_suggestions(status)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_wave_suggestions_detectedAt ON wave_suggestions(detectedAt)"
+                )
+            }
         }
     }
 }

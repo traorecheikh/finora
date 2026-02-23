@@ -1,5 +1,7 @@
 package com.finora.app.ui
 
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -7,31 +9,43 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
-import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.fragment.app.FragmentActivity
 import com.finora.app.ui.navigation.FinoraNavHost
 import com.finora.app.ui.navigation.Screen
 import com.finora.app.ui.theme.FinoraBlue
@@ -56,6 +70,8 @@ val TOP_LEVEL_ROUTES = listOf(
 @Composable
 fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
     val isOnboardingCompleted by viewModel.isOnboardingCompleted.collectAsState()
+    val requiresAppUnlock by viewModel.requiresAppUnlock.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     if (isOnboardingCompleted == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -74,6 +90,16 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
 
     val startDestination: Screen =
         if (isOnboardingCompleted == true) Screen.Home else Screen.Onboarding
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                viewModel.refreshLockState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -108,6 +134,12 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
                     }
                 )
             }
+        }
+
+        if (isOnboardingCompleted == true && requiresAppUnlock) {
+            AppLockOverlay(
+                onAuthenticated = { viewModel.markAppUnlocked() }
+            )
         }
     }
 }
@@ -186,4 +218,116 @@ fun NavBarItem(
             color = if (selected) FinoraGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
         )
     }
+}
+
+@Composable
+private fun AppLockOverlay(
+    onAuthenticated: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
+    val allowedAuthenticators =
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    val latestOnAuthenticated = rememberUpdatedState(onAuthenticated)
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun canAuthenticate(): Boolean {
+        if (activity == null) return false
+        return BiometricManager.from(context)
+            .canAuthenticate(allowedAuthenticators) == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    fun promptAuth() {
+        val hostActivity = activity ?: run {
+            errorMessage = "Authentification indisponible."
+            return
+        }
+        if (!canAuthenticate()) {
+            errorMessage = "Aucune méthode biométrique ou code appareil disponible."
+            return
+        }
+        val executor = ContextCompat.getMainExecutor(context)
+        val biometricPrompt = BiometricPrompt(
+            hostActivity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    errorMessage = null
+                    latestOnAuthenticated.value()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        errorMessage = errString.toString()
+                    } else {
+                        errorMessage = "Authentification annulée. Touchez Déverrouiller pour réessayer."
+                    }
+                }
+            }
+        )
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Déverrouiller Finora")
+            .setSubtitle("Session verrouillée par sécurité")
+            .setAllowedAuthenticators(allowedAuthenticators)
+            .build()
+        biometricPrompt.authenticate(promptInfo)
+    }
+
+    DisposableEffect(Unit) {
+        promptAuth()
+        onDispose { }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background.copy(alpha = 0.98f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = "Session verrouillée",
+                tint = FinoraBlue,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                "Session verrouillée",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                "Authentifiez-vous pour reprendre l'accès à vos données.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (errorMessage != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    errorMessage!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(onClick = { promptAuth() }) {
+                Text("Déverrouiller")
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
 }

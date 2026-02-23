@@ -1,6 +1,9 @@
 package com.finora.app.features.budgets
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,12 +23,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.finora.app.core.ui.FinoraBottomSheet
+import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraTextField
 import com.finora.app.core.util.formatAmount
 import com.finora.app.core.util.formatFcfa
+import com.finora.app.core.util.toMoneyAmountOrNull
 import com.finora.app.domain.model.BudgetPeriod
 import com.finora.app.domain.model.BudgetScope
 import com.finora.app.domain.model.BudgetStatus
@@ -42,7 +50,8 @@ fun BudgetScreen(
     onNavigateBack: () -> Unit = {}
 ) {
     val statuses by viewModel.budgetStatuses.collectAsState()
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddSheet by remember { mutableStateOf(false) }
+    var budgetToDelete by remember { mutableStateOf<BudgetStatus?>(null) }
 
     val totalBudget = statuses.sumOf { it.budget.limitAmount }
     val totalSpent = statuses.sumOf { it.spent }
@@ -51,14 +60,14 @@ fun BudgetScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Gestion des Budgets", fontWeight = FontWeight.Bold) },
+                title = { Text("Budgets", fontWeight = FontWeight.Bold) },
                 navigationIcon = { 
                     IconButton(onClick = onNavigateBack) { 
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour") 
                     } 
                 },
                 actions = {
-                    IconButton(onClick = { showAddDialog = true }) {
+                    IconButton(onClick = { showAddSheet = true }) {
                         Icon(Icons.Rounded.Add, contentDescription = "Nouveau Budget", tint = FinoraBlue)
                     }
                 },
@@ -77,7 +86,8 @@ fun BudgetScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text("VUE D'ENSEMBLE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -104,20 +114,44 @@ fun BudgetScreen(
                 }
             } else {
                 items(statuses, key = { it.budget.id }) { status ->
-                    BudgetStatusCard(status = status, onDelete = { viewModel.deleteBudget(status.budget) })
+                    BudgetStatusCard(status = status, onDelete = { budgetToDelete = status })
                 }
             }
         }
     }
 
-    if (showAddDialog) {
+    if (showAddSheet) {
         val categories by viewModel.categories.collectAsState()
-        AddBudgetDialog(
+        AddBudgetSheet(
             categories = categories,
-            onDismiss = { showAddDialog = false },
+            onDismiss = { showAddSheet = false },
             onConfirm = { period, scope, categoryId, limit, rollover ->
                 viewModel.addBudget(period, scope, categoryId, limit, rollover)
-                showAddDialog = false
+                showAddSheet = false
+            }
+        )
+    }
+
+    budgetToDelete?.let { status ->
+        AlertDialog(
+            onDismissRequest = { budgetToDelete = null },
+            title = { Text("Supprimer ce budget ?") },
+            text = {
+                Text(
+                    "Le budget ${status.budget.scope.display.lowercase()} (${status.budget.period.display.lowercase()}) sera supprimé définitivement."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteBudget(status.budget)
+                        budgetToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Supprimer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { budgetToDelete = null }) { Text("Annuler") }
             }
         )
     }
@@ -125,7 +159,18 @@ fun BudgetScreen(
 
 @Composable
 fun BudgetStatusCard(status: BudgetStatus, onDelete: () -> Unit) {
-    val progress = if (status.budget.limitAmount > 0) (status.spent / status.budget.limitAmount).toFloat().coerceIn(0f, 1f) else 0f
+    val progress = if (status.budget.limitAmount > 0L) {
+        (status.spent.toDouble() / status.budget.limitAmount.toDouble()).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    
+    // Animation
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(durationMillis = 1000)
+    )
+    
     val progressColor = when {
         progress >= 1f -> FinoraRed
         progress >= 0.8f -> FinoraOrange
@@ -141,7 +186,8 @@ fun BudgetStatusCard(status: BudgetStatus, onDelete: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(20.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -198,10 +244,11 @@ fun BudgetStatusCard(status: BudgetStatus, onDelete: () -> Unit) {
             }
             Spacer(modifier = Modifier.height(8.dp))
             LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                progress = { animatedProgress },
+                modifier = Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)),
                 color = progressColor,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                strokeCap = StrokeCap.Round
             )
             
             if (status.isOverBudget) {
@@ -222,10 +269,10 @@ fun BudgetStatusCard(status: BudgetStatus, onDelete: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddBudgetDialog(
+fun AddBudgetSheet(
     categories: List<com.finora.app.domain.model.Category>,
     onDismiss: () -> Unit,
-    onConfirm: (BudgetPeriod, BudgetScope, Long?, Double, RolloverPolicy) -> Unit
+    onConfirm: (BudgetPeriod, BudgetScope, Long?, Long, RolloverPolicy) -> Unit
 ) {
     var period by remember { mutableStateOf(BudgetPeriod.MONTHLY) }
     var scope by remember { mutableStateOf(BudgetScope.GLOBAL) }
@@ -234,79 +281,81 @@ fun AddBudgetDialog(
     var selectedCategoryId by remember { mutableStateOf<Long?>(null) }
     var categoryExpanded by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    FinoraBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Nouveau Budget", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column {
-                    Text("Période", style = MaterialTheme.typography.labelMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        BudgetPeriod.entries.forEach { p ->
-                            FilterChip(
-                                selected = period == p,
-                                onClick = { period = p },
-                                label = { Text(p.display) },
-                                modifier = Modifier.padding(end = 8.dp)
-                            )
-                        }
+        title = "Nouveau Budget"
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column {
+                Text("Période", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    BudgetPeriod.entries.forEach { p ->
+                        FilterChip(
+                            selected = period == p,
+                            onClick = { period = p },
+                            label = { Text(p.display) },
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
                     }
                 }
+            }
 
-                Column {
-                    Text("Périmètre", style = MaterialTheme.typography.labelMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        BudgetScope.entries.forEach { s ->
-                            FilterChip(
-                                selected = scope == s,
-                                onClick = { scope = s },
-                                label = { Text(s.display) },
-                                modifier = Modifier.padding(end = 8.dp)
-                            )
-                        }
+            Column {
+                Text("Périmètre", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    BudgetScope.entries.forEach { s ->
+                        FilterChip(
+                            selected = scope == s,
+                            onClick = { scope = s },
+                            label = { Text(s.display) },
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
                     }
                 }
+            }
 
-                if (scope == BudgetScope.CATEGORY) {
-                    val selectedName = categories.find { it.id == selectedCategoryId }?.name ?: "Choisir..."
-                    ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = it }) {
-                        OutlinedTextField(
+            if (scope == BudgetScope.CATEGORY) {
+                val selectedName = categories.find { it.id == selectedCategoryId }?.name ?: "Choisir une catégorie..."
+                ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = it }) {
+                    Box(modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)) {
+                        FinoraTextField(
                             value = selectedName,
                             onValueChange = {},
                             readOnly = true,
-                            label = { Text("Catégorie") },
+                            label = "Catégorie",
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
-                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
-                            categories.forEach { cat ->
-                                DropdownMenuItem(
-                                    text = { Text(cat.name) },
-                                    onClick = { selectedCategoryId = cat.id; categoryExpanded = false }
-                                )
-                            }
+                    }
+                    ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
+                        categories.forEach { cat ->
+                            DropdownMenuItem(
+                                text = { Text(cat.name) },
+                                onClick = { selectedCategoryId = cat.id; categoryExpanded = false }
+                            )
                         }
                     }
                 }
-
-                OutlinedTextField(
-                    value = limitAmount, onValueChange = { limitAmount = it },
-                    label = { Text("Limite (FCFA)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
             }
-        },
-        confirmButton = {
-            val canConfirm = limitAmount.toDoubleOrNull()?.let { it > 0 } == true &&
+
+            FinoraTextField(
+                value = limitAmount,
+                onValueChange = { limitAmount = it },
+                label = "Limite (FCFA)",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            
+            Spacer(modifier = Modifier.height(16.dp))
+            
+            val canConfirm = limitAmount.toMoneyAmountOrNull()?.let { it > 0L } == true &&
                     (scope != BudgetScope.CATEGORY || selectedCategoryId != null)
-            Button(
-                onClick = { limitAmount.toDoubleOrNull()?.let { if (it > 0) onConfirm(period, scope, selectedCategoryId, it, rolloverPolicy) } },
+            
+            FinoraButton(
+                onClick = { limitAmount.toMoneyAmountOrNull()?.let { if (it > 0L) onConfirm(period, scope, selectedCategoryId, it, rolloverPolicy) } },
+                text = "Créer le budget",
                 enabled = canConfirm
-            ) { Text("Créer le budget") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
-    )
+            )
+        }
+    }
 }

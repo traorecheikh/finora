@@ -65,7 +65,13 @@ fun FinoraNavHost(
             TransactionsScreen()
         }
         composable<Screen.Insights> {
-            InsightsScreen()
+            InsightsScreen(
+                onNavigateToTransactions = { navController.navigate(Screen.Transactions) },
+                onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
+                onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
+                onNavigateToGoals = { navController.navigate(Screen.Goals) },
+                onNavigateToForecast = { navController.navigate(Screen.Forecast) }
+            )
         }
         composable<Screen.Goals> {
             GoalsScreen()

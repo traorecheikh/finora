@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +23,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.finora.app.core.ui.FinoraBottomSheet
+import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraTextField
 import com.finora.app.ui.theme.FinoraBlue
 import com.finora.app.ui.theme.FinoraGreen
 
@@ -35,6 +39,7 @@ fun MigrationScreen(
     val state by viewModel.state.collectAsState()
     var password by remember { mutableStateOf("") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
+    var showConfirmSheet by remember { mutableStateOf(false) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -79,7 +84,7 @@ fun MigrationScreen(
             ) {
                 Icon(
                     Icons.Rounded.MoveToInbox,
-                    contentDescription = null,
+                    contentDescription = "Importer une sauvegarde",
                     modifier = Modifier.size(64.dp),
                     tint = FinoraBlue
                 )
@@ -101,38 +106,57 @@ fun MigrationScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             // File Selection
-            OutlinedCard(
+            Card(
                 onClick = { filePickerLauncher.launch("*/*") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.outlinedCardColors(
-                    containerColor = if (selectedUri != null) FinoraGreen.copy(alpha = 0.05f) else Color.Transparent
-                )
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selectedUri != null) FinoraGreen.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.FileOpen, null, tint = if (selectedUri != null) FinoraGreen else FinoraBlue)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selectedUri != null) FinoraGreen else FinoraBlue),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.FileOpen,
+                            contentDescription = null,
+                            tint = Color.White
+                        )
+                    }
                     Spacer(modifier = Modifier.width(16.dp))
-                    Text(
-                        text = selectedUri?.path?.split("/")?.last() ?: "Sélectionner un fichier",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (selectedUri != null) FinoraGreen else MaterialTheme.colorScheme.onSurface
-                    )
+                    Column {
+                        Text(
+                            text = if (selectedUri != null) "Fichier sélectionné" else "Choisir un fichier",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = selectedUri?.path?.split("/")?.last() ?: "Appuyez pour parcourir",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
 
             // Password Field
-            OutlinedTextField(
+            FinoraTextField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("Mot de passe") },
-                leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                label = "Mot de passe de sauvegarde",
+                placeholder = "Entrez le mot de passe...",
+                leadingIcon = Icons.Rounded.Lock,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true
+                visualTransformation = PasswordVisualTransformation()
             )
 
             Spacer(modifier = Modifier.weight(1f))
@@ -145,20 +169,44 @@ fun MigrationScreen(
                 )
             }
 
-            Button(
-                onClick = { selectedUri?.let { viewModel.migrate(it, password) } },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                enabled = selectedUri != null && password.isNotBlank() && state !is MigrationState.Processing,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = FinoraBlue)
+            if (state is MigrationState.Processing) {
+                CircularProgressIndicator(color = FinoraBlue)
+            } else {
+                FinoraButton(
+                    onClick = { showConfirmSheet = true },
+                    text = "Démarrer la migration",
+                    enabled = selectedUri != null && password.isNotBlank()
+                )
+            }
+        }
+    }
+
+    if (showConfirmSheet) {
+        FinoraBottomSheet(
+            onDismissRequest = { showConfirmSheet = false },
+            title = "Confirmer la migration"
+        ) {
+            Text(
+                "Cette opération va remplacer toutes les données actuelles de Finora par celles contenues dans votre fichier de sauvegarde Koala.\n\nCette action est irréversible.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(32.dp))
+            FinoraButton(
+                onClick = {
+                    showConfirmSheet = false
+                    selectedUri?.let { viewModel.migrate(it, password) }
+                },
+                text = "Oui, remplacer tout",
+                containerColor = MaterialTheme.colorScheme.error
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            OutlinedButton(
+                onClick = { showConfirmSheet = false },
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
-                if (state is MigrationState.Processing) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.White)
-                } else {
-                    Text("Démarrer la migration", style = MaterialTheme.typography.titleMedium)
-                }
+                Text("Annuler")
             }
         }
     }

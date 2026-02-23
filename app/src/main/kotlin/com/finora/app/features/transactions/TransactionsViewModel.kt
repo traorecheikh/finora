@@ -2,12 +2,21 @@ package com.finora.app.features.transactions
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.TransactionTemplate
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.CategoryRepository
+import com.finora.app.domain.repository.MerchantCategoryLearningRepository
 import com.finora.app.domain.repository.TransactionRepository
+import com.finora.app.domain.repository.TransactionTemplateRepository
+import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
+import com.finora.app.domain.usecase.category.CategorySuggestion
+import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
 import com.finora.app.domain.usecase.transaction.DetectDuplicatesUseCase
+import com.finora.app.domain.usecase.transaction.DuplicateMatch
+import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
 import kotlinx.coroutines.flow.map
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -17,12 +26,16 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 
 sealed class TransactionEvent {
-    data class DuplicateDetected(val pending: Transaction, val existing: Transaction) : TransactionEvent()
+    data class DuplicateDetected(val pending: Transaction, val match: DuplicateMatch) : TransactionEvent()
+    data class BalanceRiskDetected(val pending: Transaction, val projectedBalance: Long) : TransactionEvent()
     data class Message(val text: String) : TransactionEvent()
 }
 
@@ -30,7 +43,13 @@ sealed class TransactionEvent {
 class TransactionsViewModel @Inject constructor(
     private val repository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
-    private val detectDuplicatesUseCase: DetectDuplicatesUseCase
+    private val templateRepository: TransactionTemplateRepository,
+    private val merchantCategoryLearningRepository: MerchantCategoryLearningRepository,
+    private val preferenceManager: PreferenceManager,
+    private val detectDuplicatesUseCase: DetectDuplicatesUseCase,
+    private val sanitizeMerchantUseCase: SanitizeMerchantUseCase,
+    private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
+    private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -60,50 +79,284 @@ class TransactionsViewModel @Inject constructor(
             initialValue = emptyMap()
         )
 
+    val templates: StateFlow<List<TransactionTemplate>> = templateRepository.getAllTemplates()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private val coPilotRiskOverrides: StateFlow<Set<String>> = preferenceManager.coPilotRiskOverrideMerchants
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptySet()
+        )
+
     private val _event = MutableSharedFlow<TransactionEvent>()
     val event: SharedFlow<TransactionEvent> = _event
+
+    private val _hasLoadedTransactions = MutableStateFlow(false)
+    val hasLoadedTransactions: StateFlow<Boolean> = _hasLoadedTransactions.asStateFlow()
+
+    private val _categorySuggestion = MutableStateFlow<CategorySuggestion?>(null)
+    val categorySuggestion: StateFlow<CategorySuggestion?> = _categorySuggestion.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.getAllTransactions().first()
+            _hasLoadedTransactions.value = true
+        }
+    }
 
     fun setSearchQuery(q: String) { _searchQuery.value = q }
 
     fun addTransaction(
-        amount: Double,
+        amount: Long,
         type: TransactionType,
-        categoryId: Long = 1L,
+        categoryId: Long? = null,
         merchant: String? = null,
         note: String? = null,
         occurredAt: Long = System.currentTimeMillis()
     ) {
         viewModelScope.launch {
+            val resolvedCategoryId = categoryId ?: resolveDefaultCategoryIdUseCase()
+            val normalizedMerchant = sanitizeMerchantUseCase(merchant)
             val newTransaction = Transaction(
                 occurredAt = occurredAt,
                 amountPositive = amount,
                 type = type,
-                categoryId = categoryId,
-                merchant = merchant?.ifBlank { null },
+                categoryId = resolvedCategoryId,
+                merchant = normalizedMerchant.displayName,
+                normalizedMerchant = normalizedMerchant.normalizedKey,
                 note = note?.ifBlank { null }
             )
-            val duplicates = transactions.value.filter { existing ->
-                detectDuplicatesUseCase.invoke(newTransaction, listOf(existing))
-            }
-            if (duplicates.isNotEmpty()) {
-                _event.emit(TransactionEvent.DuplicateDetected(pending = newTransaction, existing = duplicates.first()))
+            val duplicate = detectDuplicatesUseCase(newTransaction, transactions.value)
+            if (duplicate != null) {
+                _event.emit(TransactionEvent.DuplicateDetected(pending = newTransaction, match = duplicate))
                 return@launch
             }
+
+            val currentBalance = transactions.value.sumOf { tx ->
+                if (tx.type == TransactionType.INCOME) tx.amountPositive else -tx.amountPositive
+            }
+            val projectedBalance = currentBalance + if (newTransaction.type == TransactionType.INCOME) {
+                newTransaction.amountPositive
+            } else {
+                -newTransaction.amountPositive
+            }
+            val merchantKey = newTransaction.normalizedMerchant?.trim()?.lowercase()
+            val merchantWhitelisted = merchantKey != null && merchantKey in coPilotRiskOverrides.value
+            if (
+                newTransaction.type == TransactionType.EXPENSE &&
+                projectedBalance < 0L &&
+                !merchantWhitelisted
+            ) {
+                _event.emit(
+                    TransactionEvent.BalanceRiskDetected(
+                        pending = newTransaction,
+                        projectedBalance = projectedBalance
+                    )
+                )
+                return@launch
+            }
+
             repository.insertTransaction(newTransaction)
+            maybeLearnCategory(
+                transaction = newTransaction,
+                wasDefaultFallback = categoryId == null
+            )
         }
     }
 
     fun forceSaveTransaction(transaction: Transaction) {
-        viewModelScope.launch { repository.insertTransaction(transaction) }
+        viewModelScope.launch {
+            repository.insertTransaction(transaction)
+            maybeLearnCategory(transaction = transaction, wasDefaultFallback = false)
+        }
+    }
+
+    fun forceSaveAfterRisk(transaction: Transaction) {
+        viewModelScope.launch {
+            repository.insertTransaction(transaction)
+            transaction.normalizedMerchant?.let { merchant ->
+                preferenceManager.addCoPilotRiskOverrideMerchant(merchant)
+            }
+            maybeLearnCategory(transaction = transaction, wasDefaultFallback = false)
+            _event.emit(
+                TransactionEvent.Message(
+                    "Compris. Je réduirai les alertes pour ce type de dépense."
+                )
+            )
+        }
     }
 
     fun updateTransaction(transaction: Transaction) {
-        viewModelScope.launch { repository.updateTransaction(transaction) }
+        viewModelScope.launch {
+            val normalizedMerchant = sanitizeMerchantUseCase(transaction.merchant)
+            repository.updateTransaction(
+                transaction.copy(
+                    merchant = normalizedMerchant.displayName,
+                    normalizedMerchant = normalizedMerchant.normalizedKey
+                )
+            )
+            maybeLearnCategory(
+                transaction = transaction.copy(
+                    merchant = normalizedMerchant.displayName,
+                    normalizedMerchant = normalizedMerchant.normalizedKey
+                ),
+                wasDefaultFallback = false
+            )
+        }
     }
 
     fun deleteTransaction(transaction: Transaction) {
         viewModelScope.launch {
             repository.deleteTransaction(transaction)
         }
+    }
+
+    fun saveTemplate(
+        name: String,
+        amount: Long,
+        type: TransactionType,
+        categoryId: Long?,
+        merchant: String?,
+        note: String?
+    ) {
+        if (name.isBlank() || amount <= 0L) return
+        viewModelScope.launch {
+            val normalizedMerchant = sanitizeMerchantUseCase(merchant)
+            templateRepository.insertTemplate(
+                TransactionTemplate(
+                    name = name.trim(),
+                    amountPositive = amount,
+                    type = type,
+                    categoryId = categoryId,
+                    merchant = normalizedMerchant.displayName,
+                    note = note?.ifBlank { null },
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            _event.emit(TransactionEvent.Message("Modèle \"$name\" enregistré"))
+        }
+    }
+
+    fun applyTemplate(template: TransactionTemplate) {
+        addTransaction(
+            amount = template.amountPositive,
+            type = template.type,
+            categoryId = template.categoryId,
+            merchant = template.merchant,
+            note = template.note
+        )
+        viewModelScope.launch {
+            templateRepository.bumpTemplateUsage(template.id)
+        }
+    }
+
+    fun addBulkTransactionsFromRaw(raw: String) {
+        viewModelScope.launch {
+            val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
+            if (lines.isEmpty()) {
+                _event.emit(TransactionEvent.Message("Aucune ligne valide"))
+                return@launch
+            }
+            val knownTransactions = transactions.value.toMutableList()
+            var inserted = 0
+            var skipped = 0
+            lines.forEach { line ->
+                val parsed = parseBulkLine(line)
+                if (parsed == null) {
+                    skipped++
+                    return@forEach
+                }
+                val resolvedCategoryId = parsed.categoryId ?: resolveDefaultCategoryIdUseCase()
+                val normalizedMerchant = sanitizeMerchantUseCase(parsed.merchant)
+                val transaction = Transaction(
+                    occurredAt = parsed.occurredAt,
+                    amountPositive = parsed.amount,
+                    type = parsed.type,
+                    categoryId = resolvedCategoryId,
+                    merchant = normalizedMerchant.displayName,
+                    normalizedMerchant = normalizedMerchant.normalizedKey,
+                    note = parsed.note
+                )
+                val duplicate = detectDuplicatesUseCase(transaction, knownTransactions)
+                if (duplicate != null) {
+                    skipped++
+                    return@forEach
+                }
+                repository.insertTransaction(transaction)
+                maybeLearnCategory(
+                    transaction = transaction,
+                    wasDefaultFallback = parsed.categoryId == null
+                )
+                knownTransactions += transaction
+                inserted++
+            }
+            _event.emit(
+                TransactionEvent.Message("Import groupé: $inserted ajoutées, $skipped ignorées")
+            )
+        }
+    }
+
+    fun onMerchantDraftChanged(rawMerchant: String) {
+        viewModelScope.launch {
+            _categorySuggestion.value = suggestCategoryForMerchantUseCase(rawMerchant)
+        }
+    }
+
+    fun clearCategorySuggestion() {
+        _categorySuggestion.value = null
+    }
+
+    private data class BulkRow(
+        val amount: Long,
+        val type: TransactionType,
+        val merchant: String?,
+        val note: String?,
+        val occurredAt: Long,
+        val categoryId: Long? = null
+    )
+
+    private fun parseBulkLine(line: String): BulkRow? {
+        // Format: amount;type;merchant;note;yyyy-MM-dd
+        val parts = line.split(";").map { it.trim() }
+        val amount = parts.getOrNull(0)?.filter { it.isDigit() }?.toLongOrNull() ?: return null
+        val typeRaw = parts.getOrNull(1).orEmpty().lowercase()
+        val type = when {
+            typeRaw.startsWith("r") || typeRaw.startsWith("in") -> TransactionType.INCOME
+            else -> TransactionType.EXPENSE
+        }
+        val merchant = parts.getOrNull(2)?.ifBlank { null }
+        val note = parts.getOrNull(3)?.ifBlank { null }
+        val occurredAt = parts.getOrNull(4)?.takeIf { it.isNotBlank() }?.let { rawDate ->
+            runCatching {
+                LocalDate.parse(rawDate).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull()
+        } ?: System.currentTimeMillis()
+        return BulkRow(
+            amount = amount,
+            type = type,
+            merchant = merchant,
+            note = note,
+            occurredAt = occurredAt
+        )
+    }
+
+    private suspend fun maybeLearnCategory(
+        transaction: Transaction,
+        wasDefaultFallback: Boolean
+    ) {
+        if (wasDefaultFallback) return
+        val merchant = transaction.normalizedMerchant?.trim()?.lowercase().orEmpty()
+        if (merchant.isBlank()) return
+        val defaultCategoryId = resolveDefaultCategoryIdUseCase()
+        if (transaction.categoryId == defaultCategoryId) return
+        merchantCategoryLearningRepository.recordSelection(
+            normalizedMerchant = merchant,
+            categoryId = transaction.categoryId
+        )
     }
 }

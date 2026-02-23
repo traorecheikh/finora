@@ -22,7 +22,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.finora.app.core.ui.FinoraBottomSheet
+import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraTextField
 import com.finora.app.core.util.formatAmount
+import com.finora.app.core.util.toMoneyAmountOrNull
 import com.finora.app.domain.model.Goal
 import com.finora.app.ui.theme.FinoraBlue
 import com.finora.app.ui.theme.FinoraGreen
@@ -32,7 +36,7 @@ import com.finora.app.ui.theme.FinoraOrange
 @Composable
 fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
     val goals by viewModel.goals.collectAsState()
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddSheet by remember { mutableStateOf(false) }
     var selectedGoalForContribution by remember { mutableStateOf<Goal?>(null) }
 
     Scaffold(
@@ -41,7 +45,7 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
             TopAppBar(
                 title = { Text("Objectifs Patrimoniaux", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
                 actions = {
-                    IconButton(onClick = { showAddDialog = true }) {
+                    IconButton(onClick = { showAddSheet = true }) {
                         Icon(Icons.Rounded.Add, contentDescription = "Nouvel Objectif", tint = FinoraBlue)
                     }
                 },
@@ -60,7 +64,7 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
                 val totalProgress = if (goals.isNotEmpty()) {
                     val totalTarget = goals.sumOf { it.targetAmount }
                     val totalCurrent = goals.sumOf { it.currentAmount }
-                    if (totalTarget > 0) ((totalCurrent / totalTarget) * 100).toInt() else 0
+                    if (totalTarget > 0L) ((totalCurrent.toDouble() / totalTarget.toDouble()) * 100.0).toInt() else 0
                 } else 0
 
                 Card(
@@ -106,18 +110,18 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
         }
     }
 
-    if (showAddDialog) {
-        AddGoalDialog(
-            onDismiss = { showAddDialog = false },
+    if (showAddSheet) {
+        AddGoalSheet(
+            onDismiss = { showAddSheet = false },
             onConfirm = { name, amount, deadline ->
                 viewModel.addGoal(name, amount, deadline)
-                showAddDialog = false
+                showAddSheet = false
             }
         )
     }
 
     selectedGoalForContribution?.let { goal ->
-        ContributeToGoalDialog(
+        ContributeToGoalSheet(
             goal = goal,
             onDismiss = { selectedGoalForContribution = null },
             onConfirm = { amount ->
@@ -130,7 +134,11 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
 
 @Composable
 fun GoalItem(goal: Goal, onContribute: () -> Unit, onDelete: () -> Unit) {
-    val progress = if (goal.targetAmount > 0) (goal.currentAmount / goal.targetAmount).toFloat().coerceIn(0f, 1f) else 0f
+    val progress = if (goal.targetAmount > 0L) {
+        (goal.currentAmount.toDouble() / goal.targetAmount.toDouble()).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -203,98 +211,102 @@ fun GoalItem(goal: Goal, onContribute: () -> Unit, onDelete: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContributeToGoalDialog(goal: Goal, onDismiss: () -> Unit, onConfirm: (Double) -> Unit) {
+fun ContributeToGoalSheet(goal: Goal, onDismiss: () -> Unit, onConfirm: (Long) -> Unit) {
     var amount by remember { mutableStateOf("") }
-    AlertDialog(
+    FinoraBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Contribuer à « ${goal.name} »", fontWeight = FontWeight.Bold) },
-        text = {
-            OutlinedTextField(
+        title = "Contribuer à « ${goal.name} »"
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            FinoraTextField(
                 value = amount,
                 onValueChange = { amount = it },
-                label = { Text("Montant (FCFA)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                label = "Montant (FCFA)",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
             )
-        },
-        confirmButton = {
-            Button(
-                onClick = { amount.toDoubleOrNull()?.let { if (it > 0) onConfirm(it) } },
-                enabled = amount.toDoubleOrNull()?.let { it > 0 } == true
-            ) { Text("Ajouter") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Annuler") }
+            
+            Spacer(modifier = Modifier.height(8.dp))
+            
+            FinoraButton(
+                onClick = { amount.toMoneyAmountOrNull()?.let { if (it > 0L) onConfirm(it) } },
+                text = "Ajouter",
+                enabled = amount.toMoneyAmountOrNull()?.let { it > 0L } == true
+            )
         }
-    )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddGoalDialog(onDismiss: () -> Unit, onConfirm: (String, Double, Long?) -> Unit) {
+fun AddGoalSheet(onDismiss: () -> Unit, onConfirm: (String, Long, Long?) -> Unit) {
     var name by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var selectedDeadline by remember { mutableStateOf<java.time.LocalDate?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    FinoraBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Nouvel Objectif", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nom de l'objectif") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+        title = "Nouvel Objectif"
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            FinoraTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = "Nom de l'objectif",
+                modifier = Modifier.fillMaxWidth()
+            )
+            FinoraTextField(
+                value = amount,
+                onValueChange = { amount = it },
+                label = "Montant Cible (FCFA)",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            
+            // Date Picker Trigger
+            Column {
+                Text(
+                    text = "Échéance",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
                 )
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = { amount = it },
-                    label = { Text("Montant Cible (FCFA)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                         .clickable { showDatePicker = true }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Text("Échéance (optionnel)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        selectedDeadline?.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) ?: "—",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        text = selectedDeadline?.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) ?: "Sélectionner une date (Optionnel)",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (selectedDeadline == null) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
-        },
-        confirmButton = {
-            Button(
+            
+            Spacer(modifier = Modifier.height(16.dp))
+            
+            FinoraButton(
                 onClick = {
-                    val amountVal = amount.toDoubleOrNull()
+                    val amountVal = amount.toMoneyAmountOrNull()
                     if (name.isNotBlank() && amountVal != null) {
                         val deadlineMs = selectedDeadline?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
                         onConfirm(name, amountVal, deadlineMs)
                     }
                 },
-                enabled = name.isNotBlank() && amount.toDoubleOrNull() != null
-            ) {
-                Text("Créer l'objectif")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Annuler") }
+                text = "Créer l'objectif",
+                enabled = name.isNotBlank() && amount.toMoneyAmountOrNull() != null
+            )
         }
-    )
+    }
 
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState()

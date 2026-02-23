@@ -23,7 +23,7 @@ class RecurringRulesViewModel @Inject constructor(
     val rules: StateFlow<List<RecurringRule>> = repository.getAllRecurringRules()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun addRule(label: String, type: TransactionType, amount: Double, cadence: Cadence, categoryId: Long? = null) {
+    fun addRule(label: String, type: TransactionType, amount: Long, cadence: Cadence, categoryId: Long? = null) {
         viewModelScope.launch {
             val nextDate = LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
             repository.insertRecurringRule(

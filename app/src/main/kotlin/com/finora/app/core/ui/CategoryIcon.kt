@@ -12,20 +12,24 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 
 @Composable
-fun CategoryIcon(iconPath: String?, modifier: Modifier = Modifier) {
+fun CategoryIcon(
+    iconPath: String?,
+    contentDescription: String? = null,
+    modifier: Modifier = Modifier
+) {
     if (iconPath != null) {
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
                 .data(Uri.parse("file:///android_asset/$iconPath"))
                 .crossfade(true)
                 .build(),
-            contentDescription = null,
+            contentDescription = contentDescription,
             modifier = modifier
         )
     } else {
         Icon(
             imageVector = Icons.Default.Category,
-            contentDescription = null,
+            contentDescription = contentDescription,
             modifier = modifier
         )
     }

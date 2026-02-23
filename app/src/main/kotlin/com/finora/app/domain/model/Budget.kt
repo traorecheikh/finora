@@ -9,13 +9,13 @@ data class Budget(
     val period: BudgetPeriod,
     val scope: BudgetScope,
     val categoryId: Long?,
-    val limitAmount: Double,
+    val limitAmount: Long,
     val rolloverPolicy: RolloverPolicy
 )
 
 data class BudgetStatus(
     val budget: Budget,
-    val spent: Double
+    val spent: Long
 ) {
     val isOverBudget: Boolean get() = spent > budget.limitAmount
 }

@@ -17,4 +17,7 @@ interface RecurringRuleDao {
 
     @Delete
     suspend fun deleteRule(rule: RecurringRule)
+
+    @Query("DELETE FROM recurring_rules")
+    suspend fun deleteAllRules()
 }

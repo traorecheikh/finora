@@ -5,9 +5,12 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
+import com.finora.app.core.util.MoneyAmount
+import com.finora.app.core.util.MoneyAmountSerializer
+import com.finora.app.data.local.FinoraDatabase
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.*
-import com.finora.app.domain.repository.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +21,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -36,10 +42,7 @@ sealed class MigrationState {
 class MigrationViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferenceManager: PreferenceManager,
-    private val categoryRepository: CategoryRepository,
-    private val transactionRepository: TransactionRepository,
-    private val recurringRuleRepository: RecurringRuleRepository,
-    private val goalRepository: GoalRepository
+    private val database: FinoraDatabase
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<MigrationState>(MigrationState.Idle)
@@ -70,10 +73,11 @@ class MigrationViewModel @Inject constructor(
                 cipher.init(Cipher.DECRYPT_MODE, secretKey, IvParameterSpec(iv))
                 val decryptedBytes = cipher.doFinal(ciphertext)
                 
-                var decryptedString = String(decryptedBytes, Charsets.UTF_8)
-                val lastBrace = decryptedString.lastIndexOf('}')
-                if (lastBrace != -1) {
-                    decryptedString = decryptedString.substring(0, lastBrace + 1)
+                val decryptedString = String(decryptedBytes, Charsets.UTF_8)
+                    .trimEnd('\u0000')
+                    .trim()
+                if (!decryptedString.startsWith("{") || !decryptedString.endsWith("}")) {
+                    throw Exception("Sauvegarde invalide ou mot de passe incorrect.")
                 }
 
                 val backup = json.decodeFromString<KoalaBackup>(decryptedString)
@@ -91,68 +95,106 @@ class MigrationViewModel @Inject constructor(
     }
 
     private suspend fun performMigration(backup: KoalaBackup) = withContext(Dispatchers.IO) {
-        val categoryMap = mutableMapOf<String, Long>()
-        
-        // Default "Autre"
-        val defaultCatId = categoryRepository.insertCategory(Category(name = "Autre", icon = "other", color = -1))
+        database.withTransaction {
+            clearExistingData()
+            val categoryMap = mutableMapOf<String, Long>()
 
-        // 1. Categories
-        backup.boxes.categoryBox.forEach { kCat ->
-            val newCategory = Category(
-                name = kCat.name,
-                icon = kCat.icon,
-                color = kCat.colorValue?.toInt()
+            // Default category required by add/import flows
+            val defaultCategoryId = database.categoryDao().insertCategory(
+                Category(
+                    name = "Sans catégorie",
+                    icon = null,
+                    color = null
+                )
             )
-            val id = categoryRepository.insertCategory(newCategory)
-            categoryMap[kCat.id] = id
-        }
-
-        // 2. Jobs -> RecurringRules
-        backup.boxes.jobBox.forEach { job ->
-            val rule = RecurringRule(
-                label = job.name,
-                type = TransactionType.INCOME,
-                amountPositive = job.amount,
-                cadence = Cadence.MONTHLY,
-                nextDate = System.currentTimeMillis(),
-                isActive = job.isActive
-            )
-            recurringRuleRepository.insertRecurringRule(rule)
-        }
-
-        // 3. Transactions
-        backup.boxes.transactionBox.forEach { tx ->
-            val catId = if (tx.categoryId != null) categoryMap[tx.categoryId] else defaultCatId
-            val finalCatId = catId ?: defaultCatId
-
-            val timestamp = try {
-                LocalDateTime.parse(tx.date).toInstant(ZoneOffset.UTC).toEpochMilli()
-            } catch (e: Exception) {
-                System.currentTimeMillis()
+            if (defaultCategoryId <= 0) {
+                error("Impossible de créer la catégorie par défaut")
             }
 
-            val type = if (tx.type == "income") TransactionType.INCOME else TransactionType.EXPENSE
+            // 1. Categories
+            backup.boxes.categoryBox.forEach { kCat ->
+                val newCategory = Category(
+                    name = kCat.name,
+                    icon = normalizeCategoryIconPath(kCat.icon),
+                    color = kCat.colorValue?.toInt()
+                )
+                val insertedId = database.categoryDao().insertCategory(newCategory)
+                categoryMap[kCat.id] = if (insertedId > 0) insertedId else defaultCategoryId
+            }
 
-            val newTx = Transaction(
-                occurredAt = timestamp,
-                amountPositive = tx.amount,
-                type = type,
-                categoryId = finalCatId,
-                note = tx.description,
-                source = "import_koala"
-            )
-            transactionRepository.insertTransaction(newTx)
+            // 2. Jobs -> RecurringRules
+            backup.boxes.jobBox.forEach { job ->
+                val rule = RecurringRule(
+                    label = job.name,
+                    type = TransactionType.INCOME,
+                    amountPositive = job.amount,
+                    cadence = Cadence.MONTHLY,
+                    nextDate = System.currentTimeMillis(),
+                    isActive = job.isActive
+                )
+                database.recurringRuleDao().insertRule(rule)
+            }
+
+            // 3. Transactions
+            backup.boxes.transactionBox.forEach { tx ->
+                val mappedCategoryId = tx.categoryId?.let { categoryMap[it] } ?: defaultCategoryId
+                val timestamp = parseKoalaDateToEpochMillis(tx.date)
+                if (timestamp == null) {
+                    Log.w("Migration", "Transaction ignorée: date invalide '${tx.date}'")
+                    return@forEach
+                }
+
+                val type = when (tx.type.trim().lowercase()) {
+                    "income", "revenu" -> TransactionType.INCOME
+                    else -> TransactionType.EXPENSE
+                }
+
+                val newTx = Transaction(
+                    occurredAt = timestamp,
+                    amountPositive = tx.amount,
+                    type = type,
+                    categoryId = mappedCategoryId,
+                    note = tx.description,
+                    source = "import_koala"
+                )
+                database.transactionDao().insertTransaction(newTx)
+            }
+
+            // 4. Goals
+            backup.boxes.financialGoalBox.forEach { goal ->
+                val newGoal = Goal(
+                    name = goal.title,
+                    targetAmount = goal.targetAmount,
+                    currentAmount = goal.currentAmount
+                )
+                database.goalDao().insertGoal(newGoal)
+            }
         }
-        
-        // 4. Goals
-        backup.boxes.financialGoalBox.forEach { goal ->
-             val newGoal = Goal(
-                 name = goal.title,
-                 targetAmount = goal.targetAmount,
-                 currentAmount = goal.currentAmount
-             )
-             goalRepository.insertGoal(newGoal)
-        }
+    }
+
+    private suspend fun clearExistingData() {
+        database.transactionDao().deleteAllTransactions()
+        database.recurringRuleDao().deleteAllRules()
+        database.goalDao().deleteAllGoals()
+        database.budgetDao().deleteAllBudgets()
+        database.categoryDao().deleteAllCategories()
+    }
+
+    private fun normalizeCategoryIconPath(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        val raw = value.trim()
+        if (raw.contains("/")) return raw
+        return if (raw.endsWith(".png")) "icons/$raw" else "icons/$raw.png"
+    }
+
+    private fun parseKoalaDateToEpochMillis(value: String): Long? {
+        val raw = value.trim()
+        return runCatching { Instant.parse(raw).toEpochMilli() }
+            .recoverCatching { LocalDateTime.parse(raw).toInstant(ZoneOffset.UTC).toEpochMilli() }
+            .recoverCatching {
+                LocalDate.parse(raw).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }
+            .getOrNull()
     }
 }
 
@@ -177,7 +219,8 @@ data class KoalaCategory(
 
 @Serializable
 data class KoalaTransaction(
-    val amount: Double,
+    @Serializable(with = MoneyAmountSerializer::class)
+    val amount: MoneyAmount,
     val description: String? = null,
     val date: String,
     val type: String,
@@ -187,13 +230,16 @@ data class KoalaTransaction(
 @Serializable
 data class KoalaJob(
     val name: String,
-    val amount: Double,
+    @Serializable(with = MoneyAmountSerializer::class)
+    val amount: MoneyAmount,
     val isActive: Boolean
 )
 
 @Serializable
 data class KoalaGoal(
     val title: String,
-    val targetAmount: Double,
-    val currentAmount: Double = 0.0
+    @Serializable(with = MoneyAmountSerializer::class)
+    val targetAmount: MoneyAmount,
+    @Serializable(with = MoneyAmountSerializer::class)
+    val currentAmount: MoneyAmount = 0L
 )

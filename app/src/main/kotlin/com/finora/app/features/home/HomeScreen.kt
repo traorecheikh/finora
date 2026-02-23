@@ -114,12 +114,12 @@ fun HomeScreen(
                             .graphicsLayer { alpha = headerAlpha }
                     ) {
                         Text(
-                            text = "COMMAND CENTER",
+                            text = "TABLEAU DE BORD",
                             style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp),
                             color = FinoraBlue.copy(alpha = 0.6f)
                         )
                         Text(
-                            text = "Bonjour",
+                            text = "Bonjour${state.userName?.let { " $it" } ?: ""}",
                             style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -129,6 +129,19 @@ fun HomeScreen(
                 // 1. Balance Island
                 item {
                     BalanceCard(balance = state.balance)
+                }
+
+                item {
+                    SafeToSpendCard(
+                        safeToSpend = state.safeToSpend,
+                        reservedBills = state.reservedBills7d
+                    )
+                }
+
+                state.coPilotTip?.let { tip ->
+                    item {
+                        CoPilotTipCard(tip = tip)
+                    }
                 }
 
                 // Net Worth Sparkline
@@ -158,7 +171,7 @@ fun HomeScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             MetricCard(
-                                title = "RUNWAY (DAYS)",
+                                title = "AUTONOMIE (JOURS)",
                                 value = "${state.runwayDays}",
                                 icon = Icons.AutoMirrored.Rounded.TrendingUp,
                                 color = FinoraOrange,
@@ -187,6 +200,27 @@ fun HomeScreen(
                         ) {
                             state.goals.forEach { goal ->
                                 GoalMiniCard(goal)
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        SectionHeader(title = "OBJECTIFS PATRIMONIAUX", action = "Créer", onAction = onNavigateToGoals)
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Aucun objectif actif. Définissez un objectif pour suivre votre progression patrimoniale.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(onClick = onNavigateToGoals) {
+                                    Text("Créer mon premier objectif")
+                                }
                             }
                         }
                     }
@@ -226,7 +260,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "FINORA Technical",
+                        "Finora",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold, color = FinoraBlue)
                     )
                     IconButton(
@@ -277,7 +311,7 @@ fun TechnicalActionCard(title: String, subtitle: String, icon: ImageVector, onCl
 }
 
 @Composable
-fun BalanceCard(balance: Double) {
+fun BalanceCard(balance: Long) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -352,6 +386,67 @@ fun BalanceCard(balance: Double) {
 }
 
 @Composable
+fun SafeToSpendCard(safeToSpend: Long, reservedBills: Long) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "SAFE TO SPEND (7J)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = safeToSpend.formatFcfa(),
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                color = if (safeToSpend >= 0L) FinoraGreen else FinoraRed
+            )
+            Text(
+                text = "${reservedBills.formatFcfa()} réservés pour charges prévues",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun CoPilotTipCard(tip: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = FinoraBlue.copy(alpha = 0.08f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Notifications,
+                contentDescription = null,
+                tint = FinoraBlue,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = tip,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
 fun SectionHeader(title: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -372,9 +467,9 @@ fun SectionHeader(title: String, action: String? = null, onAction: () -> Unit = 
 }
 
 @Composable
-fun TodayStripCard(income: Double, expense: Double) {
+fun TodayStripCard(income: Long, expense: Long) {
     val today = java.time.LocalDate.now()
-    val dayFmt = java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.FRENCH)
+    val dayFmt = java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.getDefault())
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -390,21 +485,21 @@ fun TodayStripCard(income: Double, expense: Double) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (income > 0) Text("+${income.formatFcfa()}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = FinoraGreen)
-            if (expense > 0) Text("-${expense.formatFcfa()}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = FinoraRed)
-            if (income == 0.0 && expense == 0.0) Text("Aucun mouvement aujourd'hui", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (income > 0L) Text("+${income.formatFcfa()}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = FinoraGreen)
+            if (expense > 0L) Text("-${expense.formatFcfa()}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = FinoraRed)
+            if (income == 0L && expense == 0L) Text("Aucun mouvement aujourd'hui", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-fun SparklineCard(values: List<Double>, modifier: Modifier = Modifier) {
+fun SparklineCard(values: List<Long>, modifier: Modifier = Modifier) {
     if (values.size < 2) return
     val max = values.max()
     val min = values.min()
-    val range = (max - min).coerceAtLeast(1.0)
+    val range = (max - min).toDouble().coerceAtLeast(1.0)
     val trend = values.last() - values.first()
-    val lineColor = if (trend >= 0) FinoraGreen else FinoraRed
+    val lineColor = if (trend >= 0L) FinoraGreen else FinoraRed
 
     Card(
         modifier = modifier,
@@ -416,7 +511,7 @@ fun SparklineCard(values: List<Double>, modifier: Modifier = Modifier) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Patrimoine Net", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    text = if (trend >= 0) "+${trend.formatFcfa()}" else trend.formatFcfa(),
+                    text = if (trend >= 0L) "+${trend.formatFcfa()}" else trend.formatFcfa(),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = lineColor
                 )
@@ -426,7 +521,7 @@ fun SparklineCard(values: List<Double>, modifier: Modifier = Modifier) {
                 val path = androidx.compose.ui.graphics.Path()
                 values.forEachIndexed { i, v ->
                     val x = i.toFloat() / (values.size - 1) * w
-                    val y = h - ((v - min) / range).toFloat() * h
+                    val y = h - (((v - min).toDouble() / range).toFloat()) * h
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
                 drawPath(path, color = lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
@@ -464,7 +559,7 @@ fun MetricCard(
             ) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = null,
+                    contentDescription = title,
                     tint = color,
                     modifier = Modifier.size(20.dp)
                 )

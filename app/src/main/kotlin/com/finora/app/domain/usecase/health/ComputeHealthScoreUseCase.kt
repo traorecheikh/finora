@@ -10,7 +10,7 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         recentTransactions: List<Transaction>,
         budgetStatuses: List<BudgetStatus>,
         runwayDays: Double,
-        currentBalance: Double,
+        currentBalance: Long,
         previousScore: Int?,
     ): HealthScore {
         val savingsRate   = computeSavingsRate(recentTransactions)
@@ -52,8 +52,8 @@ class ComputeHealthScoreUseCase @Inject constructor() {
     private fun computeSavingsRate(transactions: List<Transaction>): Double {
         val income  = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
         val expense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
-        if (income <= 0) return 0.0
-        return ((income - expense) / income).coerceIn(0.0, 1.0)
+        if (income <= 0L) return 0.0
+        return ((income - expense).toDouble() / income.toDouble()).coerceIn(0.0, 1.0)
     }
 
     private fun computeBudgetHealth(budgetStatuses: List<BudgetStatus>): Double {
@@ -69,9 +69,9 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         else            -> 1.0
     }
 
-    private fun computeBalanceHealth(currentBalance: Double): Double = when {
-        currentBalance <= 0 -> 0.0
-        else                -> 1.0.coerceAtMost(currentBalance / 500_000)
+    private fun computeBalanceHealth(currentBalance: Long): Double = when {
+        currentBalance <= 0L -> 0.0
+        else                 -> 1.0.coerceAtMost(currentBalance.toDouble() / 500_000.0)
     }
 
     private fun buildDeltaReasons(

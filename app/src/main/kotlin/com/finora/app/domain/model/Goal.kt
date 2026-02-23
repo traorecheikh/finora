@@ -7,8 +7,8 @@ import androidx.room.PrimaryKey
 data class Goal(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val targetAmount: Double,
-    val currentAmount: Double = 0.0,
+    val targetAmount: Long,
+    val currentAmount: Long = 0L,
     val deadline: Long? = null,
     val isCompleted: Boolean = false
 )
