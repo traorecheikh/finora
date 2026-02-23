@@ -8,7 +8,7 @@ data class RecurringRule(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val label: String,
     val type: TransactionType,
-    val amountPositive: Double,
+    val amountPositive: Long,
     val cadence: Cadence,
     val nextDate: Long,
     val categoryId: Long? = null,

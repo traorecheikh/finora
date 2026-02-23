@@ -1,19 +1,101 @@
 package com.finora.app.domain.usecase.transaction
 
+import com.finora.app.domain.model.ConfidencePolicy
+import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.model.Transaction
-import com.finora.app.domain.repository.TransactionRepository
 import java.time.Duration
-import java.time.Instant
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.abs
 import javax.inject.Inject
 
-class DetectDuplicatesUseCase @Inject constructor(
-    private val transactionRepository: TransactionRepository
-) {
-    suspend operator fun invoke(newTransaction: Transaction, existingTransactions: List<Transaction>): Boolean {
-        return existingTransactions.any { existing ->
-            Math.abs(existing.amountPositive - newTransaction.amountPositive) < 0.01 &&
-            existing.type == newTransaction.type &&
-            Math.abs(existing.occurredAt - newTransaction.occurredAt) < Duration.ofHours(2).toMillis()
+data class DuplicateMatch(
+    val existing: Transaction,
+    val confidencePercent: Int,
+    val action: SuggestionAction
+)
+
+class DetectDuplicatesUseCase @Inject constructor() {
+    operator fun invoke(newTransaction: Transaction, existingTransactions: List<Transaction>): DuplicateMatch? {
+        val best = existingTransactions
+            .asSequence()
+            .filter { it.type == newTransaction.type }
+            .mapNotNull { existing ->
+                val amountScore = amountScore(existing.amountPositive, newTransaction.amountPositive)
+                val timeScore = timeScore(existing.occurredAt, newTransaction.occurredAt)
+                val merchantScore = merchantScore(existing.normalizedMerchant, newTransaction.normalizedMerchant)
+                val finalScore = (amountScore * 0.50) + (merchantScore * 0.30) + (timeScore * 0.20)
+                val confidence = (finalScore * 100.0).roundToInt().coerceIn(0, 100)
+                if (confidence < ConfidencePolicy.ASK_CONFIDENCE_THRESHOLD) {
+                    null
+                } else {
+                    DuplicateMatch(
+                        existing = existing,
+                        confidencePercent = confidence,
+                        action = ConfidencePolicy.decide(confidence)
+                    )
+                }
+            }
+            .maxByOrNull { it.confidencePercent }
+
+        return best
+    }
+
+    private fun amountScore(existing: Long, incoming: Long): Double {
+        val delta = abs(existing - incoming)
+        val tightTolerance = max(100L, incoming / 100L) // 1% or 100 FCFA
+        return when {
+            delta == 0L -> 1.0
+            delta <= tightTolerance -> 0.85
+            delta <= 1_000L -> 0.55
+            else -> 0.0
         }
+    }
+
+    private fun timeScore(existingEpochMs: Long, incomingEpochMs: Long): Double {
+        val deltaMs = abs(existingEpochMs - incomingEpochMs)
+        return when {
+            deltaMs <= Duration.ofHours(2).toMillis() -> 1.0
+            deltaMs <= Duration.ofHours(24).toMillis() -> 0.75
+            deltaMs <= Duration.ofHours(72).toMillis() -> 0.45
+            else -> 0.0
+        }
+    }
+
+    private fun merchantScore(existing: String?, incoming: String?): Double {
+        if (existing.isNullOrBlank() && incoming.isNullOrBlank()) return 0.5
+        if (existing.isNullOrBlank() || incoming.isNullOrBlank()) return 0.2
+        if (existing == incoming) return 1.0
+        val similarity = normalizedLevenshteinSimilarity(existing, incoming)
+        return similarity.coerceIn(0.0, 1.0)
+    }
+
+    private fun normalizedLevenshteinSimilarity(a: String, b: String): Double {
+        val distance = levenshtein(a, b)
+        val maxLen = max(a.length, b.length).coerceAtLeast(1)
+        return 1.0 - (distance.toDouble() / maxLen.toDouble())
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]
+            dp[0] = i
+            for (j in 1..b.length) {
+                val temp = dp[j]
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[j] = minOf(
+                    dp[j] + 1,
+                    dp[j - 1] + 1,
+                    prev + cost
+                )
+                prev = temp
+            }
+        }
+        return dp[b.length]
     }
 }

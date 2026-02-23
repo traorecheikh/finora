@@ -1,6 +1,7 @@
 package com.finora.app.features.recurring
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,7 +24,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.finora.app.core.ui.FinoraBottomSheet
+import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraTextField
 import com.finora.app.core.util.formatFcfa
+import com.finora.app.core.util.toMoneyAmountOrNull
 import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.TransactionType
@@ -43,7 +48,8 @@ fun RecurringRulesScreen(
     onNavigateBack: () -> Unit = {}
 ) {
     val rules by viewModel.rules.collectAsState()
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddSheet by remember { mutableStateOf(false) }
+    var ruleToDelete by remember { mutableStateOf<RecurringRule?>(null) }
 
     val totalRecurringExpenses = rules.filter { it.type == TransactionType.EXPENSE && it.isActive }.sumOf { it.amountPositive }
     val totalRecurringIncome = rules.filter { it.type == TransactionType.INCOME && it.isActive }.sumOf { it.amountPositive }
@@ -59,7 +65,7 @@ fun RecurringRulesScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showAddDialog = true }) {
+                    IconButton(onClick = { showAddSheet = true }) {
                         Icon(Icons.Rounded.Add, contentDescription = "Nouvelle Règle", tint = FinoraBlue)
                     }
                 },
@@ -78,7 +84,8 @@ fun RecurringRulesScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Row(
                         modifier = Modifier.padding(20.dp).fillMaxWidth(),
@@ -106,18 +113,46 @@ fun RecurringRulesScreen(
                 }
             } else {
                 items(rules, key = { it.id }) { rule ->
-                    RecurringRuleItem(rule = rule, onToggle = { viewModel.toggleRule(rule) }, onDelete = { viewModel.deleteRule(rule) })
+                    RecurringRuleItem(
+                        rule = rule,
+                        onToggle = { viewModel.toggleRule(rule) },
+                        onDelete = { ruleToDelete = rule }
+                    )
                 }
             }
         }
     }
 
-    if (showAddDialog) {
-        AddRecurringRuleDialog(
-            onDismiss = { showAddDialog = false },
+    if (showAddSheet) {
+        AddRecurringRuleSheet(
+            onDismiss = { showAddSheet = false },
             onConfirm = { label, type, amount, cadence ->
                 viewModel.addRule(label, type, amount, cadence)
-                showAddDialog = false
+                showAddSheet = false
+            }
+        )
+    }
+
+    ruleToDelete?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { ruleToDelete = null },
+            title = { Text("Supprimer ce flux ?") },
+            text = {
+                Text(
+                    "\"${rule.label}\" (${rule.amountPositive.formatFcfa()}) sera supprimé définitivement."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteRule(rule)
+                        ruleToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Supprimer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { ruleToDelete = null }) { Text("Annuler") }
             }
         )
     }
@@ -131,7 +166,8 @@ fun RecurringRuleItem(rule: RecurringRule, onToggle: () -> Unit, onDelete: () ->
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -196,9 +232,9 @@ fun RecurringRuleItem(rule: RecurringRule, onToggle: () -> Unit, onDelete: () ->
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddRecurringRuleDialog(
+fun AddRecurringRuleSheet(
     onDismiss: () -> Unit,
-    onConfirm: (String, TransactionType, Double, Cadence) -> Unit
+    onConfirm: (String, TransactionType, Long, Cadence) -> Unit
 ) {
     var label by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(TransactionType.EXPENSE) }
@@ -206,55 +242,96 @@ fun AddRecurringRuleDialog(
     var cadenceExpanded by remember { mutableStateOf(false) }
     var cadence by remember { mutableStateOf(Cadence.MONTHLY) }
 
-    AlertDialog(
+    FinoraBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Nouvelle Règle", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                OutlinedTextField(
-                    value = label, onValueChange = { label = it }, 
-                    label = { Text("Libellé") }, 
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(selected = type == TransactionType.EXPENSE, onClick = { type = TransactionType.EXPENSE }, label = { Text("Dépense") }, modifier = Modifier.padding(end = 8.dp))
-                    FilterChip(selected = type == TransactionType.INCOME, onClick = { type = TransactionType.INCOME }, label = { Text("Revenu") })
+        title = "Nouvelle Règle"
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            FinoraTextField(
+                value = label, 
+                onValueChange = { label = it }, 
+                label = "Libellé",
+                placeholder = "Ex: Loyer, Netflix...",
+                modifier = Modifier.fillMaxWidth()
+            )
+            
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val expenseSelected = type == TransactionType.EXPENSE
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (expenseSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                        .clickable { type = TransactionType.EXPENSE },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Dépense",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (expenseSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (expenseSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                
-                OutlinedTextField(
-                    value = amount, onValueChange = { amount = it }, 
-                    label = { Text("Montant (FCFA)") }, 
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), 
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                
-                ExposedDropdownMenuBox(expanded = cadenceExpanded, onExpandedChange = { cadenceExpanded = it }) {
-                    OutlinedTextField(
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (!expenseSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                        .clickable { type = TransactionType.INCOME },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Revenu",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (!expenseSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (!expenseSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            
+            FinoraTextField(
+                value = amount, 
+                onValueChange = { amount = it }, 
+                label = "Montant (FCFA)", 
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), 
+                modifier = Modifier.fillMaxWidth()
+            )
+            
+            ExposedDropdownMenuBox(expanded = cadenceExpanded, onExpandedChange = { cadenceExpanded = it }) {
+                Box(modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)) {
+                    FinoraTextField(
                         value = cadence.display,
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Fréquence") },
+                        label = "Fréquence",
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cadenceExpanded) },
-                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    ExposedDropdownMenu(expanded = cadenceExpanded, onDismissRequest = { cadenceExpanded = false }) {
-                        Cadence.entries.forEach { c ->
-                            DropdownMenuItem(text = { Text(c.display) }, onClick = { cadence = c; cadenceExpanded = false })
-                        }
+                }
+                ExposedDropdownMenu(expanded = cadenceExpanded, onDismissRequest = { cadenceExpanded = false }) {
+                    Cadence.entries.forEach { c ->
+                        DropdownMenuItem(text = { Text(c.display) }, onClick = { cadence = c; cadenceExpanded = false })
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { amount.toDoubleOrNull()?.let { if (it > 0 && label.isNotBlank()) onConfirm(label, type, it, cadence) } },
-                enabled = label.isNotBlank() && amount.toDoubleOrNull() != null
-            ) { Text("Créer") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
-    )
+            
+            Spacer(modifier = Modifier.height(16.dp))
+            
+            FinoraButton(
+                onClick = { amount.toMoneyAmountOrNull()?.let { if (it > 0L && label.isNotBlank()) onConfirm(label, type, it, cadence) } },
+                text = "Créer la règle",
+                enabled = label.isNotBlank() && amount.toMoneyAmountOrNull() != null
+            )
+        }
+    }
 }

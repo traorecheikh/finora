@@ -8,15 +8,23 @@ enum class TransactionType { INCOME, EXPENSE }
 
 @Entity(
     tableName = "transactions",
-    indices = [Index(value = ["recurringRuleId", "occurredAt"], unique = true)]
+    indices = [
+        Index(value = ["recurringRuleId", "occurredAt"], unique = true),
+        Index(value = ["occurredAt"]),
+        Index(value = ["type", "occurredAt"]),
+        Index(value = ["categoryId", "occurredAt"]),
+        Index(value = ["normalizedMerchant"]),
+        Index(value = ["normalizedMerchant", "type", "amountPositive", "occurredAt"])
+    ]
 )
 data class Transaction(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val occurredAt: Long,
-    val amountPositive: Double,
+    val amountPositive: Long,
     val type: TransactionType,
     val categoryId: Long,
     val merchant: String? = null,
+    val normalizedMerchant: String? = null,
     val note: String? = null,
     val recurringRuleId: Long? = null,
     val source: String = "manual"

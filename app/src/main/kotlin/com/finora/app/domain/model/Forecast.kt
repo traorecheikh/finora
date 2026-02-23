@@ -8,7 +8,7 @@ enum class ConfidenceLevel {
 
 data class ForecastPoint(
     val date: LocalDate,
-    val projectedBalance: Double,
+    val projectedBalance: Long,
     val confidence: ConfidenceLevel,
     val bufferApplied: Boolean
 )

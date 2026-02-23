@@ -8,8 +8,11 @@ import com.finora.app.data.local.FinoraDatabase
 import com.finora.app.data.local.dao.BudgetDao
 import com.finora.app.data.local.dao.CategoryDao
 import com.finora.app.data.local.dao.GoalDao
+import com.finora.app.data.local.dao.MerchantCategoryLearningDao
 import com.finora.app.data.local.dao.RecurringRuleDao
 import com.finora.app.data.local.dao.TransactionDao
+import com.finora.app.data.local.dao.TransactionTemplateDao
+import com.finora.app.data.local.dao.WaveSuggestionDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -25,7 +28,14 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): FinoraDatabase {
         return Room.databaseBuilder(context, FinoraDatabase::class.java, "finora_db")
-            .addMigrations(FinoraDatabase.MIGRATION_1_2, FinoraDatabase.MIGRATION_2_3)
+            .addMigrations(
+                FinoraDatabase.MIGRATION_1_2,
+                FinoraDatabase.MIGRATION_2_3,
+                FinoraDatabase.MIGRATION_3_4,
+                FinoraDatabase.MIGRATION_4_5,
+                FinoraDatabase.MIGRATION_5_6,
+                FinoraDatabase.MIGRATION_6_7
+            )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     super.onCreate(db)
@@ -84,4 +94,15 @@ object DatabaseModule {
 
     @Provides @Singleton
     fun provideCategoryDao(db: FinoraDatabase): CategoryDao = db.categoryDao()
+
+    @Provides @Singleton
+    fun provideTransactionTemplateDao(db: FinoraDatabase): TransactionTemplateDao = db.transactionTemplateDao()
+
+    @Provides @Singleton
+    fun provideMerchantCategoryLearningDao(db: FinoraDatabase): MerchantCategoryLearningDao =
+        db.merchantCategoryLearningDao()
+
+    @Provides @Singleton
+    fun provideWaveSuggestionDao(db: FinoraDatabase): WaveSuggestionDao =
+        db.waveSuggestionDao()
 }

@@ -54,7 +54,7 @@ class BudgetViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun addBudget(period: BudgetPeriod, scope: BudgetScope, categoryId: Long?, limitAmount: Double, rolloverPolicy: RolloverPolicy) {
+    fun addBudget(period: BudgetPeriod, scope: BudgetScope, categoryId: Long?, limitAmount: Long, rolloverPolicy: RolloverPolicy) {
         viewModelScope.launch {
             budgetRepository.insertBudget(
                 Budget(period = period, scope = scope, categoryId = if (scope == BudgetScope.CATEGORY) categoryId else null, limitAmount = limitAmount, rolloverPolicy = rolloverPolicy)

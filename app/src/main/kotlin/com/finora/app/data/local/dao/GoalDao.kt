@@ -16,5 +16,8 @@ interface GoalDao {
     suspend fun deleteGoal(goal: Goal)
 
     @Query("UPDATE goals SET currentAmount = :amount WHERE id = :id")
-    suspend fun updateGoalAmount(id: Long, amount: Double)
+    suspend fun updateGoalAmount(id: Long, amount: Long)
+
+    @Query("DELETE FROM goals")
+    suspend fun deleteAllGoals()
 }
