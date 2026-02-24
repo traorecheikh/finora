@@ -18,14 +18,20 @@ class SanitizeMerchantUseCase @Inject constructor() {
     operator fun invoke(rawMerchant: String?): MerchantNormalization {
         if (rawMerchant.isNullOrBlank()) return MerchantNormalization(null, null)
 
-        val ascii = Normalizer.normalize(rawMerchant, Normalizer.Form.NFD)
+        // 1. SPECIFIC WAVE PATTERN: "Mamadou Diallo (771234567)" -> "Mamadou Diallo"
+        val wavePattern = Regex("""(.+?)\s*\((\d+)\)""")
+        val waveMatch = wavePattern.find(rawMerchant)
+        val workingName = waveMatch?.groupValues?.get(1) ?: rawMerchant
+
+        val ascii = Normalizer.normalize(workingName, Normalizer.Form.NFD)
             .replace("\\p{M}+".toRegex(), "")
 
         val cleaned = ascii
             .lowercase(Locale.ROOT)
             .replace("[*#_]+".toRegex(), " ")
             .replace("[^a-z0-9\\s-]".toRegex(), " ")
-            .replace("\\b\\d{3,}\\b".toRegex(), " ")
+            // Remove standalone numbers (but keep if part of name like 'Cafe 42')
+            .replace("\\b\\d{4,}\\b".toRegex(), " ") 
             .replace("\\s+".toRegex(), " ")
             .trim()
 
@@ -33,7 +39,7 @@ class SanitizeMerchantUseCase @Inject constructor() {
 
         val filtered = cleaned
             .split(" ")
-            .filter { token -> token.isNotBlank() && token !in removableTokens }
+            .filter { token -> token.isNotBlank() && (token.length > 2 || token == "au") && token !in removableTokens }
             .joinToString(" ")
             .trim()
 

@@ -1,6 +1,7 @@
 package com.finora.app
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -25,6 +26,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        
+        handleIntent(intent)
 
         enableEdgeToEdge()
         setContent {
@@ -37,6 +40,20 @@ class MainActivity : FragmentActivity() {
                     RootScreen()
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        val suggestionId = intent.getLongExtra("wave_suggestion_id", -1L)
+        val openEdit = intent.getBooleanExtra("wave_open_edit", false)
+        if (suggestionId != -1L && openEdit) {
+            rootViewModel.onWaveEditTriggered(suggestionId)
         }
     }
 }

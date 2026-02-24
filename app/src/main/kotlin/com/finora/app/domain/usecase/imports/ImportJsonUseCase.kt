@@ -30,7 +30,8 @@ data class TransactionDto(
 data class ImportJsonSummary(
     val importedCount: Int,
     val skippedInvalidDateCount: Int,
-    val skippedInvalidTypeCount: Int
+    val skippedInvalidTypeCount: Int,
+    val skippedDuplicateCount: Int = 0
 )
 
 class ImportJsonUseCase @Inject constructor(
@@ -46,9 +47,11 @@ class ImportJsonUseCase @Inject constructor(
     suspend operator fun invoke(jsonString: String): Result<ImportJsonSummary> = runCatching {
         val dtos = json.decodeFromString<List<TransactionDto>>(jsonString)
         val defaultCategoryId = resolveDefaultCategoryIdUseCase()
-        var importedCount = 0
+        val toInsert = mutableListOf<Transaction>()
         var skippedInvalidDateCount = 0
         var skippedInvalidTypeCount = 0
+        var skippedDuplicateCount = 0
+        
         dtos.forEach { dto ->
             val epochMillis = try {
                 LocalDate.parse(dto.date, formatter).atStartOfDay(zoneId).toInstant().toEpochMilli()
@@ -64,8 +67,23 @@ class ImportJsonUseCase @Inject constructor(
                     return@forEach
                 }
             }
+
+            // DEDUPLICATION: Check if this transaction (or something very close) already exists
+            val startMs = epochMillis
+            val endMs = epochMillis + (24L * 3600 * 1000) - 1
+            val existing = transactionRepository.findSimilarTransaction(
+                startMs = startMs,
+                endMs = endMs,
+                amount = dto.amount,
+                type = type
+            )
+            if (existing != null) {
+                skippedDuplicateCount++
+                return@forEach
+            }
+
             val merchant = sanitizeMerchantUseCase(dto.merchant)
-            transactionRepository.insertTransaction(
+            toInsert.add(
                 Transaction(
                     occurredAt = epochMillis,
                     amountPositive = dto.amount,
@@ -77,23 +95,29 @@ class ImportJsonUseCase @Inject constructor(
                     source = "import"
                 )
             )
-            importedCount++
         }
-        if (skippedInvalidDateCount > 0 || skippedInvalidTypeCount > 0) {
+        
+        if (toInsert.isNotEmpty()) {
+            transactionRepository.insertTransactions(toInsert)
+        }
+
+        val importedCount = toInsert.size
+        if (skippedInvalidDateCount > 0 || skippedInvalidTypeCount > 0 || skippedDuplicateCount > 0) {
             Log.w(
                 "ImportJsonUseCase",
-                "Import completed with skipped rows (invalidDate=$skippedInvalidDateCount, invalidType=$skippedInvalidTypeCount)"
+                "Import completed with skipped rows (invalidDate=$skippedInvalidDateCount, invalidType=$skippedInvalidTypeCount, duplicates=$skippedDuplicateCount)"
             )
         }
         preferenceManager.setLastJsonImportSummary(
-            importedCount = importedCount,
-            skippedInvalidDateCount = skippedInvalidDateCount,
-            skippedInvalidTypeCount = skippedInvalidTypeCount
+            imported = importedCount,
+            skippedDate = skippedInvalidDateCount,
+            skippedType = skippedInvalidTypeCount
         )
         ImportJsonSummary(
             importedCount = importedCount,
             skippedInvalidDateCount = skippedInvalidDateCount,
-            skippedInvalidTypeCount = skippedInvalidTypeCount
+            skippedInvalidTypeCount = skippedInvalidTypeCount,
+            skippedDuplicateCount = skippedDuplicateCount
         )
     }
 }

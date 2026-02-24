@@ -9,15 +9,22 @@ import com.finora.app.data.local.datastore.JsonImportSummarySnapshot
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.AnomalySensitivity
 import com.finora.app.domain.model.Category
+import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.model.WaveSuggestion
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.WaveSuggestionRepository
+import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
+import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
+import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
+import com.finora.app.features.wave.WaveParser
 import com.github.doyaaaaaken.kotlincsv.dsl.csvWriter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -32,7 +39,10 @@ class SettingsViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val preferenceManager: PreferenceManager,
-    private val waveSuggestionRepository: WaveSuggestionRepository
+    private val waveSuggestionRepository: WaveSuggestionRepository,
+    private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase,
+    private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
+    private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
 ) : ViewModel() {
 
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
@@ -151,7 +161,94 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferenceManager.setInsightGhostSubscriptionEnabled(enabled) }
     }
 
-    fun exportCsvFile(context: Context): Result<ExportCsvResult> = runCatching {
+    suspend fun ignoreAllPendingWaveSuggestions(): Int {
+        return waveSuggestionRepository.ignoreAllPending()
+    }
+
+    suspend fun acceptAllPendingWaveSuggestions(): Int {
+        val pending = waveSuggestionRepository.getPending().first()
+        pending.forEach { suggestion ->
+            val categoryId = resolveWaveCategory(suggestion)
+            val normalized = sanitizeMerchantUseCase(suggestion.counterparty)
+            val totalAmount = resolveTotalAmount(suggestion)
+
+            transactionRepository.insertTransaction(
+                Transaction(
+                    occurredAt = suggestion.detectedAt,
+                    amountPositive = totalAmount,
+                    type = suggestion.type,
+                    categoryId = categoryId,
+                    merchant = normalized.displayName,
+                    normalizedMerchant = normalized.normalizedKey,
+                    note = buildWaveNote(suggestion),
+                    source = "wave"
+                )
+            )
+            waveSuggestionRepository.accept(suggestion.id)
+        }
+        return pending.size
+    }
+
+    private suspend fun resolveWaveCategory(suggestion: WaveSuggestion): Long {
+        val categorySuggestion = suggestCategoryForMerchantUseCase(suggestion.counterparty)
+        if (categorySuggestion != null && categorySuggestion.action == SuggestionAction.AUTO_PREFILL) {
+            return categorySuggestion.categoryId
+        }
+        return resolveDefaultCategoryIdUseCase()
+    }
+
+    private fun buildWaveNote(suggestion: WaveSuggestion): String {
+        val resolvedFee = resolveFee(suggestion)
+        return buildString {
+            append("Wave: ${suggestion.counterparty}")
+            resolvedFee?.let { if (it > 0) append(" (frais: ${it}F)") }
+        }
+    }
+
+    private fun resolveTotalAmount(suggestion: WaveSuggestion): Long {
+        return suggestion.amount + (resolveFee(suggestion) ?: 0L)
+    }
+
+    private fun resolveFee(suggestion: WaveSuggestion): Long? {
+        return suggestion.fee ?: WaveParser.extractFee(suggestion.rawText)
+    }
+
+    private val json = kotlinx.serialization.json.Json { 
+        prettyPrint = true
+        encodeDefaults = true 
+    }
+
+    fun exportJsonFile(context: Context): Result<ShareableResult> = runCatching {
+        val currentTransactions = transactions.value
+        require(currentTransactions.isNotEmpty()) { "Aucune transaction à exporter." }
+
+        val dtos = currentTransactions.map { t ->
+            com.finora.app.domain.usecase.imports.TransactionDto(
+                date = formatter.format(Instant.ofEpochMilli(t.occurredAt)),
+                amount = t.amountPositive,
+                type = if (t.type == TransactionType.INCOME) "REVENU" else "DEPENSE",
+                merchant = t.merchant,
+                note = t.note
+            )
+        }
+        
+        val jsonContent = json.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(com.finora.app.domain.usecase.imports.TransactionDto.serializer()),
+            dtos
+        )
+        
+        val exportDir = File(context.cacheDir, "exports").also { it.mkdirs() }
+        val file = File(exportDir, "finora_export_${System.currentTimeMillis()}.json")
+        file.writeText(jsonContent)
+        
+        ShareableResult(
+            uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file),
+            rowCount = currentTransactions.size,
+            mimeType = "application/json"
+        )
+    }
+
+    fun exportCsvFile(context: Context): Result<ShareableResult> = runCatching {
         val currentTransactions = transactions.value
         require(currentTransactions.isNotEmpty()) { "Aucune transaction à exporter." }
 
@@ -170,14 +267,17 @@ class SettingsViewModel @Inject constructor(
         val exportDir = File(context.cacheDir, "exports").also { it.mkdirs() }
         val file = File(exportDir, "finora_export_${System.currentTimeMillis()}.csv")
         file.writeText(csvContent)
-        ExportCsvResult(
+        
+        ShareableResult(
             uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file),
-            rowCount = currentTransactions.size
+            rowCount = currentTransactions.size,
+            mimeType = "text/csv"
         )
     }
 }
 
-data class ExportCsvResult(
+data class ShareableResult(
     val uri: Uri,
-    val rowCount: Int
+    val rowCount: Int,
+    val mimeType: String
 )

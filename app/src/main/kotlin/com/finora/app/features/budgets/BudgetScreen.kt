@@ -51,6 +51,7 @@ fun BudgetScreen(
 ) {
     val statuses by viewModel.budgetStatuses.collectAsState()
     var showAddSheet by remember { mutableStateOf(false) }
+    var editingBudget by remember { mutableStateOf<com.finora.app.domain.model.Budget?>(null) }
     var budgetToDelete by remember { mutableStateOf<BudgetStatus?>(null) }
 
     val totalBudget = statuses.sumOf { it.budget.limitAmount }
@@ -114,7 +115,11 @@ fun BudgetScreen(
                 }
             } else {
                 items(statuses, key = { it.budget.id }) { status ->
-                    BudgetStatusCard(status = status, onDelete = { budgetToDelete = status })
+                    BudgetStatusCard(
+                        status = status, 
+                        onEdit = { editingBudget = status.budget },
+                        onDelete = { budgetToDelete = status }
+                    )
                 }
             }
         }
@@ -128,6 +133,22 @@ fun BudgetScreen(
             onConfirm = { period, scope, categoryId, limit, rollover ->
                 viewModel.addBudget(period, scope, categoryId, limit, rollover)
                 showAddSheet = false
+            }
+        )
+    }
+
+    editingBudget?.let { budget ->
+        val categories by viewModel.categories.collectAsState()
+        AddBudgetSheet(
+            initialBudget = budget,
+            categories = categories,
+            onDismiss = { editingBudget = null },
+            onConfirm = { period, scope, categoryId, limit, rollover ->
+                viewModel.updateBudget(budget.copy(
+                    period = period, scope = scope, categoryId = categoryId,
+                    limitAmount = limit, rolloverPolicy = rollover
+                ))
+                editingBudget = null
             }
         )
     }
@@ -158,7 +179,7 @@ fun BudgetScreen(
 }
 
 @Composable
-fun BudgetStatusCard(status: BudgetStatus, onDelete: () -> Unit) {
+fun BudgetStatusCard(status: BudgetStatus, onEdit: () -> Unit, onDelete: () -> Unit) {
     val progress = if (status.budget.limitAmount > 0L) {
         (status.spent.toDouble() / status.budget.limitAmount.toDouble()).toFloat().coerceIn(0f, 1f)
     } else {
@@ -168,7 +189,8 @@ fun BudgetStatusCard(status: BudgetStatus, onDelete: () -> Unit) {
     // Animation
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
-        animationSpec = tween(durationMillis = 1000)
+        animationSpec = tween(durationMillis = 1000),
+        label = "BudgetProgress"
     )
     
     val progressColor = when {
@@ -183,7 +205,7 @@ fun BudgetStatusCard(status: BudgetStatus, onDelete: () -> Unit) {
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(20.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -270,20 +292,21 @@ fun BudgetStatusCard(status: BudgetStatus, onDelete: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddBudgetSheet(
+    initialBudget: com.finora.app.domain.model.Budget? = null,
     categories: List<com.finora.app.domain.model.Category>,
     onDismiss: () -> Unit,
     onConfirm: (BudgetPeriod, BudgetScope, Long?, Long, RolloverPolicy) -> Unit
 ) {
-    var period by remember { mutableStateOf(BudgetPeriod.MONTHLY) }
-    var scope by remember { mutableStateOf(BudgetScope.GLOBAL) }
-    var limitAmount by remember { mutableStateOf("") }
-    var rolloverPolicy by remember { mutableStateOf(RolloverPolicy.NONE) }
-    var selectedCategoryId by remember { mutableStateOf<Long?>(null) }
+    var period by remember(initialBudget) { mutableStateOf(initialBudget?.period ?: BudgetPeriod.MONTHLY) }
+    var scope by remember(initialBudget) { mutableStateOf(initialBudget?.scope ?: BudgetScope.GLOBAL) }
+    var limitAmount by remember(initialBudget) { mutableStateOf(initialBudget?.limitAmount?.toString() ?: "") }
+    var rolloverPolicy by remember(initialBudget) { mutableStateOf(initialBudget?.rolloverPolicy ?: RolloverPolicy.NONE) }
+    var selectedCategoryId by remember(initialBudget) { mutableStateOf(initialBudget?.categoryId) }
     var categoryExpanded by remember { mutableStateOf(false) }
 
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
-        title = "Nouveau Budget"
+        title = if (initialBudget != null) "Modifier le Budget" else "Nouveau Budget"
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column {
@@ -353,7 +376,7 @@ fun AddBudgetSheet(
             
             FinoraButton(
                 onClick = { limitAmount.toMoneyAmountOrNull()?.let { if (it > 0L) onConfirm(period, scope, selectedCategoryId, it, rolloverPolicy) } },
-                text = "Créer le budget",
+                text = if (initialBudget != null) "Mettre à jour" else "Créer le budget",
                 enabled = canConfirm
             )
         }

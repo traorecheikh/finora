@@ -15,14 +15,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,8 +53,8 @@ data class TopLevelRoute<T : Any>(
 // 5 Top-level routes as per PRD
 val TOP_LEVEL_ROUTES = listOf(
     TopLevelRoute("Accueil",      Screen.Home,         Icons.Rounded.Home),
-    TopLevelRoute("Journal",      Screen.Transactions, Icons.AutoMirrored.Rounded.List),
-    TopLevelRoute("Analyses",     Screen.Insights,     Icons.Rounded.Analytics),
+    TopLevelRoute("Journal",      Screen.Transactions(), Icons.AutoMirrored.Rounded.List),
+    TopLevelRoute("Assistant",    Screen.Assistant,    Icons.Rounded.Analytics),
     TopLevelRoute("Objectifs",    Screen.Goals,        Icons.Rounded.Flag),
     TopLevelRoute("Profil",       Screen.Settings,     Icons.Rounded.Settings),
 )
@@ -71,6 +64,8 @@ val TOP_LEVEL_ROUTES = listOf(
 fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
     val isOnboardingCompleted by viewModel.isOnboardingCompleted.collectAsState()
     val requiresAppUnlock by viewModel.requiresAppUnlock.collectAsState()
+    val isBottomBarVisible by viewModel.isBottomBarVisible.collectAsState()
+    val waveEditRequestId by viewModel.waveEditRequestId.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     if (isOnboardingCompleted == null) {
@@ -84,17 +79,26 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
-    val showBottomBar = TOP_LEVEL_ROUTES.any { route ->
+    val showBottomBar = isBottomBarVisible && TOP_LEVEL_ROUTES.any { route ->
         currentDestination?.hierarchy?.any { it.hasRoute(route.route::class) } == true
     }
 
     val startDestination: Screen =
         if (isOnboardingCompleted == true) Screen.Home else Screen.Onboarding
 
+    LaunchedEffect(waveEditRequestId) {
+        waveEditRequestId?.let { id ->
+            navController.navigate(Screen.Transactions(waveSuggestionId = id))
+            viewModel.clearWaveEditRequest()
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) {
-                viewModel.refreshLockState()
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.appEnteredForeground()
+                Lifecycle.Event.ON_STOP -> viewModel.appEnteredBackground()
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -104,36 +108,36 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                if (showBottomBar) {
+                    Box(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(bottom = 8.dp, start = 8.dp, end = 8.dp)
+                            .fillMaxWidth()
+                    ) {
+                        GlassBottomNavigation(
+                            currentDestination = currentDestination,
+                            onNavigate = { route ->
+                                navController.navigate(route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+                }
+            }
         ) { innerPadding ->
             FinoraNavHost(
                 navController    = navController,
                 startDestination = startDestination,
                 modifier         = Modifier.padding(innerPadding),
+                onToggleBottomBar = viewModel::setBottomBarVisible
             )
-        }
-
-        // Floating Liquid Glass Navigation - Optimized Width and Position
-        if (showBottomBar) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding() // Anchor to system nav bar
-                    .padding(bottom = 8.dp, start = 8.dp, end = 8.dp) // Narrower margins
-                    .fillMaxWidth()
-            ) {
-                GlassBottomNavigation(
-                    currentDestination = currentDestination,
-                    onNavigate = { route ->
-                        navController.navigate(route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-                )
-            }
         }
 
         if (isOnboardingCompleted == true && requiresAppUnlock) {

@@ -18,6 +18,9 @@ interface RecurringRuleDao {
     @Delete
     suspend fun deleteRule(rule: RecurringRule)
 
+    @Query("UPDATE recurring_rules SET categoryId = :targetCategoryId WHERE categoryId = :sourceCategoryId")
+    suspend fun reassignRules(sourceCategoryId: Long, targetCategoryId: Long)
+
     @Query("DELETE FROM recurring_rules")
     suspend fun deleteAllRules()
 }

@@ -47,7 +47,8 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         recentMerchants.forEach { similar ->
             val candidates = learningRepository.getCandidatesForMerchant(similar.merchantKey)
             candidates.forEach { candidate ->
-                val weight = candidate.usageCount.toDouble() * similar.similarity
+                val recencyFactor = computeRecencyFactor(candidate.lastUsedAt)
+                val weight = candidate.usageCount.toDouble() * similar.similarity * recencyFactor
                 weightedByCategory[candidate.categoryId] = (weightedByCategory[candidate.categoryId] ?: 0.0) + weight
                 weightedEvidence += weight
             }
@@ -74,18 +75,31 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         candidates: List<com.finora.app.domain.model.MerchantCategoryLearning>,
         similarityFactor: Double
     ): CategorySuggestion? {
-        val total = candidates.sumOf { it.usageCount }.coerceAtLeast(1)
+        val weightedEvidence = candidates.sumOf { 
+            it.usageCount.toDouble() * computeRecencyFactor(it.lastUsedAt) 
+        }.coerceAtLeast(1.0)
+        
         val top = candidates.first()
-        val topShare = (top.usageCount.toDouble() / total.toDouble()) * 100.0
-        val confidence = (topShare * evidenceFactor(total) * similarityFactor).roundToInt().coerceIn(0, 100)
+        val topWeight = top.usageCount.toDouble() * computeRecencyFactor(top.lastUsedAt)
+        
+        val topShare = (topWeight / weightedEvidence) * 100.0
+        val observations = candidates.sumOf { it.usageCount }
+        
+        val confidence = (topShare * evidenceFactor(observations) * similarityFactor).roundToInt().coerceIn(0, 100)
         val action = ConfidencePolicy.decide(confidence)
         if (action == SuggestionAction.NO_GUESS) return null
         return CategorySuggestion(
             categoryId = top.categoryId,
             confidencePercent = confidence,
             action = action,
-            observations = total
+            observations = observations
         )
+    }
+
+    private fun computeRecencyFactor(lastUsedAt: Long): Double {
+        val daysOld = (System.currentTimeMillis() - lastUsedAt) / (24 * 3600 * 1000.0)
+        // Halving weight every 45 days
+        return 1.0 / (1.0 + (daysOld / 45.0))
     }
 
     private fun evidenceFactor(total: Int): Double = when {

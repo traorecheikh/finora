@@ -11,4 +11,6 @@ interface WaveSuggestionRepository {
     suspend fun getById(id: Long): WaveSuggestion?
     suspend fun accept(id: Long)
     suspend fun ignore(id: Long)
+    suspend fun existsRecentDuplicate(rawText: String, minDetectedAt: Long): Boolean
+    suspend fun ignoreAllPending(): Int
 }

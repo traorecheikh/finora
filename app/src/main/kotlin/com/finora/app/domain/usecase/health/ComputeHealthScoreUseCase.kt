@@ -13,24 +13,30 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         currentBalance: Long,
         previousScore: Int?,
     ): HealthScore {
-        val savingsRate   = computeSavingsRate(recentTransactions)
-        val budgetHealth  = computeBudgetHealth(budgetStatuses)
-        val runwayHealth  = computeRunwayHealth(runwayDays)
-        val balanceHealth = computeBalanceHealth(currentBalance)
+        val monthlyExpenses = recentTransactions
+            .filter { it.type == TransactionType.EXPENSE }
+            .sumOf { it.amountPositive }
+            .coerceAtLeast(100_000L) // Default floor to avoid division by zero/insignificant values
 
-        val rawScore = (savingsRate * 0.35 + budgetHealth * 0.25 +
-                        runwayHealth * 0.25 + balanceHealth * 0.15)
+        val savingsRate   = computeSavingsRate(recentTransactions)
+        val budgetHealth  = computeWeightedBudgetHealth(budgetStatuses)
+        val runwayHealth  = computeRunwayHealth(runwayDays)
+        val balanceHealth = computeDynamicBalanceHealth(currentBalance, monthlyExpenses)
+
+        val rawScore = (savingsRate * 0.30 + budgetHealth * 0.25 +
+                        runwayHealth * 0.30 + balanceHealth * 0.15)
                         .coerceIn(0.0, 1.0)
+        
         val finalScore = if (currentBalance <= 0)
-            minOf((rawScore * 100).roundToInt(), 10)
+            (rawScore * 20).roundToInt() // Harsh penalty for debt
         else
             (rawScore * 100).roundToInt()
 
         val components = listOf(
-            HealthScoreComponent("savings_rate",  savingsRate,  0.35, "Taux d'épargne"),
-            HealthScoreComponent("budget_health", budgetHealth, 0.25, "Respect budgets"),
-            HealthScoreComponent("runway",        runwayHealth, 0.25, "Runway"),
-            HealthScoreComponent("balance",       balanceHealth, 0.15, "Solde courant"),
+            HealthScoreComponent("savings_rate",  savingsRate,  0.30, "Taux d'épargne"),
+            HealthScoreComponent("budget_health", budgetHealth, 0.25, "Discipline budgétaire"),
+            HealthScoreComponent("runway",        runwayHealth, 0.30, "Autonomie (Runway)"),
+            HealthScoreComponent("balance",       balanceHealth, 0.15, "Sécurité (Épargne)"),
         )
 
         val delta = previousScore?.let { finalScore - it } ?: 0
@@ -56,22 +62,32 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         return ((income - expense).toDouble() / income.toDouble()).coerceIn(0.0, 1.0)
     }
 
-    private fun computeBudgetHealth(budgetStatuses: List<BudgetStatus>): Double {
-        if (budgetStatuses.isEmpty()) return 0.7
-        val healthyCount = budgetStatuses.count { !it.isOverBudget }
-        return healthyCount.toDouble() / budgetStatuses.size
+    private fun computeWeightedBudgetHealth(budgetStatuses: List<BudgetStatus>): Double {
+        if (budgetStatuses.isEmpty()) return 0.4 // Penalty for no planning
+        
+        val totalLimit = budgetStatuses.sumOf { it.budget.limitAmount }.toDouble()
+        if (totalLimit <= 0) return 1.0
+        
+        val weightedHealth = budgetStatuses.sumOf { status ->
+            val health = if (status.isOverBudget) 0.0 else 1.0
+            val weight = status.budget.limitAmount.toDouble() / totalLimit
+            health * weight
+        }
+        return weightedHealth
     }
 
     private fun computeRunwayHealth(runwayDays: Double): Double = when {
         runwayDays <= 0 -> 0.0
-        runwayDays < 30 -> runwayDays / 30 * 0.3
-        runwayDays < 90 -> 0.3 + (runwayDays - 30) / 60 * 0.5
+        runwayDays < 30 -> runwayDays / 30 * 0.2
+        runwayDays < 180 -> 0.2 + (runwayDays - 30) / 150 * 0.8 // Scaling up to 6 months
         else            -> 1.0
     }
 
-    private fun computeBalanceHealth(currentBalance: Long): Double = when {
-        currentBalance <= 0L -> 0.0
-        else                 -> 1.0.coerceAtMost(currentBalance.toDouble() / 500_000.0)
+    private fun computeDynamicBalanceHealth(currentBalance: Long, monthlyExpenses: Long): Double {
+        if (currentBalance <= 0) return 0.0
+        val safetyBufferMonths = currentBalance.toDouble() / monthlyExpenses.toDouble()
+        // 3 months of expenses = 100% score for this component
+        return (safetyBufferMonths / 3.0).coerceIn(0.0, 1.0)
     }
 
     private fun buildDeltaReasons(

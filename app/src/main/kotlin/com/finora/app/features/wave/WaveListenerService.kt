@@ -30,33 +30,90 @@ class WaveListenerService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        Log.i(TAG, "Wave listener connected")
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        Log.w(TAG, "Wave listener disconnected")
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        if (sbn.packageName != WAVE_PACKAGE) return
+        if (!isWavePackage(sbn.packageName)) return
 
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
 
-        val content = bigText.ifBlank { text }.ifBlank { title }
-        if (content.isBlank()) return
+        val body = bigText.ifBlank { text }
+        val combined = listOf(title, body)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        val candidates = listOf(combined, body, text, title)
+            .map { compact(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
 
-        val draft = WaveParser.parse(content) ?: return
+        if (candidates.isEmpty()) {
+            Log.d(TAG, "Skipped blank Wave content: key=${sbn.key}")
+            return
+        }
+
+        var draft: WaveDraftTransaction? = null
+        var matchedContent = ""
+        for (candidate in candidates) {
+            draft = WaveParser.parse(candidate)
+            if (draft != null) {
+                matchedContent = candidate
+                break
+            }
+        }
+
+        if (draft == null) {
+            Log.d(
+                TAG,
+                "Wave parser miss. package=${sbn.packageName}, title='${compact(title)}', text='${compact(text)}', bigText='${compact(bigText)}'"
+            )
+            return
+        }
+        val parsedDraft = draft
+        Log.d(TAG, "Wave parser hit using='${compact(matchedContent)}'")
 
         serviceScope.launch {
+            val detectedAt = System.currentTimeMillis()
+            val minDetectedAt = detectedAt - DUPLICATE_WINDOW_MS
+            val isDuplicate = waveSuggestionRepository.existsRecentDuplicate(parsedDraft.rawText, minDetectedAt)
+            if (isDuplicate) {
+                Log.i(TAG, "Skipped duplicate Wave suggestion for content='${compact(parsedDraft.rawText)}'")
+                return@launch
+            }
+
             val suggestion = WaveSuggestion(
-                amount = draft.amount,
-                type = draft.type,
-                counterparty = draft.counterparty,
-                fee = draft.fee,
-                waveBalance = draft.waveBalance,
-                rawText = draft.rawText,
-                detectedAt = System.currentTimeMillis()
+                amount = parsedDraft.amount,
+                type = parsedDraft.type,
+                counterparty = parsedDraft.counterparty,
+                fee = parsedDraft.fee,
+                waveBalance = parsedDraft.waveBalance,
+                rawText = parsedDraft.rawText,
+                detectedAt = detectedAt
             )
             val suggestionId = waveSuggestionRepository.insert(suggestion)
-            postFinoraNotification(suggestionId, draft)
+            Log.i(TAG, "Stored Wave suggestion id=$suggestionId")
+            postFinoraNotification(suggestionId, parsedDraft)
         }
+    }
+
+    private fun isWavePackage(packageName: String): Boolean {
+        return packageName == WAVE_PACKAGE || packageName.startsWith(WAVE_PACKAGE_PREFIX)
+    }
+
+    private fun compact(raw: String): String {
+        return raw.replace(Regex("""\s+"""), " ").trim().take(180)
     }
 
     private fun postFinoraNotification(suggestionId: Long, draft: WaveDraftTransaction) {
@@ -120,9 +177,11 @@ class WaveListenerService : NotificationListenerService() {
 
     companion object {
         const val WAVE_PACKAGE = "com.wave.personal"
+        private const val WAVE_PACKAGE_PREFIX = "com.wave."
         const val CHANNEL_ID = "wave_transactions"
         const val NOTIF_TAG = "wave_suggestion"
 
         private const val TAG = "WaveListenerService"
+        private const val DUPLICATE_WINDOW_MS = 2 * 60 * 1000L
     }
 }

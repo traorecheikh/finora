@@ -10,6 +10,7 @@ class WaveParserTest {
     fun `cleanAmount strips dots and F suffix`() {
         assertEquals(5000L, WaveParser.cleanAmount("5000F"))
         assertEquals(10000L, WaveParser.cleanAmount("10.000F"))
+        assertEquals(1684L, WaveParser.cleanAmount("1,684F"))
         assertEquals(150000L, WaveParser.cleanAmount("150.000F"))
         assertEquals(5000L, WaveParser.cleanAmount("5000"))
         assertEquals(1500000L, WaveParser.cleanAmount("1.500.000F"))
@@ -25,6 +26,30 @@ class WaveParserTest {
         assertEquals("Burger King", result.counterparty)
         assertNull(result.fee)
         assertEquals(10000L, result.waveBalance)
+    }
+
+    @Test
+    fun `parse merchant payment from vous avez paye format with accent`() {
+        val text = "Paiement Réussi! Vous avez payé 500F à SunuBRT le 23/02/2026 à 13h07 Nouveau solde: 1.200F."
+        val result = WaveParser.parse(text)
+        assertNotNull(result)
+        assertEquals(TransactionType.EXPENSE, result!!.type)
+        assertEquals(500L, result.amount)
+        assertEquals("SunuBRT", result.counterparty)
+        assertNull(result.fee)
+        assertEquals(1200L, result.waveBalance)
+    }
+
+    @Test
+    fun `parse merchant payment from vous avez paye format without accents`() {
+        val text = "Paiement Reussi! Vous avez paye 500F a SunuBRT le 23/02/2026 a 13h07 Nouveau solde: 1.200F."
+        val result = WaveParser.parse(text)
+        assertNotNull(result)
+        assertEquals(TransactionType.EXPENSE, result!!.type)
+        assertEquals(500L, result.amount)
+        assertEquals("SunuBRT", result.counterparty)
+        assertNull(result.fee)
+        assertEquals(1200L, result.waveBalance)
     }
 
     @Test
@@ -103,5 +128,84 @@ class WaveParserTest {
         assertNotNull(result)
         assertEquals(1500000L, result!!.amount)
         assertEquals(2500000L, result.waveBalance)
+    }
+
+    @Test
+    fun `parse transfer out with comma balance and multiline format`() {
+        val text = """
+            Transfert réussi!
+            Vous avez envoyé 5F
+            A Houleymatou Diallo (782775579)
+            22/02/2026 à 20h35
+            Frais: 5F
+            Nouveau solde: 1,684F
+        """.trimIndent()
+
+        val result = WaveParser.parse(text)
+        assertNotNull(result)
+        assertEquals(TransactionType.EXPENSE, result!!.type)
+        assertEquals(5L, result.amount)
+        assertTrue(result.counterparty.contains("Houleymatou Diallo"))
+        assertTrue(result.counterparty.contains("782775579"))
+        assertEquals(5L, result.fee)
+        assertEquals(1684L, result.waveBalance)
+    }
+
+    @Test
+    fun `parse reimbursement with comma balance`() {
+        val text = """
+            Remboursement réussi!
+            Votre paiement de 10F vers Houleymatou Diallo vous a été retourné.
+            Nouveau solde: 1,694F.
+        """.trimIndent()
+
+        val result = WaveParser.parse(text)
+        assertNotNull(result)
+        assertEquals(TransactionType.INCOME, result!!.type)
+        assertEquals(10L, result.amount)
+        assertTrue(result.counterparty.contains("Houleymatou Diallo"))
+        assertEquals(1694L, result.waveBalance)
+    }
+
+    @Test
+    fun `parse transfer out from body only with reference token`() {
+        val text = "Vous avez envoyé 100F A Idrissa M Traore (789712639) 23/02/2026 à 13h07 Frais: 5F Nouveau solde: 1.089F Avec WDF T22IZXF6N5YR4IMS3"
+        val result = WaveParser.parse(text)
+        assertNotNull(result)
+        assertEquals(TransactionType.EXPENSE, result!!.type)
+        assertEquals(100L, result.amount)
+        assertTrue(result.counterparty.contains("Idrissa M Traore"))
+        assertTrue(result.counterparty.contains("789712639"))
+        assertEquals(5L, result.fee)
+        assertEquals(1089L, result.waveBalance)
+    }
+
+    @Test
+    fun `parse reimbursement from body only`() {
+        val text = "Votre paiement de 105F vers Silly Traore vous a été retourné. Nouveau solde: 1.194F."
+        val result = WaveParser.parse(text)
+        assertNotNull(result)
+        assertEquals(TransactionType.INCOME, result!!.type)
+        assertEquals(105L, result.amount)
+        assertTrue(result.counterparty.contains("Silly Traore"))
+        assertEquals(1194L, result.waveBalance)
+    }
+
+    @Test
+    fun `parse transfer out with vers and no phone`() {
+        val text = "Transfert réussi! Vous avez envoyé 100F vers Nespa Frais: 5F Nouveau solde: 1.089F"
+        val result = WaveParser.parse(text)
+        assertNotNull(result)
+        assertEquals(TransactionType.EXPENSE, result!!.type)
+        assertEquals(100L, result.amount)
+        assertEquals("Nespa", result.counterparty)
+        assertEquals(5L, result.fee)
+        assertEquals(1089L, result.waveBalance)
+    }
+
+    @Test
+    fun `extract fee from raw text`() {
+        val text = "Vous avez envoyé 100F vers Nespa Frais: 5F Nouveau solde: 1.089F"
+        assertEquals(5L, WaveParser.extractFee(text))
     }
 }

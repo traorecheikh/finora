@@ -48,29 +48,46 @@ import kotlinx.coroutines.flow.collectLatest
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionsScreen(
-    viewModel: TransactionsViewModel = hiltViewModel()
+    waveSuggestionId: Long? = null,
+    viewModel: TransactionsViewModel = hiltViewModel(),
+    onNavigateToDetail: (Long) -> Unit = {}
 ) {
     val transactions by viewModel.transactions.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val templates by viewModel.templates.collectAsState()
     val categorySuggestion by viewModel.categorySuggestion.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
+    val selectedCategoryId by viewModel.selectedCategoryId.collectAsState()
+    val dateRange by viewModel.dateRange.collectAsState()
+    val waveSuggestionDraft by viewModel.waveSuggestionDraft.collectAsState()
     val hasLoadedTransactions by viewModel.hasLoadedTransactions.collectAsState()
     var showAddSheet by remember { mutableStateOf(false) }
     var showBulkSheet by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<Transaction?>(null) }
-    var duplicatePending by remember { mutableStateOf<Pair<Transaction, DuplicateMatch>?>(null) }
-    var balanceRiskPending by remember { mutableStateOf<Pair<Transaction, Long>?>(null) }
+    var duplicatePending by remember { mutableStateOf<Triple<Transaction, DuplicateMatch, Pair<Long?, Long?>>?>(null) }
+    var balanceRiskPending by remember { mutableStateOf<Triple<Transaction, Long, Pair<Long?, Long?>>?>(null) }
     var transactionToDelete by remember { mutableStateOf<Transaction?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(waveSuggestionId) {
+        if (waveSuggestionId != null) {
+            viewModel.loadWaveSuggestion(waveSuggestionId)
+        }
+    }
+
+    LaunchedEffect(waveSuggestionDraft) {
+        if (waveSuggestionDraft != null) {
+            showAddSheet = true
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.event.collectLatest { event ->
             when (event) {
                 is TransactionEvent.DuplicateDetected ->
-                    duplicatePending = event.pending to event.match
+                    duplicatePending = Triple(event.pending, event.match, event.waveSuggestionId to event.fee)
                 is TransactionEvent.BalanceRiskDetected ->
-                    balanceRiskPending = event.pending to event.projectedBalance
+                    balanceRiskPending = Triple(event.pending, event.projectedBalance, event.waveSuggestionId to event.fee)
                 is TransactionEvent.Message ->
                     snackbarHostState.showSnackbar(event.text)
             }
@@ -124,6 +141,32 @@ fun TransactionsScreen(
                 }
             )
 
+            // Filter Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Category Filter Chip
+                FilterChip(
+                    selected = selectedCategoryId == null,
+                    onClick = { viewModel.selectCategory(null) },
+                    label = { Text("Toutes") }
+                )
+                categories.values.forEach { category ->
+                    FilterChip(
+                        selected = selectedCategoryId == category.id,
+                        onClick = { viewModel.selectCategory(category.id) },
+                        label = { Text(category.name) },
+                        leadingIcon = {
+                            CategoryIcon(category.icon, null, modifier = Modifier.size(18.dp))
+                        }
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -175,7 +218,7 @@ fun TransactionsScreen(
                         TransactionCard(
                             transaction = transaction,
                             category = categories[transaction.categoryId],
-                            onEdit = { editingTransaction = it },
+                            onEdit = { onNavigateToDetail(it.id) },
                             onDelete = { transactionToDelete = transaction }
                         )
                     }
@@ -188,17 +231,29 @@ fun TransactionsScreen(
             AddTransactionSheet(
                 categories = categories.values.toList(),
                 categorySuggestion = categorySuggestion,
+                waveSuggestionDraft = waveSuggestionDraft,
                 onMerchantChanged = { viewModel.onMerchantDraftChanged(it) },
                 onDismiss = {
                     viewModel.clearCategorySuggestion()
+                    viewModel.clearWaveSuggestionDraft()
                     showAddSheet = false
                 },
                 onSaveTemplate = { name, amount, type, categoryId, merchant, note ->
                     viewModel.saveTemplate(name, amount, type, categoryId, merchant, note)
                 },
                 onAdd = { amount, type, categoryId, merchant, note, date ->
-                    viewModel.addTransaction(amount, type, categoryId, merchant, note, date)
+                    viewModel.addTransaction(
+                        amount = amount, 
+                        type = type, 
+                        categoryId = categoryId, 
+                        merchant = merchant, 
+                        note = note, 
+                        occurredAt = date,
+                        waveSuggestionId = waveSuggestionDraft?.id,
+                        fee = waveSuggestionDraft?.fee
+                    )
                     viewModel.clearCategorySuggestion()
+                    viewModel.clearWaveSuggestionDraft()
                     showAddSheet = false
                 }
             )
@@ -220,8 +275,8 @@ fun TransactionsScreen(
             )
         }
 
-        // Duplicate proposal dialog (Keep as Alert for critical warning)
-        duplicatePending?.let { (pending, match) ->
+        // Duplicate proposal dialog
+        duplicatePending?.let { (pending, match, waveData) ->
             AlertDialog(
                 onDismissRequest = { duplicatePending = null },
                 title = { Text("Transaction similaire détectée") },
@@ -232,7 +287,7 @@ fun TransactionsScreen(
                 },
                 confirmButton = {
                     Button(onClick = {
-                        viewModel.forceSaveTransaction(pending)
+                        viewModel.forceSaveTransaction(pending, waveData.first)
                         duplicatePending = null
                     }) { Text("Enregistrer quand même") }
                 },
@@ -242,7 +297,7 @@ fun TransactionsScreen(
             )
         }
 
-        balanceRiskPending?.let { (pending, projectedBalance) ->
+        balanceRiskPending?.let { (pending, projectedBalance, waveData) ->
             AlertDialog(
                 onDismissRequest = { balanceRiskPending = null },
                 title = { Text("Alerte assistant") },
@@ -253,7 +308,7 @@ fun TransactionsScreen(
                 },
                 confirmButton = {
                     Button(onClick = {
-                        viewModel.forceSaveAfterRisk(pending)
+                        viewModel.forceSaveAfterRisk(pending, waveData.first)
                         balanceRiskPending = null
                     }) { Text("Continuer") }
                 },
@@ -375,20 +430,31 @@ fun TransactionCard(
 fun AddTransactionSheet(
     categories: List<Category>,
     categorySuggestion: CategorySuggestion? = null,
+    waveSuggestionDraft: com.finora.app.domain.model.WaveSuggestion? = null,
     onMerchantChanged: ((String) -> Unit)? = null,
     initialTransaction: Transaction? = null,
     onDismiss: () -> Unit,
     onSaveTemplate: ((name: String, amount: Long, type: TransactionType, categoryId: Long?, merchant: String?, note: String?) -> Unit)? = null,
     onAdd: (amount: Long, type: TransactionType, categoryId: Long?, merchant: String?, note: String?, occurredAt: Long) -> Unit
 ) {
-    var amount by remember(initialTransaction) { mutableStateOf(initialTransaction?.amountPositive?.toString() ?: "") }
-    var type by remember(initialTransaction) { mutableStateOf(initialTransaction?.type ?: TransactionType.EXPENSE) }
-    var merchant by remember(initialTransaction) { mutableStateOf(initialTransaction?.merchant ?: "") }
-    var note by remember(initialTransaction) { mutableStateOf(initialTransaction?.note ?: "") }
-    var selectedDate by remember(initialTransaction) {
+    var amount by remember(initialTransaction, waveSuggestionDraft) { 
+        mutableStateOf(initialTransaction?.amountPositive?.toString() ?: waveSuggestionDraft?.amount?.toString() ?: "") 
+    }
+    var type by remember(initialTransaction, waveSuggestionDraft) { 
+        mutableStateOf(initialTransaction?.type ?: waveSuggestionDraft?.type ?: TransactionType.EXPENSE) 
+    }
+    var merchant by remember(initialTransaction, waveSuggestionDraft) { 
+        mutableStateOf(initialTransaction?.merchant ?: waveSuggestionDraft?.counterparty ?: "") 
+    }
+    var note by remember(initialTransaction, waveSuggestionDraft) { 
+        mutableStateOf(initialTransaction?.note ?: waveSuggestionDraft?.let { "Wave: ${it.counterparty}" } ?: "") 
+    }
+    var selectedDate by remember(initialTransaction, waveSuggestionDraft) {
         mutableStateOf(
             if (initialTransaction != null)
                 java.time.Instant.ofEpochMilli(initialTransaction.occurredAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            else if (waveSuggestionDraft != null)
+                java.time.Instant.ofEpochMilli(waveSuggestionDraft.detectedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
             else java.time.LocalDate.now()
         )
     }

@@ -28,7 +28,7 @@ class RecurringDiscoveryWorker @AssistedInject constructor(
             val priorWatermark = preferenceManager.recurringDiscoveryScanWatermarkEpochMs.first()
             val fallbackLookback = now - DAYS_400_MS
             val scanFrom = priorWatermark
-                ?.minus(DAYS_120_MS)
+                ?.let { it - DAYS_120_MS }
                 ?.coerceAtLeast(fallbackLookback)
                 ?: fallbackLookback
 
@@ -63,19 +63,24 @@ class RecurringDiscoveryWorker @AssistedInject constructor(
 
             var candidateCount = 0
             grouped.forEach { (_, occurrences) ->
-                if (occurrences.size < 3) return@forEach
+                if (occurrences.size < 4) return@forEach
+                
                 val sorted = occurrences.sorted()
+                val spanDays = ((sorted.last() - sorted.first()) / DAY_MS).toInt()
+                
                 val intervalsInDays = sorted.zipWithNext { a, b ->
                     ((b - a) / DAY_MS).toInt()
                 }.filter { it > 0 }
-                if (intervalsInDays.size < 2) return@forEach
+                if (intervalsInDays.size < 3) return@forEach
 
                 val median = intervalsInDays.sorted()[intervalsInDays.size / 2]
+                if (spanDays < (median * 1.8).toInt()) return@forEach
+
                 val baseScore = when {
-                    median in 26..34 -> 85 // monthly
-                    median in 13..15 -> 78 // biweekly
-                    median in 6..8 -> 80 // weekly
-                    median in 1..2 -> 70 // daily
+                    median in 26..34 -> 90 
+                    median in 13..15 -> 82 
+                    median in 6..8 -> 85 
+                    median in 1..2 -> 65 
                     else -> 0
                 }
                 if (baseScore == 0) return@forEach
@@ -83,10 +88,12 @@ class RecurringDiscoveryWorker @AssistedInject constructor(
                 val avgDeviation = intervalsInDays
                     .map { abs(it - median).toDouble() }
                     .average()
-                val confidence = (baseScore - (avgDeviation * 2.0).roundToInt() + occurrences.size.coerceAtMost(10))
-                    .coerceIn(0, 100)
+                
+                val consistencyPenalty = (avgDeviation * 4.0).roundToInt()
+                val volumeBonus = (occurrences.size - 4) * 2
+                val confidence = (baseScore - consistencyPenalty + volumeBonus).coerceIn(0, 100)
 
-                if (confidence >= 60) {
+                if (confidence >= 70) {
                     candidateCount++
                 }
             }
@@ -94,8 +101,8 @@ class RecurringDiscoveryWorker @AssistedInject constructor(
             val watermark = if (grouped.isEmpty()) now else maxSeenOccurredAt
             preferenceManager.setRecurringDiscoverySnapshot(
                 candidateCount = candidateCount,
-                runEpochMs = now,
-                scanWatermarkEpochMs = watermark
+                runMs = now,
+                scanWatermark = watermark
             )
             Result.success()
         }.getOrElse { error ->

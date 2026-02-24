@@ -12,4 +12,5 @@ class RecurringRuleRepositoryImpl @Inject constructor(
     override fun getAllRecurringRules(): Flow<List<RecurringRule>> = dao.getAllRules()
     override suspend fun insertRecurringRule(rule: RecurringRule) = dao.insertRule(rule)
     override suspend fun deleteRecurringRule(rule: RecurringRule) = dao.deleteRule(rule)
+    override suspend fun reassignRules(sourceCategoryId: Long, targetCategoryId: Long) = dao.reassignRules(sourceCategoryId, targetCategoryId)
 }

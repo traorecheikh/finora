@@ -29,13 +29,25 @@ class ResolveDefaultCategoryIdUseCase @Inject constructor(
                 "courses" to "Courses",
                 "shopping" to "Shopping",
                 "resto" to "Restaurant",
+                "restaurant" to "Restaurant",
+                "alimentation" to "Courses",
                 "internet" to "Services",
                 "facture" to "Factures",
                 "edf" to "Services",
                 "sde" to "Services",
                 "senelec" to "Services",
                 "eau" to "Services",
-                "sde" to "Services"
+                "transport" to "Transport",
+                "brt" to "Transport",
+                "bus" to "Transport",
+                "taxi" to "Transport",
+                "uber" to "Transport",
+                "yango" to "Transport",
+                "sunu" to "Transport",
+                "transfert" to "Autre",
+                "envoyé" to "Autre",
+                "envoye" to "Autre",
+                "envoi" to "Autre"
             )
 
             for ((keyword, categoryName) in keywordMap) {

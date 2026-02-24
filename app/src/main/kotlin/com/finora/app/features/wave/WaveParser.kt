@@ -13,67 +13,101 @@ data class WaveDraftTransaction(
 
 object WaveParser {
 
-    // Amount pattern: digits with optional dot-thousands, mandatory F suffix
-    // e.g. "5000F", "10.000F", "1.500.000F"
-    private const val AMT = """([\d.]+)F"""
-
-    private val MERCHANT_PAYMENT = Regex(
-        """Paiement réussi!\s*Paiement de ${AMT}\s+à\s+(.+?)\s+effectué\.\s*Nouveau solde:\s*${AMT}\.""",
+    // Amount pattern: digits with optional thousand separators and mandatory F suffix
+    // e.g. "5000F", "10.000F", "1,684F", "1 684F"
+    private const val AMT = """([\d., ]+)F"""
+    private val FEE_ONLY = Regex(
+        """Frais:\s*${AMT}""",
         RegexOption.IGNORE_CASE
     )
 
+    private val MERCHANT_PAYMENT = Regex(
+        """(?:Paiement réussi!\s*)?Paiement de ${AMT}\s+à\s+(.+?)\s+effectué\.(?:\s*Nouveau solde:\s*${AMT})?(?:\.)?""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val MERCHANT_PAYMENT_ALT = Regex(
+        """Vous\s+avez\s+pay[ée]\s+${AMT}\s+[aà]\s+(.+?)(?=\s+(?:le\s+\d{1,2}|Frais:|Nouveau\s+solde:|$))(?:\s+le\s+\d{1,2}.*?(?=\s+(?:Frais:|Nouveau\s+solde:|$)))?\s*(?:Frais:\s*${AMT}\s*)?(?:Nouveau\s+solde:\s*${AMT})?(?:\.)?""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
     private val TRANSFER_OUT = Regex(
-        """Transfert réussi!\s*Vous avez envoyé ${AMT}\s+A\s+(.+?)\s+\((\d+)\)\s+\d{2}/\d{2}/\d{4}\s+à\s+\d{2}h\d{2}\s+Frais:\s*${AMT}\s+Nouveau solde:\s*${AMT}""",
+        """(?:Transfert réussi!\s*)?Vous avez envoyé ${AMT}\s+(?:[AÀ]|vers)\s+(.+?)(?:\s+\((\d+)\))?(?:\s+\d{2}/\d{2}/\d{4}\s+à\s+\d{2}h\d{2})?\s+Frais:\s*${AMT}\s+Nouveau solde:\s*${AMT}(?:\s+Avec\s+\S+.*)?(?:\.)?""",
         RegexOption.IGNORE_CASE
     )
 
     private val TRANSFER_IN = Regex(
-        """Transfert reçu!\s*Vous avez reçu ${AMT}\s+de\s+(.+?)\s+\((\d+)\)\.\s*Nouveau solde:\s*${AMT}\.""",
+        """(?:Transfert reçu!\s*)?Vous avez reçu ${AMT}\s+de\s+(.+?)\s+\((\d+)\)\.\s*Nouveau solde:\s*${AMT}(?:\.)?""",
         RegexOption.IGNORE_CASE
     )
 
     private val REIMBURSEMENT = Regex(
-        """Remboursement réussi!\s*Votre paiement de ${AMT}\s+vers\s+(.+?)\s+vous a été retourné\.\s*Nouveau solde:\s*${AMT}\.""",
+        """(?:Remboursement réussi!\s*)?Votre paiement de ${AMT}\s+vers\s+(.+?)\s+vous a été retourné\.\s*Nouveau solde:\s*${AMT}(?:\.)?""",
         RegexOption.IGNORE_CASE
     )
 
     private val CASH_IN = Regex(
-        """Dépôt réussi!\s*Dépôt de ${AMT}\s+effectué chez\s+(.+?)\.\s*Nouveau solde:\s*${AMT}\.""",
+        """(?:Dépôt réussi!\s*)?Dépôt de ${AMT}\s+effectué chez\s+(.+?)\.\s*Nouveau solde:\s*${AMT}(?:\.)?""",
         RegexOption.IGNORE_CASE
     )
 
     private val CASH_OUT = Regex(
-        """Retrait réussi!\s*Retrait de ${AMT}\s+effectué chez\s+(.+?)\.\s*Frais:\s*${AMT}\.\s*Nouveau solde:\s*${AMT}\.""",
+        """(?:Retrait réussi!\s*)?Retrait de ${AMT}\s+effectué chez\s+(.+?)\.\s*Frais:\s*${AMT}\.\s*Nouveau solde:\s*${AMT}(?:\.)?""",
         RegexOption.IGNORE_CASE
     )
 
     fun parse(text: String): WaveDraftTransaction? {
-        parseMerchantPayment(text)?.let { return it }
-        parseTransferOut(text)?.let { return it }
-        parseTransferIn(text)?.let { return it }
-        parseReimbursement(text)?.let { return it }
-        parseCashIn(text)?.let { return it }
-        parseCashOut(text)?.let { return it }
+        val normalized = normalize(text)
+        parseMerchantPayment(normalized)?.let { return it }
+        parseTransferOut(normalized)?.let { return it }
+        parseTransferIn(normalized)?.let { return it }
+        parseReimbursement(normalized)?.let { return it }
+        parseCashIn(normalized)?.let { return it }
+        parseCashOut(normalized)?.let { return it }
         return null
     }
 
+    private fun normalize(text: String): String {
+        return text
+            .replace('\u00A0', ' ')
+            .replace('\u202F', ' ')
+            .replace('\u2007', ' ')
+    }
+
     private fun parseMerchantPayment(text: String): WaveDraftTransaction? {
-        val m = MERCHANT_PAYMENT.find(text) ?: return null
+        val canonical = MERCHANT_PAYMENT.find(text)
+        if (canonical != null) {
+            val balance = canonical.groupValues.getOrNull(3).orEmpty()
+            return WaveDraftTransaction(
+                type = TransactionType.EXPENSE,
+                amount = cleanAmount(canonical.groupValues[1]),
+                counterparty = canonical.groupValues[2].trim().trimEnd('.', ','),
+                waveBalance = balance.takeIf { it.isNotBlank() }?.let(::cleanAmount),
+                rawText = text
+            )
+        }
+
+        val alt = MERCHANT_PAYMENT_ALT.find(text) ?: return null
+        val fee = alt.groupValues.getOrNull(3).orEmpty()
+        val balance = alt.groupValues.getOrNull(4).orEmpty()
         return WaveDraftTransaction(
             type = TransactionType.EXPENSE,
-            amount = cleanAmount(m.groupValues[1]),
-            counterparty = m.groupValues[2].trim(),
-            waveBalance = cleanAmount(m.groupValues[3]),
+            amount = cleanAmount(alt.groupValues[1]),
+            counterparty = alt.groupValues[2].trim().trimEnd('.', ','),
+            fee = fee.takeIf { it.isNotBlank() }?.let(::cleanAmount),
+            waveBalance = balance.takeIf { it.isNotBlank() }?.let(::cleanAmount),
             rawText = text
         )
     }
 
     private fun parseTransferOut(text: String): WaveDraftTransaction? {
         val m = TRANSFER_OUT.find(text) ?: return null
+        val recipient = m.groupValues[2].trim()
+        val phone = m.groupValues[3]
         return WaveDraftTransaction(
             type = TransactionType.EXPENSE,
             amount = cleanAmount(m.groupValues[1]),
-            counterparty = "${m.groupValues[2].trim()} (${m.groupValues[3]})",
+            counterparty = if (phone.isBlank()) recipient else "$recipient ($phone)",
             fee = cleanAmount(m.groupValues[4]),
             waveBalance = cleanAmount(m.groupValues[5]),
             rawText = text
@@ -128,5 +162,11 @@ object WaveParser {
     internal fun cleanAmount(raw: String): Long {
         val cleaned = raw.replace(Regex("[^0-9]"), "")
         return cleaned.toLongOrNull() ?: 0L
+    }
+
+    fun extractFee(rawText: String): Long? {
+        val normalized = normalize(rawText)
+        val m = FEE_ONLY.find(normalized) ?: return null
+        return cleanAmount(m.groupValues[1]).takeIf { it > 0L }
     }
 }

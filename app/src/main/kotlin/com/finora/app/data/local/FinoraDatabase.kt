@@ -16,6 +16,7 @@ import com.finora.app.data.local.dao.WaveSuggestionDao
 import com.finora.app.domain.model.Budget
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.Goal
+import com.finora.app.domain.model.HealthScoreHistory
 import com.finora.app.domain.model.MerchantCategoryLearning
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
@@ -31,9 +32,10 @@ import com.finora.app.domain.model.WaveSuggestion
         Goal::class,
         TransactionTemplate::class,
         MerchantCategoryLearning::class,
-        WaveSuggestion::class
+        WaveSuggestion::class,
+        HealthScoreHistory::class
     ],
-    version = 7,
+    version = 10,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -46,6 +48,13 @@ abstract class FinoraDatabase : RoomDatabase() {
     abstract fun transactionTemplateDao(): TransactionTemplateDao
     abstract fun merchantCategoryLearningDao(): MerchantCategoryLearningDao
     abstract fun waveSuggestionDao(): WaveSuggestionDao
+    abstract fun healthScoreHistoryDao(): com.finora.app.data.local.dao.HealthScoreHistoryDao
+
+    fun runMaintenance() {
+        val db = openHelper.writableDatabase
+        db.execSQL("VACUUM")
+        db.execSQL("ANALYZE")
+    }
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -309,6 +318,39 @@ abstract class FinoraDatabase : RoomDatabase() {
                 database.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_wave_suggestions_detectedAt ON wave_suggestions(detectedAt)"
                 )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS health_score_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        score INTEGER NOT NULL,
+                        recordedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_8_10 = object : Migration(8, 10) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE transactions ADD COLUMN metadata TEXT")
+                database.execSQL("ALTER TABLE goals ADD COLUMN kind TEXT NOT NULL DEFAULT 'SAVINGS'")
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE transactions ADD COLUMN metadata TEXT")
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE goals ADD COLUMN kind TEXT NOT NULL DEFAULT 'SAVINGS'")
             }
         }
     }

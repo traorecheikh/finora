@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 data class Insight(
@@ -134,19 +136,27 @@ class GenerateInsightsUseCase @Inject constructor(
             )
         }
 
-        // Rule 5: Large single expense (> 30% of monthly income)
+        // Rule 5: Large single expense
         if (income30 > 0L) {
             val largeExpense = recent
                 .filter { it.type == TransactionType.EXPENSE }
                 .maxByOrNull { it.amountPositive }
-            if (largeExpense != null && largeExpense.amountPositive > (income30 * 30L) / 100L) {
+            
+            val sensitivityFactor = when (config.anomalySensitivity) {
+                AnomalySensitivity.STRICT -> 0.15
+                AnomalySensitivity.BALANCED -> 0.25
+                AnomalySensitivity.RELAXED -> 0.40
+            }
+            val dynamicLargeThreshold = (income30 * (sensitivityFactor * 100).toLong()) / 100L
+            
+            if (largeExpense != null && largeExpense.amountPositive > dynamicLargeThreshold) {
                 insights += Insight(
                     id = "large_single_expense",
                     kind = "info",
-                    title = "Dépense importante détectée",
-                    action = "Une dépense de ${largeExpense.amountPositive.formatFcfa()} représente plus de 30% de vos revenus mensuels.",
+                    title = "Dépense majeure isolée",
+                    action = "Cette dépense (${largeExpense.amountPositive.formatFcfa()}) représente plus de ${(sensitivityFactor * 100).toInt()}% de votre revenu. Une vigilance accrue est conseillée cette semaine.",
                     expectedImpact = largeExpense.amountPositive,
-                    confidence = 0.8,
+                    confidence = 0.85,
                     urgency = "faible",
                     reasonCode = "LARGE_SINGLE_EXPENSE"
                 )
@@ -167,24 +177,11 @@ class GenerateInsightsUseCase @Inject constructor(
             )
         }
 
-        // Rule 7: Lifestyle inflation monitor (discretionary growth > income growth)
-        val prior30 = transactions.filter {
-            val timestamp = it.occurredAt
-            timestamp in sixtyDaysAgoMs until thirtyDaysAgo.toEpochMilli()
-        }
+        // Rule 7: Lifestyle inflation monitor
+        val prior30 = transactions.filter { it.occurredAt in sixtyDaysAgoMs until thirtyDaysAgo.toEpochMilli() }
         val priorIncome = prior30.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
-        val recentDiscretionary = recent
-            .filter {
-                it.type == TransactionType.EXPENSE &&
-                    isDiscretionary(it, categoriesById, config.discretionaryCategoryIds)
-            }
-            .sumOf { it.amountPositive }
-        val priorDiscretionary = prior30
-            .filter {
-                it.type == TransactionType.EXPENSE &&
-                    isDiscretionary(it, categoriesById, config.discretionaryCategoryIds)
-            }
-            .sumOf { it.amountPositive }
+        val recentDiscretionary = recent.filter { it.type == TransactionType.EXPENSE && isDiscretionary(it, categoriesById, config.discretionaryCategoryIds) }.sumOf { it.amountPositive }
+        val priorDiscretionary = prior30.filter { it.type == TransactionType.EXPENSE && isDiscretionary(it, categoriesById, config.discretionaryCategoryIds) }.sumOf { it.amountPositive }
 
         if (config.lifestyleInflationEnabled && priorIncome > 0L && priorDiscretionary > 0L && income30 > priorIncome) {
             val incomeGrowth = (income30 - priorIncome).toDouble() / priorIncome.toDouble()
@@ -194,15 +191,7 @@ class GenerateInsightsUseCase @Inject constructor(
                 AnomalySensitivity.BALANCED -> 0.08
                 AnomalySensitivity.RELAXED -> 0.12
             }
-            val minDelta = when (config.anomalySensitivity) {
-                AnomalySensitivity.STRICT -> 15_000L
-                AnomalySensitivity.BALANCED -> 20_000L
-                AnomalySensitivity.RELAXED -> 30_000L
-            }
-            if (
-                discretionaryGrowth > (incomeGrowth + growthBuffer) &&
-                recentDiscretionary > priorDiscretionary + minDelta
-            ) {
+            if (discretionaryGrowth > (incomeGrowth + growthBuffer)) {
                 insights += Insight(
                     id = "lifestyle_inflation",
                     kind = "warning",
@@ -218,193 +207,97 @@ class GenerateInsightsUseCase @Inject constructor(
 
         // Rule 8: Weekend impulse anomaly
         if (config.anomalyRulesEnabled && income30 > 0L) {
-            val weekendThreshold = maxOf(30_000L, (income30 * 15L) / 100L)
-                .let { base -> (base.toDouble() * config.anomalySensitivity.thresholdMultiplier).toLong() }
-            val weekendBaseline = transactions
-                .asSequence()
-                .filter { it.type == TransactionType.EXPENSE }
-                .filter { it.occurredAt in ninetyDaysAgoMs until thirtyDaysAgoMs }
-                .filter {
-                    val day = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).dayOfWeek
-                    day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY
-                }
-                .map { it.amountPositive }
-                .toList()
-            val weekendMedian = medianLong(weekendBaseline)
-            val weekendBaselineFactor = when (config.anomalySensitivity) {
-                AnomalySensitivity.STRICT -> 1.4
-                AnomalySensitivity.BALANCED -> 1.8
-                AnomalySensitivity.RELAXED -> 2.2
+            val weekendBaseline = transactions.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { it.occurredAt in ninetyDaysAgoMs until thirtyDaysAgoMs }.filter { val day = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).dayOfWeek; day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY }.map { it.amountPositive }.toList()
+            val median = medianLong(weekendBaseline)
+            val stdDev = stdDevLong(weekendBaseline, median)
+            val sensitivityMultiplier = when (config.anomalySensitivity) {
+                AnomalySensitivity.STRICT -> 1.5
+                AnomalySensitivity.BALANCED -> 2.5
+                AnomalySensitivity.RELAXED -> 4.0
             }
-            val weekendDynamicThreshold = maxOf(
-                weekendThreshold,
-                (weekendMedian.toDouble() * weekendBaselineFactor).toLong()
-            )
-            val weekendImpulse = recent
-                .asSequence()
-                .filter { it.type == TransactionType.EXPENSE }
-                .filter {
-                    val day = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).dayOfWeek
-                    day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY
-                }
-                .maxByOrNull { it.amountPositive }
-
-            if (weekendImpulse != null && weekendImpulse.amountPositive >= weekendDynamicThreshold) {
+            val dynamicThreshold = maxOf(10_000L, (median + (stdDev * sensitivityMultiplier)).toLong())
+            val weekendImpulse = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { val day = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).dayOfWeek; day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY }.maxByOrNull { it.amountPositive }
+            if (weekendImpulse != null && weekendImpulse.amountPositive >= dynamicThreshold) {
                 insights += Insight(
                     id = "weekend_impulse",
                     kind = "warning",
-                    title = "Dépense impulsive du week-end",
-                    action = "Dépense inhabituelle le week-end (${weekendImpulse.amountPositive.formatFcfa()}). Marquez-la comme planifiée ou évitable.",
-                    expectedImpact = weekendImpulse.amountPositive,
-                    confidence = 0.72,
+                    title = "Alerte week-end atypique",
+                    action = "Dépense de ${weekendImpulse.amountPositive.formatFcfa()} détectée. Surveillez vos prochains loisirs pour garder le cap.",
+                    expectedImpact = weekendImpulse.amountPositive - median,
+                    confidence = 0.80,
                     urgency = "modérée",
                     reasonCode = "WEEKEND_OUTLIER_HIGH_SPEND"
                 )
             }
         }
 
-        // Rule 9: Late-night high spend anomaly
+        // Rule 9: Late-night spike
         if (config.anomalyRulesEnabled && income30 > 0L) {
-            val lateNightThreshold = maxOf(20_000L, (income30 * 10L) / 100L)
-                .let { base -> (base.toDouble() * config.anomalySensitivity.thresholdMultiplier).toLong() }
-            val lateNightBaseline = transactions
-                .asSequence()
-                .filter { it.type == TransactionType.EXPENSE }
-                .filter { it.occurredAt in ninetyDaysAgoMs until thirtyDaysAgoMs }
-                .filter {
-                    val hour = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).hour
-                    hour in 0..5
-                }
-                .map { it.amountPositive }
-                .toList()
-            val lateNightMedian = medianLong(lateNightBaseline)
-            val lateNightBaselineFactor = when (config.anomalySensitivity) {
-                AnomalySensitivity.STRICT -> 1.3
-                AnomalySensitivity.BALANCED -> 1.7
-                AnomalySensitivity.RELAXED -> 2.1
-            }
-            val lateNightDynamicThreshold = maxOf(
-                lateNightThreshold,
-                (lateNightMedian.toDouble() * lateNightBaselineFactor).toLong()
-            )
-            val lateNightExpense = recent
-                .asSequence()
-                .filter { it.type == TransactionType.EXPENSE }
-                .filter {
-                    val hour = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).hour
-                    hour in 0..5
-                }
-                .maxByOrNull { it.amountPositive }
-            if (lateNightExpense != null && lateNightExpense.amountPositive >= lateNightDynamicThreshold) {
+            val lateNightExpense = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { val hour = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).hour; hour in 0..5 }.maxByOrNull { it.amountPositive }
+            if (lateNightExpense != null && lateNightExpense.amountPositive > 10_000L) {
                 insights += Insight(
                     id = "late_night_spike",
                     kind = "warning",
-                    title = "Dépense nocturne inhabituelle",
-                    action = "Dépense élevée enregistrée entre minuit et 5h (${lateNightExpense.amountPositive.formatFcfa()}). Vérifiez si elle était planifiée.",
+                    title = "Activité nocturne inhabituelle",
+                    action = "Une dépense de ${lateNightExpense.amountPositive.formatFcfa()} a été effectuée tard dans la nuit. Était-ce prévu ?",
                     expectedImpact = lateNightExpense.amountPositive,
-                    confidence = 0.71,
+                    confidence = 0.75,
                     urgency = "modérée",
                     reasonCode = "LATE_NIGHT_OUTLIER_HIGH_SPEND"
                 )
             }
         }
 
-        // Rule 10: Ghost subscription hunter (new recurring pattern)
-        data class PatternKey(val merchantKey: String, val amountPositive: Long)
+        // Rule 10: IMPROVED Ghost subscription hunter
+        if (config.ghostSubscriptionEnabled) {
+            data class PatternKey(val merchantKey: String, val amount: Long)
+            fun merchantKey(tx: Transaction): String = tx.normalizedMerchant ?: tx.merchant?.lowercase()?.trim() ?: ""
 
-        fun merchantKey(tx: Transaction): String {
-            val normalized = tx.normalizedMerchant?.trim()?.lowercase()
-            if (!normalized.isNullOrBlank()) return normalized
-            return tx.merchant?.trim()?.lowercase().orEmpty()
-        }
-
-        val expenseWithMerchant = if (config.ghostSubscriptionEnabled) {
-            transactions
+            val patterns = transactions
                 .asSequence()
                 .filter { it.type == TransactionType.EXPENSE }
                 .filter { merchantKey(it).isNotBlank() }
-                .toList()
-        } else {
-            emptyList()
-        }
+                .groupBy { PatternKey(merchantKey(it), it.amountPositive) }
 
-        val recentPatterns = expenseWithMerchant
-            .asSequence()
-            .filter { it.occurredAt >= sixtyDaysAgoMs }
-            .groupBy { PatternKey(merchantKey(it), it.amountPositive) }
+            patterns.forEach { (key, occurrences) ->
+                if (occurrences.size >= 2) {
+                    val sortedOccurrences = occurrences.sortedBy { it.occurredAt }
+                    // Check periodicity: average days between transactions
+                    var totalDays = 0L
+                    var periodicMatch = false
+                    for (i in 0 until sortedOccurrences.size - 1) {
+                        val d1 = Instant.ofEpochMilli(sortedOccurrences[i].occurredAt).atZone(zoneId).toLocalDate()
+                        val d2 = Instant.ofEpochMilli(sortedOccurrences[i+1].occurredAt).atZone(zoneId).toLocalDate()
+                        val daysBetween = ChronoUnit.DAYS.between(d1, d2)
+                        
+                        // Look for weekly (~7d), monthly (~30d), or annual (~365d)
+                        if (daysBetween in 6..8 || daysBetween in 25..35 || daysBetween in 360..370) {
+                            periodicMatch = true
+                        }
+                    }
 
-        val historicalPatterns = expenseWithMerchant
-            .asSequence()
-            .filter { it.occurredAt in oneTwentyDaysAgoMs until sixtyDaysAgoMs }
-            .groupBy { PatternKey(merchantKey(it), it.amountPositive) }
-            .keys
-
-        val ghostCandidate = recentPatterns
-            .asSequence()
-            .filter { (key, occurrences) ->
-                val minOccurrences = when (config.anomalySensitivity) {
-                    AnomalySensitivity.STRICT -> 2
-                    AnomalySensitivity.BALANCED -> 2
-                    AnomalySensitivity.RELAXED -> 3
+                    if (periodicMatch) {
+                        val merchantLabel = occurrences.first().merchant ?: key.merchantKey
+                        val uniqueId = "ghost_sub_${key.merchantKey}_${key.amount}"
+                        insights += Insight(
+                            id = uniqueId,
+                            kind = "warning",
+                            title = "Nouvel abonnement potentiel",
+                            action = "Charge récurrente détectée : \"$merchantLabel\" (${key.amount.formatFcfa()}). S'agit-il d'un abonnement à suivre ?",
+                            expectedImpact = key.amount,
+                            confidence = 0.85,
+                            urgency = "modérée",
+                            reasonCode = "NEW_RECURRING_CHARGE_PATTERN"
+                        )
+                    }
                 }
-                occurrences.size >= minOccurrences && key !in historicalPatterns
             }
-            .maxByOrNull { (_, occurrences) -> occurrences.size }
-
-        if (config.ghostSubscriptionEnabled && ghostCandidate != null) {
-            val (patternKey, occurrences) = ghostCandidate
-            val merchantLabel = occurrences.firstOrNull()?.merchant?.ifBlank { null } ?: patternKey.merchantKey
-            insights += Insight(
-                id = "ghost_subscription",
-                kind = "warning",
-                title = "Nouvel abonnement détecté",
-                action = "Charge récurrente récente: \"$merchantLabel\" (${patternKey.amountPositive.formatFcfa()}). Vérifiez si cet abonnement est voulu.",
-                expectedImpact = patternKey.amountPositive,
-                confidence = 0.78,
-                urgency = "modérée",
-                reasonCode = "NEW_RECURRING_CHARGE_PATTERN"
-            )
         }
 
-        return insights.sortedWith(
-            compareByDescending<Insight> {
-                when (it.urgency.lowercase()) {
-                    "critique" -> 4
-                    "élevée" -> 3
-                    "modérée" -> 2
-                    "faible" -> 1
-                    else -> 0
-                }
-            }.thenByDescending { it.expectedImpact }
-        )
+        return insights.sortedWith(compareByDescending<Insight> { when (it.urgency.lowercase()) { "critique" -> 4; "élevée" -> 3; "modérée" -> 2; "faible" -> 1; else -> 0 } }.thenByDescending { it.expectedImpact })
     }
 
-    private fun medianLong(values: List<Long>): Long {
-        if (values.isEmpty()) return 0L
-        val sorted = values.sorted()
-        return sorted[sorted.size / 2]
-    }
-
-    private fun isDiscretionary(
-        transaction: Transaction,
-        categoriesById: Map<Long, Category>,
-        customDiscretionaryCategoryIds: Set<Long>?
-    ): Boolean {
-        if (customDiscretionaryCategoryIds != null) {
-            return transaction.categoryId in customDiscretionaryCategoryIds
-        }
-        val categoryName = categoriesById[transaction.categoryId]
-            ?.name
-            ?.trim()
-            ?.lowercase()
-            .orEmpty()
-        if (categoryName.isBlank()) return true
-
-        val essentialKeywords = listOf(
-            "loyer", "logement", "rent", "facture", "utilities", "service", "assurance",
-            "insurance", "sante", "health", "education", "school", "impot", "tax",
-            "transport", "carburant", "courses", "groceries", "alimentation"
-        )
-        return essentialKeywords.none { keyword -> categoryName.contains(keyword) }
-    }
+    private fun medianLong(values: List<Long>): Long { if (values.isEmpty()) return 0L; val sorted = values.sorted(); return sorted[sorted.size / 2] }
+    private fun stdDevLong(values: List<Long>, median: Long): Double { if (values.size < 2) return 0.0; val variance = values.sumOf { val diff = it.toDouble() - median.toDouble(); diff * diff } / values.size; return kotlin.math.sqrt(variance) }
+    private fun isDiscretionary(transaction: Transaction, categoriesById: Map<Long, Category>, customDiscretionaryCategoryIds: Set<Long>?): Boolean { if (customDiscretionaryCategoryIds != null) return transaction.categoryId in customDiscretionaryCategoryIds; val categoryName = categoriesById[transaction.categoryId]?.name?.trim()?.lowercase().orEmpty(); if (categoryName.isBlank()) return true; val essentialKeywords = listOf("loyer", "logement", "rent", "facture", "utilities", "service", "assurance", "insurance", "sante", "health", "education", "school", "impot", "tax", "transport", "carburant", "courses", "groceries", "alimentation"); return essentialKeywords.none { keyword -> categoryName.contains(keyword) } }
 }
