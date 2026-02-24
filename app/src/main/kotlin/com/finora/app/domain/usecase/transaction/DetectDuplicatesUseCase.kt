@@ -24,7 +24,9 @@ class DetectDuplicatesUseCase @Inject constructor() {
                 val amountScore = amountScore(existing.amountPositive, newTransaction.amountPositive)
                 val timeScore = timeScore(existing.occurredAt, newTransaction.occurredAt)
                 val merchantScore = merchantScore(existing.normalizedMerchant, newTransaction.normalizedMerchant)
-                val finalScore = (amountScore * 0.50) + (merchantScore * 0.30) + (timeScore * 0.20)
+                val categoryScore = if (existing.categoryId == newTransaction.categoryId) 1.0 else 0.0
+                
+                val finalScore = (amountScore * 0.45) + (merchantScore * 0.25) + (timeScore * 0.20) + (categoryScore * 0.10)
                 val confidence = (finalScore * 100.0).roundToInt().coerceIn(0, 100)
                 if (confidence < ConfidencePolicy.ASK_CONFIDENCE_THRESHOLD) {
                     null
@@ -43,11 +45,16 @@ class DetectDuplicatesUseCase @Inject constructor() {
 
     private fun amountScore(existing: Long, incoming: Long): Double {
         val delta = abs(existing - incoming)
-        val tightTolerance = max(100L, incoming / 100L) // 1% or 100 FCFA
+        val tightTolerance = max(50L, incoming / 200L) // 0.5% or 50 FCFA
+        
+        // Wave 1% Fee pattern detection (e.g. 5000 vs 5050)
+        val isFeePattern = delta == (incoming / 100L) || delta == (existing / 100L)
+
         return when {
             delta == 0L -> 1.0
-            delta <= tightTolerance -> 0.85
-            delta <= 1_000L -> 0.55
+            delta <= tightTolerance -> 0.95
+            isFeePattern -> 0.90 // Very likely same transaction, one has fee included
+            delta <= 1_000L -> 0.50
             else -> 0.0
         }
     }

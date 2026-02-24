@@ -56,11 +56,12 @@ class WaveActionReceiver : BroadcastReceiver() {
 
         val categoryId = resolveCategory(suggestion)
         val normalized = sanitizeMerchantUseCase(suggestion.counterparty)
+        val totalAmount = resolveTotalAmount(suggestion)
 
         transactionRepository.insertTransaction(
             Transaction(
                 occurredAt = suggestion.detectedAt,
-                amountPositive = suggestion.amount,
+                amountPositive = totalAmount,
                 type = suggestion.type,
                 categoryId = categoryId,
                 merchant = normalized.displayName,
@@ -92,14 +93,29 @@ class WaveActionReceiver : BroadcastReceiver() {
         if (categorySuggestion != null && categorySuggestion.action == SuggestionAction.AUTO_PREFILL) {
             return categorySuggestion.categoryId
         }
-        return resolveDefaultCategoryIdUseCase()
+
+        val fallbackTargetName = when {
+            suggestion.rawText.contains("vous avez envoyé", ignoreCase = true) -> "Transfert"
+            suggestion.rawText.contains("vous avez reçu", ignoreCase = true) -> "Transfert"
+            else -> suggestion.counterparty
+        }
+        return resolveDefaultCategoryIdUseCase(fallbackTargetName)
     }
 
     private fun buildNote(suggestion: WaveSuggestion): String {
+        val resolvedFee = resolveFee(suggestion)
         return buildString {
             append("Wave: ${suggestion.counterparty}")
-            suggestion.fee?.let { if (it > 0) append(" (frais: ${it}F)") }
+            resolvedFee?.let { if (it > 0) append(" (frais: ${it}F)") }
         }
+    }
+
+    private fun resolveTotalAmount(suggestion: WaveSuggestion): Long {
+        return suggestion.amount + (resolveFee(suggestion) ?: 0L)
+    }
+
+    private fun resolveFee(suggestion: WaveSuggestion): Long? {
+        return suggestion.fee ?: WaveParser.extractFee(suggestion.rawText)
     }
 
     private fun dismissNotification(context: Context, suggestionId: Long) {

@@ -1,6 +1,11 @@
 package com.finora.app.features.settings
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -34,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.FinoraBottomSheet
 import com.finora.app.core.ui.FinoraButton
@@ -57,11 +63,40 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     onNavigateToBudgets: () -> Unit = {},
     onNavigateToRecurringRules: () -> Unit = {},
-    onNavigateToCategories: () -> Unit = {}
+    onNavigateToCategories: () -> Unit = {},
+    onNavigateToWaveInbox: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                if (granted) "Notifications Finora activees."
+                else "Permission notifications refusee. Activez-la dans Parametres."
+            )
+        }
+    }
+    val canPostNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+    val requestPostNotificationsPermission = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val isDarkMode by viewModel.isDarkMode.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
@@ -179,7 +214,10 @@ fun SettingsScreen(
                             "Connecter pour auto-détecter"
                         },
                         iconColor = Color(0xFF1DC3E0),
-                        onClick = { showWaveSheet = true }
+                        onClick = {
+                            showWaveSheet = true
+                            requestPostNotificationsPermission()
+                        }
                     )
                 }
             }
@@ -412,10 +450,38 @@ fun SettingsScreen(
             isConnected = waveConnected,
             pendingCount = wavePendingCount,
             acceptedCount = waveAcceptedCount,
+            canPostNotifications = canPostNotifications,
             onDismiss = { showWaveSheet = false },
             onOpenSystemSettings = {
                 openNotificationListenerSettings(context)
                 showWaveSheet = false
+            },
+            onRequestPostNotificationsPermission = {
+                requestPostNotificationsPermission()
+            },
+            onAcceptPending = {
+                scope.launch {
+                    val added = viewModel.acceptAllPendingWaveSuggestions()
+                    if (added > 0) {
+                        snackbarHostState.showSnackbar("$added suggestion${if (added > 1) "s" else ""} validee${if (added > 1) "s" else ""}.")
+                    } else {
+                        snackbarHostState.showSnackbar("Aucune suggestion en attente.")
+                    }
+                }
+            },
+            onIgnorePending = {
+                scope.launch {
+                    val ignored = viewModel.ignoreAllPendingWaveSuggestions()
+                    if (ignored > 0) {
+                        snackbarHostState.showSnackbar("$ignored suggestion${if (ignored > 1) "s" else ""} ignoree${if (ignored > 1) "s" else ""}.")
+                    } else {
+                        snackbarHostState.showSnackbar("Aucune suggestion en attente.")
+                    }
+                }
+            },
+            onNavigateToInbox = {
+                showWaveSheet = false
+                onNavigateToWaveInbox()
             }
         )
     }

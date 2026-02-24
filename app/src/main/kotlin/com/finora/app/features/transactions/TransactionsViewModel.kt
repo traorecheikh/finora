@@ -7,10 +7,12 @@ import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionTemplate
 import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.model.WaveSuggestion
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.MerchantCategoryLearningRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.TransactionTemplateRepository
+import com.finora.app.domain.repository.WaveSuggestionRepository
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
 import com.finora.app.domain.usecase.category.CategorySuggestion
 import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
@@ -28,14 +30,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
 
 sealed class TransactionEvent {
-    data class DuplicateDetected(val pending: Transaction, val match: DuplicateMatch) : TransactionEvent()
-    data class BalanceRiskDetected(val pending: Transaction, val projectedBalance: Long) : TransactionEvent()
+    data class DuplicateDetected(
+        val pending: Transaction,
+        val match: DuplicateMatch,
+        val waveSuggestionId: Long? = null,
+        val fee: Long? = null
+    ) : TransactionEvent()
+    data class BalanceRiskDetected(
+        val pending: Transaction,
+        val projectedBalance: Long,
+        val waveSuggestionId: Long? = null,
+        val fee: Long? = null
+    ) : TransactionEvent()
     data class Message(val text: String) : TransactionEvent()
 }
 
@@ -44,6 +57,7 @@ class TransactionsViewModel @Inject constructor(
     private val repository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val templateRepository: TransactionTemplateRepository,
+    private val waveSuggestionRepository: WaveSuggestionRepository,
     private val merchantCategoryLearningRepository: MerchantCategoryLearningRepository,
     private val preferenceManager: PreferenceManager,
     private val detectDuplicatesUseCase: DetectDuplicatesUseCase,
@@ -55,16 +69,41 @@ class TransactionsViewModel @Inject constructor(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _selectedCategoryId = MutableStateFlow<Long?>(null)
+    val selectedCategoryId: StateFlow<Long?> = _selectedCategoryId.asStateFlow()
+
+    private val _dateRange = MutableStateFlow<Pair<Long, Long>?>(null)
+    val dateRange: StateFlow<Pair<Long, Long>?> = _dateRange.asStateFlow()
+
     val transactions: StateFlow<List<Transaction>> = combine(
         repository.getAllTransactions(),
-        _searchQuery
-    ) { all, query ->
-        if (query.isBlank()) all
-        else all.filter { t ->
-            (t.merchant?.contains(query, ignoreCase = true) == true) ||
-            (t.note?.contains(query, ignoreCase = true) == true) ||
-            t.amountPositive.toString().contains(query)
+        _searchQuery,
+        _selectedCategoryId,
+        _dateRange,
+        categoryRepository.getAllCategories()
+    ) { all, query, selectedCatId, range, allCategories ->
+        var filtered = all
+        
+        if (query.isNotBlank()) {
+            val categoriesMap = allCategories.associateBy { it.id }
+            filtered = filtered.filter { t ->
+                val categoryName = categoriesMap[t.categoryId]?.name.orEmpty()
+                (t.merchant?.contains(query, ignoreCase = true) == true) ||
+                (t.note?.contains(query, ignoreCase = true) == true) ||
+                (categoryName.contains(query, ignoreCase = true)) ||
+                t.amountPositive.toString().contains(query)
+            }
         }
+
+        if (selectedCatId != null) {
+            filtered = filtered.filter { it.categoryId == selectedCatId }
+        }
+
+        if (range != null) {
+            filtered = filtered.filter { it.occurredAt in range.first..range.second }
+        }
+
+        filtered
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -102,6 +141,9 @@ class TransactionsViewModel @Inject constructor(
     private val _categorySuggestion = MutableStateFlow<CategorySuggestion?>(null)
     val categorySuggestion: StateFlow<CategorySuggestion?> = _categorySuggestion.asStateFlow()
 
+    private val _waveSuggestionDraft = MutableStateFlow<WaveSuggestion?>(null)
+    val waveSuggestionDraft: StateFlow<WaveSuggestion?> = _waveSuggestionDraft.asStateFlow()
+
     init {
         viewModelScope.launch {
             repository.getAllTransactions().first()
@@ -109,7 +151,27 @@ class TransactionsViewModel @Inject constructor(
         }
     }
 
+    fun loadWaveSuggestion(id: Long) {
+        viewModelScope.launch {
+            val suggestion = waveSuggestionRepository.getById(id)
+            if (suggestion != null) {
+                val fee = suggestion.fee ?: com.finora.app.features.wave.WaveParser.extractFee(suggestion.rawText) ?: 0L
+                val totalAmount = suggestion.amount + fee
+                _waveSuggestionDraft.value = suggestion.copy(amount = totalAmount, fee = fee)
+                _categorySuggestion.value = suggestCategoryForMerchantUseCase(suggestion.counterparty)
+            }
+        }
+    }
+
+    fun clearWaveSuggestionDraft() {
+        _waveSuggestionDraft.value = null
+    }
+
     fun setSearchQuery(q: String) { _searchQuery.value = q }
+
+    fun selectCategory(id: Long?) { _selectedCategoryId.value = id }
+
+    fun setDateRange(range: Pair<Long, Long>?) { _dateRange.value = range }
 
     fun addTransaction(
         amount: Long,
@@ -117,7 +179,9 @@ class TransactionsViewModel @Inject constructor(
         categoryId: Long? = null,
         merchant: String? = null,
         note: String? = null,
-        occurredAt: Long = System.currentTimeMillis()
+        occurredAt: Long = System.currentTimeMillis(),
+        waveSuggestionId: Long? = null,
+        fee: Long? = null
     ) {
         viewModelScope.launch {
             val resolvedCategoryId = categoryId ?: resolveDefaultCategoryIdUseCase()
@@ -129,11 +193,20 @@ class TransactionsViewModel @Inject constructor(
                 categoryId = resolvedCategoryId,
                 merchant = normalizedMerchant.displayName,
                 normalizedMerchant = normalizedMerchant.normalizedKey,
-                note = note?.ifBlank { null }
+                note = note?.ifBlank { null },
+                source = if (waveSuggestionId != null) "wave" else "manual",
+                metadata = fee?.takeIf { it > 0 }?.let { mapOf("fee_amount" to it.toString()) }
             )
             val duplicate = detectDuplicatesUseCase(newTransaction, transactions.value)
             if (duplicate != null) {
-                _event.emit(TransactionEvent.DuplicateDetected(pending = newTransaction, match = duplicate))
+                _event.emit(
+                    TransactionEvent.DuplicateDetected(
+                        pending = newTransaction,
+                        match = duplicate,
+                        waveSuggestionId = waveSuggestionId,
+                        fee = fee
+                    )
+                )
                 return@launch
             }
 
@@ -155,13 +228,18 @@ class TransactionsViewModel @Inject constructor(
                 _event.emit(
                     TransactionEvent.BalanceRiskDetected(
                         pending = newTransaction,
-                        projectedBalance = projectedBalance
+                        projectedBalance = projectedBalance,
+                        waveSuggestionId = waveSuggestionId,
+                        fee = fee
                     )
                 )
                 return@launch
             }
 
             repository.insertTransaction(newTransaction)
+            if (waveSuggestionId != null) {
+                waveSuggestionRepository.accept(waveSuggestionId)
+            }
             maybeLearnCategory(
                 transaction = newTransaction,
                 wasDefaultFallback = categoryId == null
@@ -169,16 +247,22 @@ class TransactionsViewModel @Inject constructor(
         }
     }
 
-    fun forceSaveTransaction(transaction: Transaction) {
+    fun forceSaveTransaction(transaction: Transaction, waveSuggestionId: Long? = null) {
         viewModelScope.launch {
             repository.insertTransaction(transaction)
+            if (waveSuggestionId != null) {
+                waveSuggestionRepository.accept(waveSuggestionId)
+            }
             maybeLearnCategory(transaction = transaction, wasDefaultFallback = false)
         }
     }
 
-    fun forceSaveAfterRisk(transaction: Transaction) {
+    fun forceSaveAfterRisk(transaction: Transaction, waveSuggestionId: Long? = null) {
         viewModelScope.launch {
             repository.insertTransaction(transaction)
+            if (waveSuggestionId != null) {
+                waveSuggestionRepository.accept(waveSuggestionId)
+            }
             transaction.normalizedMerchant?.let { merchant ->
                 preferenceManager.addCoPilotRiskOverrideMerchant(merchant)
             }

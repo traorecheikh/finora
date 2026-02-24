@@ -10,7 +10,8 @@ data class Budget(
     val scope: BudgetScope,
     val categoryId: Long?,
     val limitAmount: Long,
-    val rolloverPolicy: RolloverPolicy
+    val rolloverPolicy: RolloverPolicy,
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 data class BudgetStatus(

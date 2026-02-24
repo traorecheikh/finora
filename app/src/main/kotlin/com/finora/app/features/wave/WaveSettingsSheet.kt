@@ -23,8 +23,13 @@ fun WaveSettingsSheet(
     isConnected: Boolean,
     pendingCount: Int,
     acceptedCount: Int,
+    canPostNotifications: Boolean,
     onDismiss: () -> Unit,
-    onOpenSystemSettings: () -> Unit
+    onOpenSystemSettings: () -> Unit,
+    onRequestPostNotificationsPermission: () -> Unit,
+    onAcceptPending: () -> Unit,
+    onIgnorePending: () -> Unit,
+    onNavigateToInbox: () -> Unit
 ) {
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
@@ -78,6 +83,32 @@ fun WaveSettingsSheet(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("Gerer l'acces aux notifications")
+                }
+
+                if (!canPostNotifications) {
+                    FinoraButton(
+                        onClick = onRequestPostNotificationsPermission,
+                        text = "Activer notifications Finora"
+                    )
+                }
+
+                if (pendingCount > 0) {
+                    FinoraButton(
+                        onClick = onNavigateToInbox,
+                        text = "Voir les $pendingCount suggestions"
+                    )
+                    TextButton(
+                        onClick = onAcceptPending,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Tout valider")
+                    }
+                    TextButton(
+                        onClick = onIgnorePending,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Tout ignorer", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             } else {
                 Text(

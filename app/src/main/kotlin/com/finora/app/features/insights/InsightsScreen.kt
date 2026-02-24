@@ -21,8 +21,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.finora.app.core.ui.FinoraMarkdownParser
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.domain.usecase.insight.Insight
 import com.finora.app.ui.theme.FinoraBlue
@@ -34,7 +37,7 @@ import kotlinx.coroutines.flow.collectLatest
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InsightsScreen(
-    viewModel: InsightsViewModel = hiltViewModel(),
+    viewModel: com.finora.app.features.assistant.AssistantViewModel = hiltViewModel(),
     onNavigateToTransactions: () -> Unit = {},
     onNavigateToBudgets: () -> Unit = {},
     onNavigateToRecurringRules: () -> Unit = {},
@@ -44,6 +47,10 @@ fun InsightsScreen(
     val state by viewModel.uiState.collectAsState()
     val insights = state.insights
     
+    val currentBalance = state.currentNetWorth
+    val priorBalance = if (state.netWorthTrend.size >= 30) state.netWorthTrend.first() else currentBalance
+    val netWorthChangePercent = if (priorBalance != 0L) ((currentBalance - priorBalance).toDouble() / kotlin.math.abs(priorBalance).toDouble()) * 100.0 else 0.0
+
     // Animation State
     val chartAnim = remember { Animatable(0f) }
     LaunchedEffect(state.netWorthTrend) {
@@ -57,11 +64,11 @@ fun InsightsScreen(
     LaunchedEffect(viewModel) {
         viewModel.event.collectLatest { event ->
             when (event.destination) {
-                InsightDestination.TRANSACTIONS -> onNavigateToTransactions()
-                InsightDestination.BUDGETS -> onNavigateToBudgets()
-                InsightDestination.RECURRING_RULES -> onNavigateToRecurringRules()
-                InsightDestination.GOALS -> onNavigateToGoals()
-                InsightDestination.FORECAST -> onNavigateToForecast()
+                com.finora.app.features.assistant.InsightDestination.TRANSACTIONS -> onNavigateToTransactions()
+                com.finora.app.features.assistant.InsightDestination.BUDGETS -> onNavigateToBudgets()
+                com.finora.app.features.assistant.InsightDestination.RECURRING_RULES -> onNavigateToRecurringRules()
+                com.finora.app.features.assistant.InsightDestination.GOALS -> onNavigateToGoals()
+                com.finora.app.features.assistant.InsightDestination.FORECAST -> onNavigateToForecast()
             }
         }
     }
@@ -88,7 +95,6 @@ fun InsightsScreen(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // 1. Technical Net Worth Overview
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -119,13 +125,12 @@ fun InsightsScreen(
                 }
             }
 
-            // 2. Trend Analysis Section
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 TrendCard(
                     title = "Patrimoine",
-                    value = "${if (state.netWorthChangePercent >= 0) "+" else ""}${"%.1f".format(state.netWorthChangePercent)}%",
+                    value = "${if (netWorthChangePercent >= 0) "+" else ""}${"%.1f".format(netWorthChangePercent)}%",
                     subtitle = "vs mois dernier",
-                    color = if (state.netWorthChangePercent >= 0) FinoraGreen else FinoraRed,
+                    color = if (netWorthChangePercent >= 0) FinoraGreen else FinoraRed,
                     modifier = Modifier.weight(1f)
                 )
                 TrendCard(
@@ -137,7 +142,6 @@ fun InsightsScreen(
                 )
             }
 
-            // 3. High-Signal Recommendations
             Text(
                 "Signaux & Recommandations",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -160,12 +164,15 @@ fun InsightsScreen(
                 } else {
                 insights.forEach { insight ->
                     RecommendationCard(
-                        insight = insight
+                        insight = insight,
+                        actionLabel = viewModel.actionLabelFor(insight),
+                        onApply = { viewModel.onApplyInsight(insight) },
+                        onDismiss = { viewModel.onDismissInsight(insight) }
                     )
                 }
             }
             
-            Spacer(modifier = Modifier.height(100.dp)) // Nav bar space
+            Spacer(modifier = Modifier.height(100.dp))
         }
     }
 }
@@ -177,29 +184,20 @@ fun NetWorthSparkline(
     modifier: Modifier = Modifier
 ) {
     if (points.size < 2) return
-    
-    val areaBrush = Brush.verticalGradient(
-        colors = listOf(FinoraGreen.copy(alpha = 0.2f), Color.Transparent)
-    )
-    
+    val areaBrush = Brush.verticalGradient(colors = listOf(FinoraGreen.copy(alpha = 0.2f), Color.Transparent))
     Canvas(modifier = modifier) {
         val width = size.width
         val height = size.height
         val path = Path()
         val areaPath = Path()
-
         val max = points.maxOrNull() ?: 0L
         val min = points.minOrNull() ?: 0L
         val range = (max - min).toDouble().coerceAtLeast(1.0)
-
-        // Calculate visible points based on animation
         val pointsToDraw = (points.size * animationProgress).toInt().coerceAtLeast(1)
         val visiblePoints = points.take(pointsToDraw)
-
         visiblePoints.forEachIndexed { index, value ->
             val x = (index.toFloat() / (points.size - 1).coerceAtLeast(1)) * width
             val y = height - ((((value - min).toDouble() / range).toFloat()) * height)
-            
             if (index == 0) {
                 path.moveTo(x, y)
                 areaPath.moveTo(x, height)
@@ -208,36 +206,13 @@ fun NetWorthSparkline(
                 path.lineTo(x, y)
                 areaPath.lineTo(x, y)
             }
-            
             if (index == visiblePoints.size - 1) {
                 areaPath.lineTo(x, height)
                 areaPath.close()
             }
         }
-
-        // Draw Area
-        drawPath(
-            path = areaPath,
-            brush = areaBrush
-        )
-
-        // Draw Line
-        drawPath(
-            path = path,
-            color = FinoraGreen,
-            style = Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-        )
-        
-        // Draw grid lines (subtle)
-        for (i in 1..3) {
-            val y = (height / 4) * i
-            drawLine(
-                color = Color.Gray.copy(alpha = 0.1f),
-                start = androidx.compose.ui.geometry.Offset(0f, y),
-                end = androidx.compose.ui.geometry.Offset(width, y),
-                strokeWidth = 1.dp.toPx()
-            )
-        }
+        drawPath(path = areaPath, brush = areaBrush)
+        drawPath(path = path, color = FinoraGreen, style = Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
     }
 }
 
@@ -251,19 +226,8 @@ fun TrendCard(title: String, value: String, subtitle: String, color: Color, modi
         shape = RoundedCornerShape(20.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(color.copy(alpha = 0.1f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.TrendingUp, 
-                    contentDescription = null, 
-                    tint = color,
-                    modifier = Modifier.size(16.dp)
-                )
+            Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(color.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.TrendingUp, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
             }
             Spacer(modifier = Modifier.height(12.dp))
             Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -274,23 +238,12 @@ fun TrendCard(title: String, value: String, subtitle: String, color: Color, modi
 }
 
 @Composable
-fun RecommendationCard(
-    insight: Insight
-) {
+fun RecommendationCard(insight: Insight, actionLabel: String, onApply: () -> Unit, onDismiss: () -> Unit) {
     val urgencyColor = when (insight.urgency.lowercase()) {
         "critique" -> MaterialTheme.colorScheme.error
         "élevée" -> FinoraOrange
         else -> FinoraBlue
     }
-    
-    val badgeContentColor = if (insight.urgency.lowercase() == "critique") {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else if (insight.urgency.lowercase() == "élevée") {
-        Color(0xFF5D4037)
-    } else {
-        FinoraBlue
-    }
-
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -298,62 +251,39 @@ fun RecommendationCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Row(modifier = Modifier.padding(16.dp)) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(60.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(urgencyColor)
-            )
-            Spacer(modifier = Modifier.width(16.dp))
-            
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = insight.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Badge(
-                        containerColor = urgencyColor.copy(alpha = 0.15f),
-                        contentColor = badgeContentColor
-                    ) {
-                        Text(
-                            text = insight.urgency.uppercase(), 
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold)
-                        )
-                    }
-                }
-                
-                Spacer(modifier = Modifier.height(8.dp))
-                
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = insight.action,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = MaterialTheme.typography.bodyMedium.lineHeight * 1.2
+                    text = insight.title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-
-                if (insight.reasonCode.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Code: ${insight.reasonCode}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                    )
+                Spacer(modifier = Modifier.width(8.dp))
+                Badge(containerColor = urgencyColor.copy(alpha = 0.15f), contentColor = urgencyColor) {
+                    Text(text = insight.urgency.uppercase(), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold))
                 }
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                Column {
-                    Text("IMPACT PRÉVU", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(insight.expectedImpact.formatFcfa(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = FinoraGreen)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(text = FinoraMarkdownParser.parse(insight.action), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 22.sp)
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Ignorer", fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onApply, 
+                    modifier = Modifier.weight(1.5f), 
+                    shape = RoundedCornerShape(12.dp), 
+                    colors = ButtonDefaults.buttonColors(containerColor = urgencyColor)
+                ) {
+                    Text(actionLabel.uppercase(), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold))
                 }
             }
         }

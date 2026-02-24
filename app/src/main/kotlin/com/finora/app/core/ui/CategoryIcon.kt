@@ -17,18 +17,23 @@ fun CategoryIcon(
     contentDescription: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val fallbackIcon = Icons.Default.Category
+
     if (iconPath != null) {
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
+            model = ImageRequest.Builder(context)
                 .data(Uri.parse("file:///android_asset/$iconPath"))
                 .crossfade(true)
                 .build(),
             contentDescription = contentDescription,
-            modifier = modifier
+            modifier = modifier,
+            error = androidx.compose.ui.graphics.vector.rememberVectorPainter(fallbackIcon),
+            fallback = androidx.compose.ui.graphics.vector.rememberVectorPainter(fallbackIcon)
         )
     } else {
         Icon(
-            imageVector = Icons.Default.Category,
+            imageVector = fallbackIcon,
             contentDescription = contentDescription,
             modifier = modifier
         )

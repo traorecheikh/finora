@@ -40,6 +40,14 @@ class RootViewModel @Inject constructor(
     private val _requiresAppUnlock = MutableStateFlow(false)
     val requiresAppUnlock: StateFlow<Boolean> = _requiresAppUnlock.asStateFlow()
 
+    private val _isBottomBarVisible = MutableStateFlow(true)
+    val isBottomBarVisible: StateFlow<Boolean> = _isBottomBarVisible.asStateFlow()
+
+    private val _waveEditRequestId = MutableStateFlow<Long?>(null)
+    val waveEditRequestId: StateFlow<Long?> = _waveEditRequestId.asStateFlow()
+
+    private var backgroundTimestamp: Long? = null
+
     init {
         viewModelScope.launch {
             try {
@@ -65,6 +73,23 @@ class RootViewModel @Inject constructor(
         refreshLockState()
     }
 
+    fun appEnteredBackground() {
+        backgroundTimestamp = System.currentTimeMillis()
+    }
+
+    fun appEnteredForeground() {
+        val bgTime = backgroundTimestamp
+        if (bgTime != null) {
+            val backgroundDurationMs = System.currentTimeMillis() - bgTime
+            val timeoutMs = appLockTimeoutMinutes.value * 60_000L
+            if (backgroundDurationMs >= timeoutMs) {
+                _requiresAppUnlock.value = true
+            }
+        }
+        backgroundTimestamp = null
+        refreshLockState()
+    }
+
     fun refreshLockState() {
         viewModelScope.launch {
             if (!appLockEnabled.value) {
@@ -73,7 +98,10 @@ class RootViewModel @Inject constructor(
             }
             val lastUnlock = preferenceManager.lastUnlockEpochMs.first()
             val timeoutMs = appLockTimeoutMinutes.value * 60_000L
-            _requiresAppUnlock.value = lastUnlock == null || (System.currentTimeMillis() - lastUnlock) >= timeoutMs
+            // If we've been gone too long or never unlocked
+            if (lastUnlock == null || (System.currentTimeMillis() - lastUnlock) >= timeoutMs) {
+                _requiresAppUnlock.value = true
+            }
         }
     }
 
@@ -82,5 +110,17 @@ class RootViewModel @Inject constructor(
             preferenceManager.setLastUnlockEpochMs(System.currentTimeMillis())
             _requiresAppUnlock.value = false
         }
+    }
+
+    fun onWaveEditTriggered(id: Long) {
+        _waveEditRequestId.value = id
+    }
+
+    fun clearWaveEditRequest() {
+        _waveEditRequestId.value = null
+    }
+
+    fun setBottomBarVisible(visible: Boolean) {
+        _isBottomBarVisible.value = visible
     }
 }

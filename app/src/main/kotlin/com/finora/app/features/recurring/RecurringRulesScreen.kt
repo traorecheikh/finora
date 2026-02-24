@@ -48,7 +48,9 @@ fun RecurringRulesScreen(
     onNavigateBack: () -> Unit = {}
 ) {
     val rules by viewModel.rules.collectAsState()
+    val categories by viewModel.categories.collectAsState()
     var showAddSheet by remember { mutableStateOf(false) }
+    var editingRule by remember { mutableStateOf<RecurringRule?>(null) }
     var ruleToDelete by remember { mutableStateOf<RecurringRule?>(null) }
 
     val totalRecurringExpenses = rules.filter { it.type == TransactionType.EXPENSE && it.isActive }.sumOf { it.amountPositive }
@@ -116,6 +118,7 @@ fun RecurringRulesScreen(
                     RecurringRuleItem(
                         rule = rule,
                         onToggle = { viewModel.toggleRule(rule) },
+                        onEdit = { editingRule = rule },
                         onDelete = { ruleToDelete = rule }
                     )
                 }
@@ -125,10 +128,26 @@ fun RecurringRulesScreen(
 
     if (showAddSheet) {
         AddRecurringRuleSheet(
+            categories = categories,
             onDismiss = { showAddSheet = false },
-            onConfirm = { label, type, amount, cadence ->
-                viewModel.addRule(label, type, amount, cadence)
+            onConfirm = { label, type, amount, cadence, categoryId ->
+                viewModel.addRule(label, type, amount, cadence, categoryId)
                 showAddSheet = false
+            }
+        )
+    }
+
+    editingRule?.let { rule ->
+        AddRecurringRuleSheet(
+            initialRule = rule,
+            categories = categories,
+            onDismiss = { editingRule = null },
+            onConfirm = { label, type, amount, cadence, categoryId ->
+                viewModel.updateRule(rule.copy(
+                    label = label, type = type, amountPositive = amount,
+                    cadence = cadence, categoryId = categoryId
+                ))
+                editingRule = null
             }
         )
     }
@@ -159,11 +178,11 @@ fun RecurringRulesScreen(
 }
 
 @Composable
-fun RecurringRuleItem(rule: RecurringRule, onToggle: () -> Unit, onDelete: () -> Unit) {
+fun RecurringRuleItem(rule: RecurringRule, onToggle: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val amountColor = if (rule.type == TransactionType.INCOME) FinoraGreen else MaterialTheme.colorScheme.onSurface
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -233,18 +252,22 @@ fun RecurringRuleItem(rule: RecurringRule, onToggle: () -> Unit, onDelete: () ->
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddRecurringRuleSheet(
+    initialRule: RecurringRule? = null,
+    categories: List<com.finora.app.domain.model.Category>,
     onDismiss: () -> Unit,
-    onConfirm: (String, TransactionType, Long, Cadence) -> Unit
+    onConfirm: (String, TransactionType, Long, Cadence, Long?) -> Unit
 ) {
-    var label by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf(TransactionType.EXPENSE) }
-    var amount by remember { mutableStateOf("") }
+    var label by remember(initialRule) { mutableStateOf(initialRule?.label ?: "") }
+    var type by remember(initialRule) { mutableStateOf(initialRule?.type ?: TransactionType.EXPENSE) }
+    var amount by remember(initialRule) { mutableStateOf(initialRule?.amountPositive?.toString() ?: "") }
     var cadenceExpanded by remember { mutableStateOf(false) }
-    var cadence by remember { mutableStateOf(Cadence.MONTHLY) }
+    var cadence by remember(initialRule) { mutableStateOf(initialRule?.cadence ?: Cadence.MONTHLY) }
+    var selectedCategoryId by remember(initialRule) { mutableStateOf(initialRule?.categoryId) }
+    var categoryExpanded by remember { mutableStateOf(false) }
 
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
-        title = "Nouvelle Règle"
+        title = if (initialRule != null) "Modifier la Règle" else "Nouvelle Règle"
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             FinoraTextField(
@@ -324,12 +347,35 @@ fun AddRecurringRuleSheet(
                     }
                 }
             }
+
+            // Category Selection
+            val selectedName = categories.find { it.id == selectedCategoryId }?.name ?: "Choisir une catégorie..."
+            ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = it }) {
+                Box(modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)) {
+                    FinoraTextField(
+                        value = selectedName,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = "Catégorie",
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
+                    categories.forEach { cat ->
+                        DropdownMenuItem(
+                            text = { Text(cat.name) },
+                            onClick = { selectedCategoryId = cat.id; categoryExpanded = false }
+                        )
+                    }
+                }
+            }
             
             Spacer(modifier = Modifier.height(16.dp))
             
             FinoraButton(
-                onClick = { amount.toMoneyAmountOrNull()?.let { if (it > 0L && label.isNotBlank()) onConfirm(label, type, it, cadence) } },
-                text = "Créer la règle",
+                onClick = { amount.toMoneyAmountOrNull()?.let { if (it > 0L && label.isNotBlank()) onConfirm(label, type, it, cadence, selectedCategoryId) } },
+                text = if (initialRule != null) "Mettre à jour" else "Créer la règle",
                 enabled = label.isNotBlank() && amount.toMoneyAmountOrNull() != null
             )
         }

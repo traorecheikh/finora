@@ -39,8 +39,14 @@ interface TransactionDao {
         limit: Int
     ): List<RecurringDiscoveryRow>
 
+    @Query("SELECT * FROM transactions WHERE occurredAt BETWEEN :startMs AND :endMs AND amountPositive = :amount AND type = :type LIMIT 1")
+    suspend fun findSimilarTransaction(startMs: Long, endMs: Long, amount: Long, type: TransactionType): Transaction?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(transaction: Transaction)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTransactions(transactions: List<Transaction>)
 
     @Update
     suspend fun updateTransaction(transaction: Transaction)
@@ -50,6 +56,9 @@ interface TransactionDao {
 
     @Query("DELETE FROM transactions")
     suspend fun deleteAllTransactions()
+
+    @Query("UPDATE transactions SET categoryId = :targetCategoryId WHERE categoryId = :sourceCategoryId")
+    suspend fun reassignTransactions(sourceCategoryId: Long, targetCategoryId: Long)
 
     @Query("SELECT SUM(amountPositive) FROM transactions WHERE type = :type")
     fun getTotalAmountByType(type: String): Flow<Long?>

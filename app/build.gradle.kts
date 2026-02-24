@@ -18,6 +18,19 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
+        val localPropertiesFile = rootProject.file("local.properties")
+        var apiKey = ""
+        if (localPropertiesFile.exists()) {
+            val lines = localPropertiesFile.readLines()
+            for (line in lines) {
+                if (line.startsWith("GEMINI_API_KEY=")) {
+                    apiKey = line.substringAfter("=").trim()
+                    break
+                }
+            }
+        }
+        buildConfigField("String", "GEMINI_API_KEY", "\"$apiKey\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -93,6 +106,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.biometric)
+    implementation(libs.google.generativeai)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlin.csv.jvm)

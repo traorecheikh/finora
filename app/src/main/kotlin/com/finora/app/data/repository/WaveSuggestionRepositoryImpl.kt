@@ -23,4 +23,10 @@ class WaveSuggestionRepositoryImpl @Inject constructor(
     override suspend fun accept(id: Long) = dao.updateStatus(id, "accepted")
 
     override suspend fun ignore(id: Long) = dao.updateStatus(id, "ignored")
+
+    override suspend fun existsRecentDuplicate(rawText: String, minDetectedAt: Long): Boolean {
+        return dao.existsRecentDuplicate(rawText, minDetectedAt)
+    }
+
+    override suspend fun ignoreAllPending(): Int = dao.ignoreAllPending()
 }

@@ -5,24 +5,29 @@ import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.toRoute
 import com.finora.app.features.budgets.BudgetScreen
 import com.finora.app.features.categories.CategoriesScreen
 import com.finora.app.features.forecast.ForecastScreen
 import com.finora.app.features.goals.GoalsScreen
 import com.finora.app.features.home.HomeScreen
-import com.finora.app.features.insights.InsightsScreen
+import com.finora.app.features.assistant.AssistantScreen
 import com.finora.app.features.onboarding.OnboardingScreen
 import com.finora.app.features.recurring.RecurringRulesScreen
 import com.finora.app.features.settings.SettingsScreen
 import com.finora.app.features.transactions.TransactionsScreen
+import com.finora.app.features.transactions.TransactionDetailScreen
 import com.finora.app.features.migration.MigrationScreen
+import com.finora.app.features.wave.WaveInboxScreen
 import kotlinx.serialization.Serializable
 
 sealed interface Screen {
     @Serializable data object Onboarding : Screen
     @Serializable data object Home : Screen
-    @Serializable data object Transactions : Screen
-    @Serializable data object Insights : Screen
+    @Serializable data class Transactions(val waveSuggestionId: Long? = null) : Screen
+    @Serializable data class TransactionDetail(val transactionId: Long) : Screen
+    @Serializable data object WaveInbox : Screen
+    @Serializable data object Assistant : Screen
     @Serializable data object Goals : Screen
     @Serializable data object Settings : Screen
     @Serializable data object Forecast : Screen
@@ -36,7 +41,8 @@ sealed interface Screen {
 fun FinoraNavHost(
     navController: NavHostController,
     startDestination: Screen = Screen.Onboarding,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onToggleBottomBar: (Boolean) -> Unit = {}
 ) {
     NavHost(
         navController = navController,
@@ -57,20 +63,46 @@ fun FinoraNavHost(
             HomeScreen(
                 onNavigateToForecast = { navController.navigate(Screen.Forecast) },
                 onNavigateToSettings = { navController.navigate(Screen.Settings) },
-                onNavigateToAddTransaction = { navController.navigate(Screen.Transactions) },
+                onNavigateToAddTransaction = { navController.navigate(Screen.Transactions()) },
+                onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) },
                 onNavigateToGoals = { navController.navigate(Screen.Goals) }
             )
         }
         composable<Screen.Transactions> {
-            TransactionsScreen()
+            val transactionsRoute: Screen.Transactions = it.toRoute()
+            TransactionsScreen(
+                waveSuggestionId = transactionsRoute.waveSuggestionId,
+                onNavigateToDetail = { id ->
+                    navController.navigate(Screen.TransactionDetail(transactionId = id))
+                }
+            )
         }
-        composable<Screen.Insights> {
-            InsightsScreen(
-                onNavigateToTransactions = { navController.navigate(Screen.Transactions) },
+        composable<Screen.TransactionDetail> {
+            val detailRoute: Screen.TransactionDetail = it.toRoute()
+            TransactionDetailScreen(
+                transactionId = detailRoute.transactionId,
+                onNavigateBack = { navController.navigateUp() },
+                onNavigateToEdit = { id ->
+                    navController.navigate(Screen.Transactions(waveSuggestionId = id))
+                }
+            )
+        }
+        composable<Screen.WaveInbox> {
+             WaveInboxScreen(
+                 onNavigateBack = { navController.navigateUp() },
+                 onNavigateToEdit = { suggestionId ->
+                     navController.navigate(Screen.Transactions(waveSuggestionId = suggestionId))
+                 }
+             )
+        }
+        composable<Screen.Assistant> {
+            AssistantScreen(
+                onNavigateToTransactions = { navController.navigate(Screen.Transactions()) },
                 onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
                 onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
                 onNavigateToGoals = { navController.navigate(Screen.Goals) },
-                onNavigateToForecast = { navController.navigate(Screen.Forecast) }
+                onNavigateToForecast = { navController.navigate(Screen.Forecast) },
+                onToggleBottomBar = onToggleBottomBar
             )
         }
         composable<Screen.Goals> {
@@ -80,7 +112,8 @@ fun FinoraNavHost(
             SettingsScreen(
                 onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
                 onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
-                onNavigateToCategories = { navController.navigate(Screen.Categories) }
+                onNavigateToCategories = { navController.navigate(Screen.Categories) },
+                onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) }
             )
         }
         composable<Screen.Forecast> {

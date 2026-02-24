@@ -34,7 +34,11 @@ object DatabaseModule {
                 FinoraDatabase.MIGRATION_3_4,
                 FinoraDatabase.MIGRATION_4_5,
                 FinoraDatabase.MIGRATION_5_6,
-                FinoraDatabase.MIGRATION_6_7
+                FinoraDatabase.MIGRATION_6_7,
+                FinoraDatabase.MIGRATION_7_8,
+                FinoraDatabase.MIGRATION_8_9,
+                FinoraDatabase.MIGRATION_9_10,
+                FinoraDatabase.MIGRATION_8_10
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -105,4 +109,8 @@ object DatabaseModule {
     @Provides @Singleton
     fun provideWaveSuggestionDao(db: FinoraDatabase): WaveSuggestionDao =
         db.waveSuggestionDao()
+
+    @Provides @Singleton
+    fun provideHealthScoreHistoryDao(db: FinoraDatabase): com.finora.app.data.local.dao.HealthScoreHistoryDao =
+        db.healthScoreHistoryDao()
 }

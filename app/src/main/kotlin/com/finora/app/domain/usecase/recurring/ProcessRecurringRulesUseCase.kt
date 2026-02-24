@@ -29,24 +29,42 @@ class ProcessRecurringRulesUseCase @Inject constructor(
             var nextDateInstant = Instant.ofEpochMilli(rule.nextDate)
             var nextDate = nextDateInstant.atZone(zoneId).toLocalDate()
             var updatedRule = rule
+            var guard = 0
 
-            while (!nextDate.isAfter(today)) {
-                transactionRepository.insertTransaction(
-                    Transaction(
-                        occurredAt = nextDateInstant.toEpochMilli(),
-                        amountPositive = rule.amountPositive,
-                        type = rule.type,
-                        categoryId = categoryId,
-                        recurringRuleId = rule.id,
-                        source = "recurring",
-                        note = "Auto: ${rule.label}"
-                    )
+            // Catch up ALL missed occurrences until today
+            while (!nextDate.isAfter(today) && guard < 100) {
+                val startOfDay = nextDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val endOfDay = nextDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1
+
+                // 1. COLLISION DETECTION: Check if any transaction exists for this event
+                // (Either same ruleId, OR same amount+type on the same day)
+                val existing = transactionRepository.findSimilarTransaction(
+                    startMs = startOfDay,
+                    endMs = endOfDay,
+                    amount = rule.amountPositive,
+                    type = rule.type
                 )
 
+                if (existing == null) {
+                    transactionRepository.insertTransaction(
+                        Transaction(
+                            occurredAt = nextDateInstant.toEpochMilli(),
+                            amountPositive = rule.amountPositive,
+                            type = rule.type,
+                            categoryId = categoryId,
+                            recurringRuleId = rule.id,
+                            source = "recurring",
+                            note = "Auto: ${rule.label}"
+                        )
+                    )
+                }
+
+                // Move to next occurrence
                 nextDate = rule.cadence.advance(nextDate)
                 nextDateInstant = nextDate.atStartOfDay(zoneId).toInstant()
                 updatedRule = updatedRule.copy(nextDate = nextDateInstant.toEpochMilli())
                 recurringRuleRepository.insertRecurringRule(updatedRule)
+                guard++
             }
         }
     }

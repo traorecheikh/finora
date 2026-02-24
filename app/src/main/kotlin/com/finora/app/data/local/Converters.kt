@@ -4,8 +4,11 @@ import androidx.room.TypeConverter
 import com.finora.app.domain.model.BudgetPeriod
 import com.finora.app.domain.model.BudgetScope
 import com.finora.app.domain.model.Cadence
+import com.finora.app.domain.model.GoalKind
 import com.finora.app.domain.model.RolloverPolicy
 import com.finora.app.domain.model.TransactionType
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 class Converters {
     @TypeConverter fun fromTransactionType(v: TransactionType): String = v.name
@@ -22,4 +25,13 @@ class Converters {
 
     @TypeConverter fun fromRolloverPolicy(v: RolloverPolicy): String = v.key
     @TypeConverter fun toRolloverPolicy(v: String): RolloverPolicy = RolloverPolicy.from(v)
+
+    @TypeConverter fun fromGoalKind(v: GoalKind): String = v.name
+    @TypeConverter fun toGoalKind(v: String): GoalKind = GoalKind.valueOf(v)
+
+    @TypeConverter
+    fun fromMap(value: Map<String, String>?): String? = value?.let { Json.encodeToString(it) }
+
+    @TypeConverter
+    fun toMap(value: String?): Map<String, String>? = value?.let { Json.decodeFromString(it) }
 }

@@ -27,5 +27,6 @@ data class Transaction(
     val normalizedMerchant: String? = null,
     val note: String? = null,
     val recurringRuleId: Long? = null,
-    val source: String = "manual"
+    val source: String = "manual",
+    val metadata: Map<String, String>? = null
 )
