@@ -24,10 +24,13 @@ import kotlinx.serialization.Serializable
 sealed interface Screen {
     @Serializable data object Onboarding : Screen
     @Serializable data object Home : Screen
-    @Serializable data class Transactions(val waveSuggestionId: Long? = null) : Screen
+    @Serializable data class Transactions(
+        val waveSuggestionId: Long? = null,
+        val transactionId: Long? = null
+    ) : Screen
     @Serializable data class TransactionDetail(val transactionId: Long) : Screen
     @Serializable data object WaveInbox : Screen
-    @Serializable data object Assistant : Screen
+    @Serializable data class Assistant(val initialPrompt: String? = null) : Screen
     @Serializable data object Goals : Screen
     @Serializable data object Settings : Screen
     @Serializable data object Forecast : Screen
@@ -65,13 +68,17 @@ fun FinoraNavHost(
                 onNavigateToSettings = { navController.navigate(Screen.Settings) },
                 onNavigateToAddTransaction = { navController.navigate(Screen.Transactions()) },
                 onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) },
-                onNavigateToGoals = { navController.navigate(Screen.Goals) }
+                onNavigateToGoals = { navController.navigate(Screen.Goals) },
+                onNavigateToAssistant = { prompt -> 
+                    navController.navigate(Screen.Assistant(initialPrompt = prompt)) 
+                }
             )
         }
         composable<Screen.Transactions> {
             val transactionsRoute: Screen.Transactions = it.toRoute()
             TransactionsScreen(
                 waveSuggestionId = transactionsRoute.waveSuggestionId,
+                transactionId = transactionsRoute.transactionId,
                 onNavigateToDetail = { id ->
                     navController.navigate(Screen.TransactionDetail(transactionId = id))
                 }
@@ -83,7 +90,7 @@ fun FinoraNavHost(
                 transactionId = detailRoute.transactionId,
                 onNavigateBack = { navController.navigateUp() },
                 onNavigateToEdit = { id ->
-                    navController.navigate(Screen.Transactions(waveSuggestionId = id))
+                    navController.navigate(Screen.Transactions(transactionId = id))
                 }
             )
         }
@@ -96,7 +103,9 @@ fun FinoraNavHost(
              )
         }
         composable<Screen.Assistant> {
+            val assistantRoute: Screen.Assistant = it.toRoute()
             AssistantScreen(
+                initialPrompt = assistantRoute.initialPrompt,
                 onNavigateToTransactions = { navController.navigate(Screen.Transactions()) },
                 onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
                 onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },

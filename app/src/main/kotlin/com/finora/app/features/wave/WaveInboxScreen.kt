@@ -276,37 +276,38 @@ fun WaveSuggestionCard(
             
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                IconButton(
                     onClick = onIgnore,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = FinoraRed)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(FinoraRed.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
                 ) {
-                    Icon(Icons.Rounded.Close, null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Ignorer", fontSize = 12.sp)
+                    Icon(Icons.Rounded.Close, "Ignorer", tint = FinoraRed)
                 }
-                OutlinedButton(
+                
+                IconButton(
                     onClick = onEdit,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = FinoraBlue)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(FinoraBlue.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
                 ) {
-                    Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Modifier", fontSize = 12.sp)
+                    Icon(Icons.Rounded.Edit, "Modifier", tint = FinoraBlue)
                 }
+
                 Button(
                     onClick = onAccept,
-                    modifier = Modifier.weight(1.2f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = FinoraGreen)
                 ) {
-                    Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Valider", fontSize = 12.sp)
+                    Icon(Icons.Rounded.Check, null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Valider", fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.Category
+import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionTemplate
 import com.finora.app.domain.model.TransactionType
@@ -184,7 +185,21 @@ class TransactionsViewModel @Inject constructor(
         fee: Long? = null
     ) {
         viewModelScope.launch {
-            val resolvedCategoryId = categoryId ?: resolveDefaultCategoryIdUseCase()
+            var resolvedCategoryId = categoryId
+            
+            // If no category provided manually, try to use the suggestion if it exists
+            if (resolvedCategoryId == null) {
+                val currentSuggestion = _categorySuggestion.value
+                if (currentSuggestion != null && currentSuggestion.action == SuggestionAction.AUTO_PREFILL) {
+                    resolvedCategoryId = currentSuggestion.categoryId
+                }
+            }
+            
+            // Fallback to default if still null
+            if (resolvedCategoryId == null) {
+                resolvedCategoryId = resolveDefaultCategoryIdUseCase()
+            }
+
             val normalizedMerchant = sanitizeMerchantUseCase(merchant)
             val newTransaction = Transaction(
                 occurredAt = occurredAt,

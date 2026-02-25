@@ -54,7 +54,7 @@ data class TopLevelRoute<T : Any>(
 val TOP_LEVEL_ROUTES = listOf(
     TopLevelRoute("Accueil",      Screen.Home,         Icons.Rounded.Home),
     TopLevelRoute("Journal",      Screen.Transactions(), Icons.AutoMirrored.Rounded.List),
-    TopLevelRoute("Assistant",    Screen.Assistant,    Icons.Rounded.Analytics),
+    TopLevelRoute("Assistant",    Screen.Assistant(),    Icons.Rounded.Analytics),
     TopLevelRoute("Objectifs",    Screen.Goals,        Icons.Rounded.Flag),
     TopLevelRoute("Profil",       Screen.Settings,     Icons.Rounded.Settings),
 )
@@ -119,6 +119,9 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
                         GlassBottomNavigation(
                             currentDestination = currentDestination,
                             onNavigate = { route ->
+                                // If already on this top-level destination, do nothing (or reset if home)
+                                val isSelected = currentDestination?.hierarchy?.any { it.hasRoute(route::class) } == true
+                                
                                 navController.navigate(route) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         saveState = true

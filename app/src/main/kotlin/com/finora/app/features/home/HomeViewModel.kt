@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 data class HomeUiState(
@@ -72,7 +73,10 @@ class HomeViewModel @Inject constructor(
         val income = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
         val expense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
         val balance = income - expense
-        val behaviorTransactions = transactions // include initial so flows align with seeded balance
+        
+        // OPTION 1: Include Initial Balance as income for continuity
+        val behaviorTransactions = transactions 
+        
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
         val monthStartMs = today.withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
@@ -197,6 +201,9 @@ class HomeViewModel @Inject constructor(
         val todayIncome = transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= todayMs }.sumOf { it.amountPositive }
         val todayExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }.sumOf { it.amountPositive }
         
+        // SMART DEFICIT LOGIC: Is a negative flow actually dangerous?
+        val isNetFlowMonthSafe = balance > abs(incomeMonthTotal - expenseMonthTotal) * 4
+
         val netWorthTrend = (29 downTo 0).map { d -> 
             val end = today.minusDays(d.toLong()).plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
             transactions.filter { it.occurredAt < end }.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }

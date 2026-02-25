@@ -19,5 +19,13 @@
 
 # Room
 -keep class * extends androidx.room.RoomDatabase
+
+# TensorFlow Lite
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn org.tensorflow.lite.**
+
+# TensorFlow Lite GPU
+-keep class org.tensorflow.lite.gpu.** { *; }
+-dontwarn org.tensorflow.lite.gpu.**
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
