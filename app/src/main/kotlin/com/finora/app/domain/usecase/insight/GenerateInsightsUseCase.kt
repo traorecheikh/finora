@@ -15,6 +15,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
+import android.util.Log
 
 data class Insight(
     val id: String,
@@ -70,19 +71,21 @@ class GenerateInsightsUseCase @Inject constructor(
             Instant.ofEpochMilli(it.occurredAt).isAfter(thirtyDaysAgo)
         }
 
+        val incomeAll = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
+        val expenseAll = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
+        val currentBalance = incomeAll - expenseAll
+
         val income30 = recent.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
         val expense30 = recent.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
-        val balance = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive } -
-                transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
 
         // Rule 1: Negative balance
-        if (balance < 0L) {
+        if (currentBalance < 0L) {
             insights += Insight(
                 id = "negative_balance",
                 kind = "alert",
                 title = "Solde négatif détecté",
-                action = "Votre solde est négatif. Réduisez vos dépenses ou ajoutez un revenu.",
-                expectedImpact = kotlin.math.abs(balance),
+                action = "Votre solde est négatif (${currentBalance.formatFcfa()}). Réduisez vos dépenses ou ajoutez un revenu.",
+                expectedImpact = kotlin.math.abs(currentBalance),
                 confidence = 1.0,
                 urgency = "critique",
                 reasonCode = "BALANCE_BELOW_ZERO"
@@ -90,7 +93,9 @@ class GenerateInsightsUseCase @Inject constructor(
         }
 
         // Rule 2: Expenses exceed income over 30 days
-        if (income30 > 0 && expense30 > income30) {
+        val isStartingMonthPanic = currentBalance > expense30 * 10 // Healthy buffer
+        
+        if (income30 > 0 && expense30 > income30 && !isStartingMonthPanic) {
             insights += Insight(
                 id = "expenses_exceed_income",
                 kind = "warning",
@@ -104,7 +109,7 @@ class GenerateInsightsUseCase @Inject constructor(
         }
 
         // Rule 3: Low savings rate
-        if (income30 > 0L) {
+        if (income30 > 0L && !isStartingMonthPanic) {
             val savingsRate = (income30 - expense30).toDouble() / income30.toDouble()
             if (savingsRate in 0.0..0.10) {
                 val targetSavings = (income30 * 20L) / 100L
@@ -123,7 +128,7 @@ class GenerateInsightsUseCase @Inject constructor(
         }
 
         // Rule 4: No income in the last 30 days
-        if (income30 == 0L && transactions.isNotEmpty()) {
+        if (income30 == 0L && transactions.isNotEmpty() && !isStartingMonthPanic) {
             insights += Insight(
                 id = "no_recent_income",
                 kind = "alert",
@@ -168,7 +173,7 @@ class GenerateInsightsUseCase @Inject constructor(
             insights += Insight(
                 id = "good_savings",
                 kind = "positive",
-                title = "Bonne maîtrise des dépenses",
+                title = "Bonne maîtrise des denses",
                 action = "Vous épargnez ${"%.1f".format(((income30 - expense30).toDouble() / income30.toDouble()) * 100)}% de vos revenus ce mois. Continuez ainsi !",
                 expectedImpact = income30 - expense30,
                 confidence = 0.9,
@@ -294,7 +299,13 @@ class GenerateInsightsUseCase @Inject constructor(
             }
         }
 
-        return insights.sortedWith(compareByDescending<Insight> { when (it.urgency.lowercase()) { "critique" -> 4; "élevée" -> 3; "modérée" -> 2; "faible" -> 1; else -> 0 } }.thenByDescending { it.expectedImpact })
+        val result = insights.sortedWith(compareByDescending<Insight> { when (it.urgency.lowercase()) { "critique" -> 4; "élevée" -> 3; "modérée" -> 2; "faible" -> 1; else -> 0 } }.thenByDescending { it.expectedImpact })
+        
+        result.forEach { insight ->
+            Log.i("FinoraInsightDebug", "INSIGHT id=${insight.id} urgency=${insight.urgency} reason=${insight.reasonCode} title=${insight.title}")
+        }
+        
+        return result
     }
 
     private fun medianLong(values: List<Long>): Long { if (values.isEmpty()) return 0L; val sorted = values.sorted(); return sorted[sorted.size / 2] }

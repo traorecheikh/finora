@@ -357,46 +357,23 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsGroup(title = "IA & Transparence") {
-                    SettingsNoticeCard(
-                        title = "Catégorisation adaptative",
-                        body = "Apprend localement vos corrections marchand→catégorie. Limite: faible confiance => demande explicite.",
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                    )
-                    SettingsNoticeCard(
-                        title = "Anomalies comportementales",
-                        body = "Détecte dépenses week-end/nuit. Module: ${if (insightAnomalyRulesEnabled) "actif (${anomalySensitivity.display})" else "désactivé"}.",
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    SettingsNoticeCard(
-                        title = "Modules IA actifs",
-                        body = "Inflation style de vie: ${if (insightLifestyleInflationEnabled) "oui" else "non"} • Ghost subscriptions: ${if (insightGhostSubscriptionEnabled) "oui" else "non"}.",
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    SettingsNoticeCard(
-                        title = "Règle de confiance",
-                        body = ">=85%: pré-remplissage, 60-84%: confirmation, <60%: pas de supposition.",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    SettingsNoticeCard(
-                        title = "Fraîcheur IA",
-                        body = buildString {
-                            append("Analyses: ")
-                            append(
-                                analyticsRefreshLastRunEpochMs?.let { formatSettingsTimestamp(it) } ?: "jamais"
-                            )
-                            append(" • Rappels: ")
-                            append(
-                                reminderLastRunEpochMs?.let { formatSettingsTimestamp(it) } ?: "jamais"
-                            )
-                        },
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                SettingsGroup(title = "Intelligence Finora") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = FinoraBlue.copy(alpha = 0.05f))
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(40.dp).clip(CircleShape).background(FinoraBlue.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Analytics, null, tint = FinoraBlue, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(16.dp))
+                            Column {
+                                Text("Moteur d'analyse actif", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                Text("Apprentissage local et détection d'anomalies en cours.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                 }
             }
         }

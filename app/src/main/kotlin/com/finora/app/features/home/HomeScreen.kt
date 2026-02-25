@@ -36,7 +36,8 @@ fun HomeScreen(
     onNavigateToSettings: () -> Unit = {},
     onNavigateToAddTransaction: () -> Unit = {},
     onNavigateToWaveInbox: () -> Unit = {},
-    onNavigateToGoals: () -> Unit = {}
+    onNavigateToGoals: () -> Unit = {},
+    onNavigateToAssistant: (String?) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val scrollState = rememberLazyListState()
@@ -107,7 +108,13 @@ fun HomeScreen(
                 // 6. Detailed Health Score (RE-ADDED FULL DEPTH)
                 state.healthScore?.let { score ->
                     item {
-                        SectionHeader("SANTÉ FINANCIÈRE", "Rapport")
+                        SectionHeader(
+                            title = "SANTÉ FINANCIÈRE",
+                            actionLabel = "Rapport",
+                            onAction = {
+                                onNavigateToAssistant("Analyse mon score de stabilité financière de ${score.value}/100 et donne-moi un rapport détaillé.")
+                            }
+                        )
                         HealthScoreSection(score)
                     }
                 }
@@ -252,6 +259,11 @@ fun EmptyGoalsCard(onClick: () -> Unit) {
 @Composable fun SafeToSpendCard(a: Long, modifier: Modifier = Modifier) { Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(16.dp)) { Text("MARGE DE MANOEUVRE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(a.formatFcfa(), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = if (a > 0) FinoraGreen else FinoraRed) } } }
 @Composable fun MetricCard(t: String, v: String, i: ImageVector, c: Color, modifier: Modifier = Modifier) { Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(16.dp)) { Icon(i, null, tint = c, modifier = Modifier.size(20.dp)); Spacer(Modifier.height(8.dp)); Text(t, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(v, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } } }
 @Composable fun TechnicalActionCard(t: String, s: String, i: ImageVector, onClick: () -> Unit) { Card(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(44.dp).clip(CircleShape).background(FinoraBlue.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) { Icon(i, null, tint = FinoraBlue) }; Spacer(Modifier.width(16.dp)); Column { Text(t, fontWeight = FontWeight.ExtraBold); Text(s, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } } } }
-@Composable fun SectionHeader(t: String, a: String? = null, onA: () -> Unit = {}) { Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { Text(t, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant); if (a!=null) TextButton(onClick = onA) { Text(a, style = MaterialTheme.typography.labelLarge) } } }
+@Composable fun SectionHeader(title: String, actionLabel: String? = null, onAction: () -> Unit = {}) { 
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { 
+        Text(title, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant); 
+        if (actionLabel != null) TextButton(onClick = onAction) { Text(actionLabel, style = MaterialTheme.typography.labelLarge) } 
+    } 
+}
 @Composable fun TodayStripCard(i: Long, e: Long) { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { Text("Aujourd'hui", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { if (i>0) Text("+${i.formatFcfa()}", color = FinoraGreen, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge); if (e>0) Text("-${e.formatFcfa()}", color = FinoraRed, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge) } } }
 @Composable fun WavePendingCard(c: Int, onClick: () -> Unit) { Card(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = FinoraBlue.copy(alpha = 0.1f))) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(36.dp).clip(CircleShape).background(FinoraBlue), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Wallet, null, tint = Color.White, modifier = Modifier.size(18.dp)) }; Spacer(Modifier.width(16.dp)); Text("$c TRANSACTIONS WAVE EN ATTENTE", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black), color = FinoraBlue) } } }

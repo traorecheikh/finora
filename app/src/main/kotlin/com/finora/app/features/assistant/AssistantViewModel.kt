@@ -3,6 +3,7 @@ package com.finora.app.features.assistant
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finora.app.core.ai.GeminiService
+import com.finora.app.core.ai.SimulationResult
 import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.data.local.datastore.PreferenceManager
@@ -38,6 +39,11 @@ import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import androidx.compose.ui.graphics.Color
+import com.finora.app.ui.theme.FinoraBlue
+import com.finora.app.ui.theme.FinoraGreen
+import com.finora.app.ui.theme.FinoraOrange
+import com.finora.app.ui.theme.FinoraRed
 
 data class Message(
     val text: String,
@@ -45,8 +51,40 @@ data class Message(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+enum class AssistantMode {
+    ANALYSE, PATRIMOINE
+}
+
+enum class AnchorType { PEAK, VALLEY }
+
+data class InsightAnchor(
+    val dayIndex: Int,
+    val label: String,
+    val type: AnchorType,
+    val amountChange: Long,
+    val formattedDate: String
+)
+
+data class CategorySpend(
+    val categoryName: String,
+    val amount: Long,
+    val color: Color,
+    val percentage: Float
+)
+
+data class DailySpend(
+    val day: String,
+    val amount: Long
+)
+
 data class AssistantUiState(
+    val selectedMode: AssistantMode = AssistantMode.ANALYSE,
     val insights: List<Insight> = emptyList(),
+    val anchors: List<InsightAnchor> = emptyList(),
+    val spendingDistribution: List<CategorySpend> = emptyList(),
+    val dailySpendingTrend: List<DailySpend> = emptyList(),
+    val savingsMomentum: Float = 1f, // Meaningful momentum
+    val simulationResult: SimulationResult? = null,
     val currentNetWorth: Long = 0L,
     val projectedNetWorth30d: Long = 0L,
     val projectedLowestPoint90d: Long = 0L,
@@ -57,7 +95,9 @@ data class AssistantUiState(
     val dailyDisposableIncome: Long = 0L,
     val treasuryMargin: Long = 0L,
     val netFlowMonth: Long = 0L,
+    val isNetFlowMonthSafe: Boolean = true,
     val netFlow30d: Long = 0L,
+    val isNetFlow30dSafe: Boolean = true,
     val netFlow90d: Long = 0L,
     val burnRateMonthly: Long = 0L,
     val cashRunwayDays: Int = 0,
@@ -66,6 +106,7 @@ data class AssistantUiState(
     val incomeVolatility90d: Double = 0.0,
     val negativeBalanceRiskPercent90d: Int = 0,
     val stabilityScore: Int = 0,
+    val healthScore: com.finora.app.domain.model.HealthScore? = null,
     val goals: List<GoalWithEta> = emptyList(),
     val chatHistory: List<Message> = emptyList(),
     val isProcessing: Boolean = false
@@ -97,6 +138,7 @@ class AssistantViewModel @Inject constructor(
     private val generateInsightsUseCase: GenerateInsightsUseCase,
     private val computeForecastUseCase: com.finora.app.domain.usecase.forecast.ComputeForecastUseCase,
     private val computeHealthScoreUseCase: ComputeHealthScoreUseCase,
+    private val coreIdentityEngine: com.finora.app.core.ai.CoreIdentityEngine,
     private val geminiService: GeminiService
 ) : ViewModel() {
 
@@ -107,6 +149,7 @@ class AssistantViewModel @Inject constructor(
     )
     private val _isProcessing = MutableStateFlow(false)
     private val _aiInsights = MutableStateFlow<List<Insight>>(emptyList())
+    private val _selectedMode = MutableStateFlow(AssistantMode.ANALYSE)
     @Volatile private var aiRefreshInFlight = false
     @Volatile private var lastAiRefreshWindowBucket: Long = -1L
     @Volatile private var lastAiTransactionFingerprint: String = ""
@@ -142,8 +185,10 @@ class AssistantViewModel @Inject constructor(
         preferenceManager.lastHealthScore,
         _aiInsights,
         _chatHistory,
-        _isProcessing
+        _isProcessing,
+        _selectedMode
     ) { args ->
+        // ... (existing variable extractions) ...
         val transactions = args[0] as List<com.finora.app.domain.model.Transaction>
         val budgets = args[1] as List<com.finora.app.domain.model.Budget>
         val categories = args[2] as List<com.finora.app.domain.model.Category>
@@ -156,6 +201,32 @@ class AssistantViewModel @Inject constructor(
         val aiInsights = args[9] as List<Insight>
         val chat = args[10] as List<Message>
         val processing = args[11] as Boolean
+        val selectedMode = args[12] as AssistantMode
+
+        val currentNetWorth = transactions.sumOf {
+            if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive
+        }
+
+        android.util.Log.i("FinoraDeepDebug", "UI_STATE_RECOMPUTE mode=$selectedMode tx=${transactions.size} balance=$currentNetWorth")
+
+        // --- NEW: Trigger Neural Mirroring & Simulation ---
+        var momentum = 1f
+        var simulation: SimulationResult? = null
+        
+        try {
+            momentum = kotlinx.coroutines.runBlocking { coreIdentityEngine.getSavingsMomentum() }
+            if (goals.isNotEmpty()) {
+                simulation = kotlinx.coroutines.runBlocking { 
+                    coreIdentityEngine.simulateOptimalPath(
+                        currentBalance = currentNetWorth,
+                        goalTarget = goals.first().targetAmount
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("FinoraDeepDebug", "NEURAL_ENGINE_FAILURE", e)
+        }
+        // --------------------------------------------------
 
         val now = Instant.now()
         val zoneId = ZoneId.systemDefault()
@@ -164,11 +235,9 @@ class AssistantViewModel @Inject constructor(
         val thirtyDaysAgo = today.minusDays(30).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val ninetyDaysAgo = today.minusDays(90).atStartOfDay(zoneId).toInstant().toEpochMilli()
 
-        val currentNetWorth = transactions.sumOf {
-            if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive
-        }
-
-        val behaviorTransactions = transactions // include initial so flows align with your seeded balance
+        // OPTION 1: Include Initial Balance as income for continuity
+        val behaviorTransactions = transactions 
+        
         val tx30 = behaviorTransactions.filter { it.occurredAt >= thirtyDaysAgo }
         val tx90 = behaviorTransactions.filter { it.occurredAt >= ninetyDaysAgo }
         val txMonth = behaviorTransactions.filter { it.occurredAt >= monthStartMs }
@@ -194,6 +263,44 @@ class AssistantViewModel @Inject constructor(
             transactions.filter { it.occurredAt < dayEndExclusive }
                 .sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }
         }
+
+        // --- Detective Logic: Find Significant Events (Option 1) ---
+        val anchors = mutableListOf<InsightAnchor>()
+        if (netWorthTrend.size >= 3) {
+            val extremaIndices = mutableListOf<Pair<Int, AnchorType>>()
+            for (i in 1 until netWorthTrend.size - 1) {
+                if (netWorthTrend[i] > netWorthTrend[i - 1] && netWorthTrend[i] > netWorthTrend[i + 1]) {
+                    extremaIndices += i to AnchorType.PEAK
+                } else if (netWorthTrend[i] < netWorthTrend[i - 1] && netWorthTrend[i] < netWorthTrend[i + 1]) {
+                    extremaIndices += i to AnchorType.VALLEY
+                }
+            }
+            
+            // Take the 3 most significant (biggest absolute change)
+            extremaIndices.map { (idx, type) ->
+                val change = abs(netWorthTrend[idx] - netWorthTrend[idx - 1])
+                Triple(idx, type, change)
+            }.sortedByDescending { it.third }.take(3).forEach { (idx, type, change) ->
+                val dateAtIdx = today.minusDays((29 - idx).toLong())
+                val startOfDay = dateAtIdx.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val endOfDay = dateAtIdx.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+                
+                val biggestTx = transactions
+                    .filter { it.occurredAt in startOfDay until endOfDay }
+                    .maxByOrNull { it.amountPositive }
+                
+                val label = when {
+                    biggestTx != null && type == AnchorType.PEAK -> "Entrée: ${biggestTx.merchant ?: "Revenu"}"
+                    biggestTx != null && type == AnchorType.VALLEY -> "Dépense: ${biggestTx.merchant ?: "Achat"}"
+                    type == AnchorType.PEAK -> "Sommet atteint"
+                    else -> "Point bas"
+                }
+                
+                val dateString = dateAtIdx.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.FRENCH))
+                anchors += InsightAnchor(idx, label, type, if (type == AnchorType.PEAK) change else -change, dateString)
+            }
+        }
+        // -----------------------------------------------------------
 
         val forecastRunway = computeForecastUseCase(
             currentBalance = currentNetWorth,
@@ -272,12 +379,10 @@ class AssistantViewModel @Inject constructor(
             }
             .sumOf { it.amountPositive }
         val nonSalaryIncomeMonth = (incomeMonth - salaryLikeIncomeMonth).coerceAtLeast(0L)
-        val monthlyDisposableIncome = if (incomeMonth > 0L) {
-            incomeMonth - expenseMonth
-        } else {
-            // No income recorded this month: fall back to current balance minus expenses to avoid misleading negative disposable.
-            currentNetWorth - expenseMonth
-        }
+
+        // FIX: Reste à vivre must be 'Semantic', not just behavioral flow.
+        val monthlyDisposableIncome = (currentNetWorth - monthlyGoalReserve - confidenceReserve).coerceAtLeast(0L)
+        
         val daysRemainingInMonth = (today.lengthOfMonth() - today.dayOfMonth + 1).coerceAtLeast(1)
         val dailyDisposableIncome = monthlyDisposableIncome / daysRemainingInMonth
 
@@ -285,16 +390,53 @@ class AssistantViewModel @Inject constructor(
         val incomeVolatility90d = dailyVolatilityPercent(behaviorTransactions, today, zoneId, 90, TransactionType.INCOME)
         val negativeBalanceRiskPercent90d = computeNegativeBalanceRiskPercent(forecast90Points, expense30)
 
-        val stabilityScore = computeHealthScoreUseCase(
-            recentTransactions = behaviorTransactions,
+        // SMART DEFICIT LOGIC: Is a negative flow actually dangerous?
+        val isNetFlowMonthSafe = currentNetWorth > abs(netFlowMonth) * 4
+        val isNetFlow30dSafe = currentNetWorth > abs(netFlow30) * 4
+
+        val healthScore = computeHealthScoreUseCase(
+            recentTransactions = transactions, // FIX: Use all transactions to match Dashboard
             budgetStatuses = budgetStatuses,
             runwayDays = cashRunwayDays.toDouble(),
             currentBalance = currentNetWorth,
             previousScore = previousHealthScore
-        ).value
+        )
+        val stabilityScore = healthScore.value
+
+        // --- Calculate Spending Distribution for Assistant Charts ---
+        val totalExpense30d = tx30.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
+        val spendingDistribution = if (totalExpense30d > 0) {
+            tx30.filter { it.type == TransactionType.EXPENSE }
+                .groupBy { it.categoryId }
+                .map { (catId, txs) ->
+                    val cat = categoriesById[catId]
+                    val amount = txs.sumOf { it.amountPositive }
+                    CategorySpend(
+                        categoryName = cat?.name ?: "Autre",
+                        amount = amount,
+                        color = cat?.color?.let { Color(it) } ?: FinoraBlue,
+                        percentage = amount.toFloat() / totalExpense30d.toFloat()
+                    )
+                }.sortedByDescending { it.amount }.take(5)
+        } else emptyList()
+
+        // --- Calculate Daily Spending Trend (Last 14 Days) ---
+        val dailySpendingTrend = (13 downTo 0).map { daysBack ->
+            val date = today.minusDays(daysBack.toLong())
+            val start = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val end = date.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val amount = behaviorTransactions
+                .filter { it.type == TransactionType.EXPENSE && it.occurredAt in start until end }
+                .sumOf { it.amountPositive }
+            DailySpend(
+                day = date.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM")),
+                amount = amount
+            )
+        }
+        // -------------------------------------------------------------
 
         val generatedInsights = generateInsightsUseCase.invokeSync(
-            transactions = behaviorTransactions,
+            transactions = transactions, // FIX: Use full history to avoid 'Solde Négatif' hallucinations
             categoriesById = categoriesById,
             config = insightConfig
         )
@@ -314,7 +456,8 @@ class AssistantViewModel @Inject constructor(
             savingsRate30d = savingsRate,
             avgSavingsRate = avgSavingsRate,
             expenseVolatility30d = expenseVolatility30d,
-            incomeVolatility90d = incomeVolatility90d
+            incomeVolatility90d = incomeVolatility90d,
+            currentNetWorth = currentNetWorth
         )
         val transactionFingerprint = buildTransactionFingerprint(transactions)
         maybeRefreshGeminiInsights(
@@ -383,9 +526,15 @@ class AssistantViewModel @Inject constructor(
         )
 
         AssistantUiState(
+            selectedMode = selectedMode,
             insights = allInsights
                 .filterNot { it.id in dismissedKeys }
                 .take(MAX_VISIBLE_INSIGHTS),
+            anchors = anchors,
+            spendingDistribution = spendingDistribution,
+            dailySpendingTrend = dailySpendingTrend,
+            savingsMomentum = momentum,
+            simulationResult = simulation,
             currentNetWorth = currentNetWorth,
             projectedNetWorth30d = projectedNetWorth30d,
             projectedLowestPoint90d = projectedLowestPoint90d,
@@ -396,7 +545,9 @@ class AssistantViewModel @Inject constructor(
             dailyDisposableIncome = dailyDisposableIncome,
             treasuryMargin = treasuryMargin,
             netFlowMonth = netFlowMonth,
+            isNetFlowMonthSafe = isNetFlowMonthSafe,
             netFlow30d = netFlow30,
+            isNetFlow30dSafe = isNetFlow30dSafe,
             netFlow90d = netFlow90,
             burnRateMonthly = burnRateMonthly,
             cashRunwayDays = cashRunwayDays,
@@ -405,6 +556,7 @@ class AssistantViewModel @Inject constructor(
             incomeVolatility90d = incomeVolatility90d,
             negativeBalanceRiskPercent90d = negativeBalanceRiskPercent90d,
             stabilityScore = stabilityScore,
+            healthScore = healthScore,
             goals = effectiveGoals.map { GoalWithEta(it) },
             chatHistory = chat,
             isProcessing = processing
@@ -415,12 +567,30 @@ class AssistantViewModel @Inject constructor(
         initialValue = AssistantUiState()
     )
 
+    fun onModeSelected(mode: AssistantMode) {
+        _selectedMode.value = mode
+    }
+
+    fun onAnchorClicked(anchor: InsightAnchor) {
+        _selectedMode.value = AssistantMode.ANALYSE
+        val query = if (anchor.type == AnchorType.PEAK) {
+            "Peux-tu m'expliquer cette hausse de ${anchor.amountChange.formatFcfa()} le ${anchor.formattedDate} ?"
+        } else {
+            "Pourquoi y a-t-il eu cette baisse le ${anchor.formattedDate} ?"
+        }
+        onSendMessage(query)
+    }
+
     fun onSendMessage(text: String) {
         if (text.isBlank()) return
 
         viewModelScope.launch {
             _chatHistory.update { it + Message(text, true) }
             _isProcessing.value = true
+
+            // Wait for uiState to have actual data (stabilityScore > 0 or has insights)
+            // if we just launched the screen.
+            uiState.filter { it.stabilityScore > 0 || it.insights.isNotEmpty() }.first()
 
             val contextData = buildContextData()
             val assistantMessageId = System.currentTimeMillis() + 1
@@ -446,6 +616,9 @@ class AssistantViewModel @Inject constructor(
         val state = uiState.value
         val now = LocalDate.now()
 
+        // Distinguish between behavior income and starting capital for AI context
+        val startingBalance = state.currentNetWorth - state.netFlowMonth
+
         val goalsContext = if (state.goals.isEmpty()) "Aucun objectif"
         else state.goals.joinToString("\n") { g ->
             "- Objectif: ${g.goal.name} | Cible: ${g.goal.targetAmount.formatFcfa()} | Actuel: ${g.goal.currentAmount.formatFcfa()} | Progrès: ${
@@ -456,21 +629,20 @@ class AssistantViewModel @Inject constructor(
         return """
             [SNAPSHOT DU ${now}]
             - Solde actuel : ${state.currentNetWorth.formatFcfa()}
+            - Solde de départ (capital) : ${startingBalance.formatFcfa()}
             - Solde projeté à 30 jours : ${state.projectedNetWorth30d.formatFcfa()}
             - Point bas projeté (90j) : ${state.projectedLowestPoint90d.formatFcfa()}
             - Taux d'épargne actuel : ${"%.1f".format(state.savingsRate30d)}%
-            - Flux net mensuel : ${state.netFlowMonth.formatFcfa()}
+            - Flux net mensuel : ${state.netFlowMonth.formatFcfa()} (Revenus - Dépenses hors capital initial)
             - Flux net 30 jours : ${state.netFlow30d.formatFcfa()}
-            - Flux net 90 jours : ${state.netFlow90d.formatFcfa()}
-            - Burn rate mensuel : ${state.burnRateMonthly.formatFcfa()}
             - Reste à vivre mensuel : ${state.monthlyDisposableIncome.formatFcfa()}
             - Reste à vivre journalier : ${state.dailyDisposableIncome.formatFcfa()}
-            - Marge de manoeuvre de trésorerie : ${state.treasuryMargin.formatFcfa()}
-            - Autonomie de trésorerie : ${if (state.isRunwayCapped) "${state.cashRunwayDays}+ jours" else "${state.cashRunwayDays} jours"}
-            - Volatilité des dépenses (30j) : ${"%.1f".format(state.expenseVolatility30d)}%
-            - Volatilité des revenus (90j) : ${"%.1f".format(state.incomeVolatility90d)}%
-            - Probabilité de solde négatif (90j) : ${state.negativeBalanceRiskPercent90d}%
+            - Autonomie : ${if (state.isRunwayCapped) "${state.cashRunwayDays}+ jours" else "${state.cashRunwayDays} jours"}
             - Score de stabilité financière : ${state.stabilityScore}/100
+
+            [NOTE IMPORTANTE]
+            L'utilisateur a un capital de départ de ${startingBalance.formatFcfa()}. 
+            Si le flux net mensuel est négatif mais que le solde est élevé, ne panique pas, c'est juste le premier mois.
 
             [OBJECTIFS ACTIFS]
             $goalsContext
@@ -585,7 +757,7 @@ class AssistantViewModel @Inject constructor(
         private const val RUNWAY_HORIZON_DAYS = 365
         private const val RISK_HORIZON_DAYS = 90
         private const val MAX_AI_INSIGHTS = 2
-        private const val MAX_VISIBLE_INSIGHTS = 6
+        private const val MAX_VISIBLE_INSIGHTS = 3
     }
 }
 
@@ -708,11 +880,16 @@ private fun buildMetricDrivenInsights(
     savingsRate30d: Double,
     avgSavingsRate: Double,
     expenseVolatility30d: Double,
-    incomeVolatility90d: Double
+    incomeVolatility90d: Double,
+    currentNetWorth: Long // ADDED
 ): List<Insight> {
     val iso = WeekFields.ISO.weekOfWeekBasedYear()
     val weekKey = today.get(iso)
     val variant = today.dayOfYear % 3
+    
+    // SAFEGUARD: If we have high net worth, suppress panic-level urgencies for behavioral flow
+    val isWealthyBuffer = currentNetWorth > abs(netFlow30d) * 5
+
     val coverageConfidence = when {
         tx30.size >= 35 -> 0.90
         tx30.size >= 20 -> 0.82
@@ -733,7 +910,7 @@ private fun buildMetricDrivenInsights(
     val insights = mutableListOf<Insight>()
 
     val trajectoryUrgency = when {
-        negativeBalanceRiskPercent90d >= 70 || projectedLowestPoint90d < 0L -> "élevée"
+        negativeBalanceRiskPercent90d >= 70 || projectedLowestPoint90d < 0L -> if (isWealthyBuffer) "modérée" else "élevée"
         negativeBalanceRiskPercent90d >= 40 -> "modérée"
         else -> "faible"
     }
@@ -754,7 +931,7 @@ private fun buildMetricDrivenInsights(
     )
 
     val cashflowUrgency = when {
-        monthlyDisposableIncome < 0L || netFlow30d < 0L -> "élevée"
+        monthlyDisposableIncome < 0L || netFlow30d < 0L -> if (isWealthyBuffer) "faible" else "élevée"
         netFlow30d < netFlow90d / 3 -> "modérée"
         else -> "faible"
     }
