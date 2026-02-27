@@ -4,9 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.TransactionTemplate
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.TransactionRepository
+import com.finora.app.domain.repository.TransactionTemplateRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -20,8 +23,12 @@ data class TransactionDetailUiState(
 @HiltViewModel
 class TransactionDetailViewModel @Inject constructor(
     private val repository: TransactionRepository,
-    private val categoryRepository: CategoryRepository
+    private val categoryRepository: CategoryRepository,
+    private val templateRepository: TransactionTemplateRepository
 ) : ViewModel() {
+
+    private val _events = Channel<String>(Channel.BUFFERED)
+    val events: Flow<String> = _events.receiveAsFlow()
 
     private val _uiState = MutableStateFlow(TransactionDetailUiState())
     val uiState: StateFlow<TransactionDetailUiState> = _uiState.asStateFlow()
@@ -46,6 +53,32 @@ class TransactionDetailViewModel @Inject constructor(
         val tx = _uiState.value.transaction ?: return
         viewModelScope.launch {
             repository.deleteTransaction(tx)
+        }
+    }
+
+    fun duplicateTransaction() {
+        val tx = _uiState.value.transaction ?: return
+        viewModelScope.launch {
+            repository.insertTransaction(tx.copy(id = 0, occurredAt = System.currentTimeMillis(), source = "manual"))
+            _events.send("Transaction dupliquée")
+        }
+    }
+
+    fun saveAsTemplate() {
+        val tx = _uiState.value.transaction ?: return
+        val name = tx.merchant ?: _uiState.value.category?.name ?: "Modèle"
+        viewModelScope.launch {
+            templateRepository.insertTemplate(
+                TransactionTemplate(
+                    name = name,
+                    amountPositive = tx.amountPositive,
+                    type = tx.type,
+                    categoryId = tx.categoryId,
+                    merchant = tx.merchant,
+                    note = tx.note
+                )
+            )
+            _events.send("Modèle \"$name\" enregistré")
         }
     }
 }

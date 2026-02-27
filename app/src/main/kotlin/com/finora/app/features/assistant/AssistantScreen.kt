@@ -47,6 +47,7 @@ import com.finora.app.ui.theme.FinoraGreen
 import com.finora.app.ui.theme.FinoraOrange
 import com.finora.app.ui.theme.FinoraRed
 import kotlinx.coroutines.flow.collectLatest
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,7 +86,7 @@ fun AssistantScreen(
             when (event.destination) {
                 InsightDestination.TRANSACTIONS -> onNavigateToTransactions()
                 InsightDestination.BUDGETS -> onNavigateToBudgets()
-                InsightDestination.RECURRING_RULES -> onNavigateToTransactions()
+                InsightDestination.RECURRING_RULES -> onNavigateToRecurringRules()
                 InsightDestination.GOALS -> onNavigateToGoals()
                 InsightDestination.FORECAST -> onNavigateToForecast()
             }
@@ -146,7 +147,7 @@ fun AssistantScreen(
                     AssistantMode.PATRIMOINE.name -> {
                         PatrimoineModeContent(
                             state = state,
-                            onAnchorClicked = { 
+                            onAnchorClickAction = { 
                                 viewModel.onAnchorClicked(it)
                                 isChatFocused = true
                             }
@@ -218,11 +219,11 @@ fun AnalyseModeContent(
 ) {
     val metricCards = listOf(
         AssistantMetricCardData(
-            title = "Disponibilité immédiate",
-            value = state.monthlyDisposableIncome.formatFcfa(),
-            subtitle = "Capital sécurisé",
-            color = if (state.monthlyDisposableIncome >= 0L) FinoraGreen else FinoraRed,
-            explainer = "Montant que vous pouvez mobiliser tout en respectant vos objectifs et buffers."
+            title = "Dépensable / jour",
+            value = state.dailyDisposableIncome.formatFcfa(),
+            subtitle = "Budget quotidien sécurisé",
+            color = if (state.dailyDisposableIncome >= 0L) FinoraGreen else FinoraRed,
+            explainer = "Ce que tu peux dépenser chaque jour sans compromettre ta trésorerie ni tes buffers."
         ),
         AssistantMetricCardData(
             title = "Performance mensuelle",
@@ -230,6 +231,13 @@ fun AnalyseModeContent(
             subtitle = if (state.netFlowMonth < 0 && state.isNetFlowMonthSafe) "Consommation choisie" else "Flux net",
             color = if (state.netFlowMonth >= 0L) FinoraGreen else if (state.isNetFlowMonthSafe) FinoraBlue else FinoraRed,
             explainer = "Différence entre vos revenus et dépenses réelles sur le mois."
+        ),
+        AssistantMetricCardData(
+            title = "Marge de manoeuvre",
+            value = state.treasuryMargin.formatFcfa(),
+            subtitle = "Liquidité mobilisable",
+            color = FinoraBlue,
+            explainer = "Capacité à absorber un imprévu ou un investissement sans compromettre vos objectifs."
         )
     )
 
@@ -238,7 +246,7 @@ fun AnalyseModeContent(
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // 1. SAVINGS MOMENTUM (The meaningful Pulse)
+        // 1. SAVINGS MOMENTUM
         item {
             SavingsMomentumSection(state.savingsMomentum)
         }
@@ -360,32 +368,38 @@ fun NeuralSimulationSection(result: SimulationResult) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Timeline, null, tint = FinoraBlue, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(12.dp))
-                Text("STRATÈGE DE VIE (NEURAL)", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp), color = Color.White.copy(alpha = 0.6f))
+                Text("STRATÈGE DE VIE (ALGORITHMIQUE)", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp), color = Color.White.copy(alpha = 0.6f))
             }
             Spacer(Modifier.height(16.dp))
+            
+            val primaryGoal = result.goalResults.firstOrNull()
+
             Text(
-                text = result.estimatedDateLabel,
+                text = result.overallRecommendation,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
                 color = Color.White
             )
             Text(
-                text = "Basé sur 1,000 futurs simulés à partir de ton historique.",
+                text = "Basé sur 100,000 futurs simulés pour vos pathways.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.6f)
             )
             Spacer(Modifier.height(20.dp))
-            LinearProgressIndicator(
-                progress = { result.confidenceScore },
-                modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)),
-                color = if (result.confidenceScore > 0.7f) FinoraGreen else FinoraOrange,
-                trackColor = Color.White.copy(alpha = 0.1f)
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = result.recommendation,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = Color.White
-            )
+
+            if (primaryGoal != null) {
+                Text(
+                    text = primaryGoal.estimatedDateLabel,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = Color.White
+                )
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { primaryGoal.confidenceScore },
+                    modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)),
+                    color = if (primaryGoal.confidenceScore > 0.7f) FinoraGreen else FinoraOrange,
+                    trackColor = Color.White.copy(alpha = 0.1f)
+                )
+            }
         }
     }
 }
@@ -486,7 +500,7 @@ fun SectionTitle(text: String) {
 @Composable
 fun PatrimoineModeContent(
     state: AssistantUiState,
-    onAnchorClicked: (InsightAnchor) -> Unit
+    onAnchorClickAction: (InsightAnchor) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -536,7 +550,7 @@ fun PatrimoineModeContent(
                             InsightBubble(
                                 text = anchor.label,
                                 color = bubbleColor,
-                                onClick = { onAnchorClicked(anchor) },
+                                onClick = { onAnchorClickAction(anchor) },
                                 modifier = Modifier.offset(x = (x - 40).dp, y = (y - 35).dp)
                             )
                         }
@@ -550,7 +564,7 @@ fun PatrimoineModeContent(
         }
 
         items(state.goals) { goalWithEta ->
-            GoalItem(goal = goalWithEta.goal, estimatedMonths = goalWithEta.estimatedMonths, onContribute = {}, onDelete = {})
+            GoalItem(goal = goalWithEta.goal, statusLabel = goalWithEta.statusLabel, isDelayed = goalWithEta.isDelayed, onDelete = {})
         }
 
         item {

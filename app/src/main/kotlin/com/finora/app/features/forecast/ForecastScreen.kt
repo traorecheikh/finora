@@ -35,6 +35,8 @@ import com.finora.app.ui.theme.FinoraOrange
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.math.roundToInt
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -177,71 +179,112 @@ fun ForecastChart(
     animationProgress: Float,
     modifier: Modifier = Modifier
 ) {
-    if (points.isEmpty()) return
-    
+    if (points.size < 2) return
+
+    var scrubIndex by remember { mutableStateOf<Int?>(null) }
+
     val maxBalance = points.maxOf { it.projectedBalance }.coerceAtLeast(100_000L)
-    val minBalance = points.minOf { it.projectedBalance }.coerceAtMost(0L)
+    val rawMin = points.minOf { it.projectedBalance }
+    val minBalance = if (rawMin <= 0L) rawMin else (rawMin * 0.90).toLong()
     val range = (maxBalance - minBalance).toDouble().coerceAtLeast(1.0)
-    
+
     val lineColor = FinoraBlue
     val areaBrush = Brush.verticalGradient(
         colors = listOf(FinoraBlue.copy(alpha = 0.2f), Color.Transparent)
     )
+    val dateFormatter = DateTimeFormatter.ofPattern("dd MMM")
 
-    androidx.compose.foundation.Canvas(modifier = modifier) {
-        val width = size.width
-        val height = size.height
-        
-        val path = Path()
-        val areaPath = Path()
-        
-        // Calculate how many points to draw based on animation progress
-        val pointsToDraw = (points.size * animationProgress).toInt().coerceAtLeast(1)
-        val visiblePoints = points.take(pointsToDraw)
-        
-        visiblePoints.forEachIndexed { index, point ->
-            val x = (index.toFloat() / (points.size - 1)) * width
-            val y = height - ((((point.projectedBalance - minBalance).toDouble() / range).toFloat()) * height)
+    Box(modifier = modifier) {
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(points) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            scrubIndex = ((offset.x / size.width.toFloat()) * (points.size - 1)).roundToInt().coerceIn(0, points.size - 1)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            scrubIndex = ((change.position.x / size.width.toFloat()) * (points.size - 1)).roundToInt().coerceIn(0, points.size - 1)
+                            change.consume()
+                        },
+                        onDragEnd = { scrubIndex = null },
+                        onDragCancel = { scrubIndex = null }
+                    )
+                }
+        ) {
+            val width = size.width
+            val height = size.height
 
-            if (index == 0) {
-                path.moveTo(x, y)
-                areaPath.moveTo(x, height) // Start from bottom
-                areaPath.lineTo(x, y)
-            } else {
-                // Bezier smoothing could be added here, but linear is fine for technical chart
-                path.lineTo(x, y)
-                areaPath.lineTo(x, y)
+            val path = Path()
+            val areaPath = Path()
+
+            val pointsToDraw = (points.size * animationProgress).toInt().coerceAtLeast(1)
+            val visiblePoints = points.take(pointsToDraw)
+
+            visiblePoints.forEachIndexed { index, point ->
+                val x = (index.toFloat() / (points.size - 1)) * width
+                val y = height - ((((point.projectedBalance - minBalance).toDouble() / range).toFloat()) * height)
+
+                if (index == 0) {
+                    path.moveTo(x, y)
+                    areaPath.moveTo(x, height)
+                    areaPath.lineTo(x, y)
+                } else {
+                    path.lineTo(x, y)
+                    areaPath.lineTo(x, y)
+                }
+
+                if (index == visiblePoints.size - 1) {
+                    areaPath.lineTo(x, height)
+                    areaPath.close()
+                }
             }
-            
-            if (index == visiblePoints.size - 1) {
-                areaPath.lineTo(x, height)
-                areaPath.close()
+
+            drawPath(path = areaPath, brush = areaBrush)
+            drawPath(path = path, color = lineColor, style = Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+
+            if (minBalance < 0L) {
+                val zeroY = height - ((((0L - minBalance).toDouble() / range).toFloat()) * height)
+                drawLine(
+                    color = Color.Red.copy(alpha = 0.3f),
+                    start = androidx.compose.ui.geometry.Offset(0f, zeroY),
+                    end = androidx.compose.ui.geometry.Offset(width, zeroY),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
+                )
+            }
+
+            val idx = scrubIndex
+            if (idx != null && animationProgress >= (idx.toFloat() / points.size.coerceAtLeast(1))) {
+                val scrubX = (idx.toFloat() / (points.size - 1).coerceAtLeast(1)) * width
+                val point = points[idx]
+                val scrubY = height - ((((point.projectedBalance - minBalance).toDouble() / range).toFloat()) * height)
+                drawLine(
+                    color = FinoraBlue.copy(alpha = 0.5f),
+                    start = androidx.compose.ui.geometry.Offset(scrubX, 0f),
+                    end = androidx.compose.ui.geometry.Offset(scrubX, height),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
+                )
+                drawCircle(color = FinoraBlue, radius = 5.dp.toPx(), center = androidx.compose.ui.geometry.Offset(scrubX, scrubY))
+                drawCircle(color = Color.White, radius = 3.dp.toPx(), center = androidx.compose.ui.geometry.Offset(scrubX, scrubY))
             }
         }
-        
-        // Draw Area (Gradient)
-        drawPath(
-            path = areaPath,
-            brush = areaBrush
-        )
-        
-        // Draw Line
-        drawPath(
-            path = path,
-            color = lineColor,
-            style = Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-        )
-        
-        // Draw Zero Line if applicable
-        if (minBalance < 0L) {
-            val zeroY = height - ((((0L - minBalance).toDouble() / range).toFloat()) * height)
-            drawLine(
-                color = Color.Red.copy(alpha = 0.3f),
-                start = androidx.compose.ui.geometry.Offset(0f, zeroY),
-                end = androidx.compose.ui.geometry.Offset(width, zeroY),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
-            )
+
+        scrubIndex?.let { idx ->
+            val point = points.getOrNull(idx) ?: return@let
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    "${point.date.format(dateFormatter)} · ${point.projectedBalance.formatFcfa()}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.inverseOnSurface
+                )
+            }
         }
     }
 }

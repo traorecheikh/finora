@@ -1,5 +1,6 @@
 package com.finora.app.features.goals
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,11 +10,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.FinoraBottomSheet
 import com.finora.app.core.ui.FinoraButton
@@ -33,6 +34,7 @@ import com.finora.app.domain.model.Goal
 import com.finora.app.domain.model.GoalKind
 import com.finora.app.ui.theme.FinoraBlue
 import com.finora.app.ui.theme.FinoraGreen
+import com.finora.app.ui.theme.FinoraRed
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,26 +42,15 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsState()
     val goals = state.goals
     var showAddSheet by remember { mutableStateOf(false) }
-    var addGoalKind by remember { mutableStateOf(GoalKind.SAVINGS) }
-    var selectedGoalForContribution by remember { mutableStateOf<Goal?>(null) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Objectifs Patrimoniaux", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
+                title = { Text("Pathways de Fortune", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
                 actions = {
-                    IconButton(onClick = { 
-                        addGoalKind = GoalKind.WEALTH_PATHWAY
-                        showAddSheet = true 
-                    }) {
-                        Icon(Icons.AutoMirrored.Rounded.TrendingUp, contentDescription = "Balance Pathway", tint = FinoraGreen)
-                    }
-                    IconButton(onClick = { 
-                        addGoalKind = GoalKind.SAVINGS
-                        showAddSheet = true 
-                    }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Nouvel Objectif", tint = FinoraBlue)
+                    IconButton(onClick = { showAddSheet = true }) {
+                        Icon(Icons.AutoMirrored.Rounded.TrendingUp, contentDescription = "Nouveau Pathway", tint = FinoraGreen)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
@@ -67,42 +58,35 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
         }
     ) { paddingValues ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
+            modifier = Modifier.fillMaxSize().padding(paddingValues),
             contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 100.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             item {
                 val totalProgress = if (goals.isNotEmpty()) {
-                    val totalTarget = goals.sumOf { it.goal.targetAmount }
-                    val totalCurrent = goals.sumOf { it.goal.currentAmount }
-                    if (totalTarget > 0L) ((totalCurrent.toDouble() / totalTarget.toDouble()) * 100.0).toInt() else 0
+                    val avgProgress = goals.map { g ->
+                        if (g.goal.targetAmount > 0L)
+                            (g.goal.currentAmount.toDouble() / g.goal.targetAmount.toDouble()).coerceIn(0.0, 1.0)
+                        else 0.0
+                    }.average()
+                    (avgProgress * 100.0).toInt().coerceIn(0, 100)
                 } else 0
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
                 ) {
                     Row(modifier = Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(FinoraGreen.copy(alpha = 0.1f)),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box(Modifier.size(48.dp).clip(CircleShape).background(FinoraGreen.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.Flag, null, tint = FinoraGreen)
                         }
                         Spacer(modifier = Modifier.width(16.dp))
                         Column {
-                            Text("PROGRESSION GLOBALE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("ACCOMPLISSEMENT GLOBAL", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("${totalProgress}% Réalisé", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-                            if (state.monthlySurplus > 0) {
-                                Text("Surplus mensuel estimé : ${state.monthlySurplus.formatAmount()} F", style = MaterialTheme.typography.labelSmall, color = FinoraGreen)
-                            }
                         }
                     }
                 }
@@ -111,15 +95,15 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
             if (goals.isEmpty()) {
                 item {
                     Box(modifier = Modifier.fillParentMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                        Text("Aucun objectif défini.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Aucun Pathway défini.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             } else {
                 items(goals) { goalWithEta ->
                     GoalItem(
                         goal = goalWithEta.goal,
-                        estimatedMonths = goalWithEta.estimatedMonths,
-                        onContribute = { selectedGoalForContribution = goalWithEta.goal },
+                        statusLabel = goalWithEta.statusLabel,
+                        isDelayed = goalWithEta.isDelayed,
                         onDelete = { viewModel.deleteGoal(goalWithEta.goal) }
                     )
                 }
@@ -129,7 +113,6 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
 
     if (showAddSheet) {
         AddGoalSheet(
-            kind = addGoalKind,
             onDismiss = { showAddSheet = false },
             onConfirm = { name, amount, deadline, kind ->
                 viewModel.addGoal(name, amount, deadline, kind)
@@ -137,21 +120,10 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
             }
         )
     }
-
-    selectedGoalForContribution?.let { goal ->
-        ContributeToGoalSheet(
-            goal = goal,
-            onDismiss = { selectedGoalForContribution = null },
-            onConfirm = { amount ->
-                viewModel.contributeToGoal(goal, amount)
-                selectedGoalForContribution = null
-            }
-        )
-    }
 }
 
 @Composable
-fun GoalItem(goal: Goal, estimatedMonths: Double?, onContribute: () -> Unit, onDelete: () -> Unit) {
+fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, onDelete: () -> Unit) {
     val progress = if (goal.targetAmount > 0L) {
         (goal.currentAmount.toDouble() / goal.targetAmount.toDouble()).toFloat().coerceIn(0f, 1f)
     } else {
@@ -162,25 +134,28 @@ fun GoalItem(goal: Goal, estimatedMonths: Double?, onContribute: () -> Unit, onD
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Column {
-                    Text(text = goal.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    
-                    if (goal.isCompleted) {
-                        Text("Objectif atteint ! ✨", style = MaterialTheme.typography.labelSmall, color = FinoraGreen)
-                    } else if (estimatedMonths != null) {
-                        val label = if (estimatedMonths < 1.0) "Réalisable ce mois" else "Réalisable dans ${estimatedMonths.toInt()} mois"
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = FinoraBlue)
-                    } else {
-                        Text("Aucun surplus détecté pour cet objectif", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = goal.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        if (isDelayed && !goal.isCompleted) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.Rounded.Warning, null, tint = FinoraRed, modifier = Modifier.size(16.dp))
+                        }
                     }
+                    Text(
+                        text = statusLabel, 
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), 
+                        color = if (goal.isCompleted) FinoraGreen else if (isDelayed) FinoraRed else FinoraBlue
+                    )
                 }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
@@ -204,96 +179,56 @@ fun GoalItem(goal: Goal, estimatedMonths: Double?, onContribute: () -> Unit, onD
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            var animationPlayed by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                animationPlayed = true
+            }
+            val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (animationPlayed) progress else 0f,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 1000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                label = "progress_anim"
+            )
+
             LinearProgressIndicator(
-                progress = { progress },
+                progress = { animatedProgress },
                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
                 color = FinoraBlue,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
-
-            if (goal.kind == GoalKind.SAVINGS) {
-                Spacer(modifier = Modifier.height(20.dp))
-                Button(
-                    onClick = onContribute,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = FinoraBlue.copy(alpha = 0.05f), contentColor = FinoraBlue),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
-                ) {
-                    Text("Contribuer à l'objectif", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                }
-            }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContributeToGoalSheet(goal: Goal, onDismiss: () -> Unit, onConfirm: (Long) -> Unit) {
-    var amount by remember { mutableStateOf("") }
-    FinoraBottomSheet(
-        onDismissRequest = onDismiss,
-        title = "Contribuer à « ${goal.name} »"
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            FinoraTextField(
-                value = amount,
-                onValueChange = { amount = it },
-                label = "Montant (FCFA)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth()
-            )
-            
-            Spacer(modifier = Modifier.height(8.dp))
-            
-            FinoraButton(
-                onClick = { amount.toMoneyAmountOrNull()?.let { if (it > 0L) onConfirm(it) } },
-                text = "Ajouter",
-                enabled = amount.toMoneyAmountOrNull()?.let { it > 0L } == true
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AddGoalSheet(kind: GoalKind, onDismiss: () -> Unit, onConfirm: (String, Long, Long?, GoalKind) -> Unit) {
-    var name by remember(kind) { mutableStateOf(if (kind == GoalKind.WEALTH_PATHWAY) "Objectif Patrimoine" else "") }
+fun AddGoalSheet(onDismiss: () -> Unit, onConfirm: (String, Long, Long?, GoalKind) -> Unit) {
+    var name by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var selectedDeadline by remember { mutableStateOf<java.time.LocalDate?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
-        title = if (kind == GoalKind.WEALTH_PATHWAY) "Nouveau Pathway" else "Nouvel Objectif"
+        title = "Nouveau Pathway"
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             FinoraTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = "Nom de l'objectif",
+                label = "Nom du Pathway",
                 modifier = Modifier.fillMaxWidth()
             )
             FinoraTextField(
                 value = amount,
                 onValueChange = { amount = it },
-                label = if (kind == GoalKind.WEALTH_PATHWAY) "Solde Cible (FCFA)" else "Montant Cible (FCFA)",
+                label = "Solde Cible (FCFA)",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
             
-            if (kind == GoalKind.WEALTH_PATHWAY) {
-                Text(
-                    "Ce Pathway suit votre solde total. Finora vous alertera lors des paliers de 25%, 50% et 75%.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            
-            // Date Picker Trigger
             Column {
                 Text(
-                    text = "Échéance",
+                    text = "Échéance souhaitée",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
@@ -309,24 +244,22 @@ fun AddGoalSheet(kind: GoalKind, onDismiss: () -> Unit, onConfirm: (String, Long
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Text(
-                        text = selectedDeadline?.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) ?: "Sélectionner une date (Optionnel)",
+                        text = selectedDeadline?.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) ?: "Sélectionner une date",
                         style = MaterialTheme.typography.bodyLarge,
                         color = if (selectedDeadline == null) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
             
-            Spacer(modifier = Modifier.height(16.dp))
-            
             FinoraButton(
                 onClick = {
                     val amountVal = amount.toMoneyAmountOrNull()
                     if (name.isNotBlank() && amountVal != null) {
                         val deadlineMs = selectedDeadline?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-                        onConfirm(name, amountVal, deadlineMs, kind)
+                        onConfirm(name, amountVal, deadlineMs, GoalKind.WEALTH_PATHWAY)
                     }
                 },
-                text = if (kind == GoalKind.WEALTH_PATHWAY) "Lancer le Pathway" else "Créer l'objectif",
+                text = "Lancer le Pathway",
                 enabled = name.isNotBlank() && amount.toMoneyAmountOrNull() != null
             )
         }

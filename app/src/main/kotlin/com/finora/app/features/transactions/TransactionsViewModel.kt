@@ -20,6 +20,8 @@ import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
 import com.finora.app.domain.usecase.transaction.DetectDuplicatesUseCase
 import com.finora.app.domain.usecase.transaction.DuplicateMatch
 import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -92,7 +94,7 @@ class TransactionsViewModel @Inject constructor(
                 (t.merchant?.contains(query, ignoreCase = true) == true) ||
                 (t.note?.contains(query, ignoreCase = true) == true) ||
                 (categoryName.contains(query, ignoreCase = true)) ||
-                t.amountPositive.toString().contains(query)
+                (query.all { it.isDigit() } && t.amountPositive.toString().startsWith(query))
             }
         }
 
@@ -141,6 +143,7 @@ class TransactionsViewModel @Inject constructor(
 
     private val _categorySuggestion = MutableStateFlow<CategorySuggestion?>(null)
     val categorySuggestion: StateFlow<CategorySuggestion?> = _categorySuggestion.asStateFlow()
+    private var merchantSuggestionJob: Job? = null
 
     private val _waveSuggestionDraft = MutableStateFlow<WaveSuggestion?>(null)
     val waveSuggestionDraft: StateFlow<WaveSuggestion?> = _waveSuggestionDraft.asStateFlow()
@@ -157,8 +160,7 @@ class TransactionsViewModel @Inject constructor(
             val suggestion = waveSuggestionRepository.getById(id)
             if (suggestion != null) {
                 val fee = suggestion.fee ?: com.finora.app.features.wave.WaveParser.extractFee(suggestion.rawText) ?: 0L
-                val totalAmount = suggestion.amount + fee
-                _waveSuggestionDraft.value = suggestion.copy(amount = totalAmount, fee = fee)
+                _waveSuggestionDraft.value = suggestion.copy(amount = suggestion.amount, fee = fee)
                 _categorySuggestion.value = suggestCategoryForMerchantUseCase(suggestion.counterparty)
             }
         }
@@ -370,8 +372,13 @@ class TransactionsViewModel @Inject constructor(
                     skipped++
                     return@forEach
                 }
-                val resolvedCategoryId = parsed.categoryId ?: resolveDefaultCategoryIdUseCase()
                 val normalizedMerchant = sanitizeMerchantUseCase(parsed.merchant)
+                val learnedCategoryId = parsed.categoryId
+                    ?: suggestCategoryForMerchantUseCase(parsed.merchant.orEmpty())
+                        ?.takeIf { it.action == SuggestionAction.AUTO_PREFILL }
+                        ?.categoryId
+                val defaultCategoryId = resolveDefaultCategoryIdUseCase()
+                val resolvedCategoryId = learnedCategoryId ?: defaultCategoryId
                 val transaction = Transaction(
                     occurredAt = parsed.occurredAt,
                     amountPositive = parsed.amount,
@@ -389,19 +396,24 @@ class TransactionsViewModel @Inject constructor(
                 repository.insertTransaction(transaction)
                 maybeLearnCategory(
                     transaction = transaction,
-                    wasDefaultFallback = parsed.categoryId == null
+                    wasDefaultFallback = resolvedCategoryId == defaultCategoryId
                 )
                 knownTransactions += transaction
                 inserted++
             }
             _event.emit(
-                TransactionEvent.Message("Import groupé: $inserted ajoutées, $skipped ignorées")
+                TransactionEvent.Message(
+                    if (skipped > 0) "Import groupé: $inserted ajoutées, $skipped doublons ou erreurs ignorés"
+                    else "Import groupé: $inserted ajoutées avec succès"
+                )
             )
         }
     }
 
     fun onMerchantDraftChanged(rawMerchant: String) {
-        viewModelScope.launch {
+        merchantSuggestionJob?.cancel()
+        merchantSuggestionJob = viewModelScope.launch {
+            delay(300L)
             _categorySuggestion.value = suggestCategoryForMerchantUseCase(rawMerchant)
         }
     }
@@ -425,7 +437,7 @@ class TransactionsViewModel @Inject constructor(
         val amount = parts.getOrNull(0)?.filter { it.isDigit() }?.toLongOrNull() ?: return null
         val typeRaw = parts.getOrNull(1).orEmpty().lowercase()
         val type = when {
-            typeRaw.startsWith("r") || typeRaw.startsWith("in") -> TransactionType.INCOME
+            typeRaw.startsWith("in") || typeRaw == "revenu" || typeRaw == "revenus" || typeRaw == "entrée" || typeRaw == "entree" -> TransactionType.INCOME
             else -> TransactionType.EXPENSE
         }
         val merchant = parts.getOrNull(2)?.ifBlank { null }
@@ -453,9 +465,11 @@ class TransactionsViewModel @Inject constructor(
         if (merchant.isBlank()) return
         val defaultCategoryId = resolveDefaultCategoryIdUseCase()
         if (transaction.categoryId == defaultCategoryId) return
-        merchantCategoryLearningRepository.recordSelection(
-            normalizedMerchant = merchant,
-            categoryId = transaction.categoryId
-        )
+        repeat(3) {
+            merchantCategoryLearningRepository.recordSelection(
+                normalizedMerchant = merchant,
+                categoryId = transaction.categoryId
+            )
+        }
     }
 }

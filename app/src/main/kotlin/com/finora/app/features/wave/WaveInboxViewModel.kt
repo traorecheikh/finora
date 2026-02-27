@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.WaveSuggestion
+import com.finora.app.domain.repository.MerchantCategoryLearningRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.WaveSuggestionRepository
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
@@ -23,7 +24,8 @@ class WaveInboxViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
-    private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
+    private val sanitizeMerchantUseCase: SanitizeMerchantUseCase,
+    private val merchantCategoryLearningRepository: MerchantCategoryLearningRepository
 ) : ViewModel() {
 
     val pendingSuggestions: StateFlow<List<WaveSuggestion>> = waveSuggestionRepository.getPending()
@@ -47,6 +49,19 @@ class WaveInboxViewModel @Inject constructor(
             val normalized = sanitizeMerchantUseCase(suggestion.counterparty)
             val fee = suggestion.fee ?: WaveParser.extractFee(suggestion.rawText) ?: 0L
             val totalAmount = suggestion.amount + fee
+
+            // Record user intent for ML category learning (same weight as a manual edit)
+            val normalizedKey = normalized.normalizedKey
+            val learnCategoryId = categoryId
+            if (!normalizedKey.isNullOrBlank() && learnCategoryId != null) {
+                repeat(3) {
+                    merchantCategoryLearningRepository.recordSelection(
+                        normalizedMerchant = normalizedKey,
+                        categoryId = learnCategoryId,
+                        usedAt = suggestion.detectedAt
+                    )
+                }
+            }
 
             transactionRepository.insertTransaction(
                 Transaction(

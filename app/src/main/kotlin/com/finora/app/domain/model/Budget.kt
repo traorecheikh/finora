@@ -16,7 +16,8 @@ data class Budget(
 
 data class BudgetStatus(
     val budget: Budget,
-    val spent: Long
+    val spent: Long,
+    val effectiveLimit: Long = budget.limitAmount
 ) {
-    val isOverBudget: Boolean get() = spent > budget.limitAmount
+    val isOverBudget: Boolean get() = spent > effectiveLimit
 }

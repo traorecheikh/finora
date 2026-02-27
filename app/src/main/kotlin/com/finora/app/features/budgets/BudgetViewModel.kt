@@ -88,8 +88,9 @@ class BudgetViewModel @Inject constructor(
             val effectiveLimit = budget.limitAmount + rolloverBalance
             
             BudgetStatus(
-                budget = budget.copy(limitAmount = effectiveLimit), 
-                spent = currentSpent
+                budget = budget,
+                spent = currentSpent,
+                effectiveLimit = effectiveLimit
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
