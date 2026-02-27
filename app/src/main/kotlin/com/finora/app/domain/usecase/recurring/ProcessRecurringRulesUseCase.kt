@@ -36,16 +36,18 @@ class ProcessRecurringRulesUseCase @Inject constructor(
                 val startOfDay = nextDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
                 val endOfDay = nextDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1
 
-                // 1. COLLISION DETECTION: Check if any transaction exists for this event
-                // (Either same ruleId, OR same amount+type on the same day)
+                // 1. COLLISION DETECTION: Check if this rule's transaction already exists for this day.
+                // Only skip when the found transaction belongs to this same rule (recurringRuleId match),
+                // preventing false deduplication against manual transactions with coinciding amount+type.
                 val existing = transactionRepository.findSimilarTransaction(
                     startMs = startOfDay,
                     endMs = endOfDay,
                     amount = rule.amountPositive,
                     type = rule.type
                 )
+                val alreadyCreatedByThisRule = existing?.recurringRuleId == rule.id
 
-                if (existing == null) {
+                if (!alreadyCreatedByThisRule) {
                     transactionRepository.insertTransaction(
                         Transaction(
                             occurredAt = nextDateInstant.toEpochMilli(),
@@ -63,8 +65,11 @@ class ProcessRecurringRulesUseCase @Inject constructor(
                 nextDate = rule.cadence.advance(nextDate)
                 nextDateInstant = nextDate.atStartOfDay(zoneId).toInstant()
                 updatedRule = updatedRule.copy(nextDate = nextDateInstant.toEpochMilli())
-                recurringRuleRepository.insertRecurringRule(updatedRule)
                 guard++
+            }
+            // Single DB write per rule instead of one per occurrence
+            if (updatedRule != rule) {
+                recurringRuleRepository.insertRecurringRule(updatedRule)
             }
         }
     }

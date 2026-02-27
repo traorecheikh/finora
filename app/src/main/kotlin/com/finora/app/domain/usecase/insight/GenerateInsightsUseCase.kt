@@ -128,7 +128,8 @@ class GenerateInsightsUseCase @Inject constructor(
         }
 
         // Rule 4: No income in the last 30 days
-        if (income30 == 0L && transactions.isNotEmpty() && !isStartingMonthPanic) {
+        val nonInitialTxCount = transactions.count { it.source != "initial" }
+        if (income30 == 0L && nonInitialTxCount >= 3 && !isStartingMonthPanic) {
             insights += Insight(
                 id = "no_recent_income",
                 kind = "alert",
@@ -173,7 +174,7 @@ class GenerateInsightsUseCase @Inject constructor(
             insights += Insight(
                 id = "good_savings",
                 kind = "positive",
-                title = "Bonne maîtrise des denses",
+                title = "Bonne maîtrise des dépenses",
                 action = "Vous épargnez ${"%.1f".format(((income30 - expense30).toDouble() / income30.toDouble()) * 100)}% de vos revenus ce mois. Continuez ainsi !",
                 expectedImpact = income30 - expense30,
                 confidence = 0.9,
@@ -238,7 +239,7 @@ class GenerateInsightsUseCase @Inject constructor(
 
         // Rule 9: Late-night spike
         if (config.anomalyRulesEnabled && income30 > 0L) {
-            val lateNightExpense = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { val hour = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).hour; hour in 0..5 }.maxByOrNull { it.amountPositive }
+            val lateNightExpense = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { it.source != "recurring" }.filter { val hour = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).hour; hour in 0..5 }.maxByOrNull { it.amountPositive }
             if (lateNightExpense != null && lateNightExpense.amountPositive > 10_000L) {
                 insights += Insight(
                     id = "late_night_spike",
@@ -267,19 +268,15 @@ class GenerateInsightsUseCase @Inject constructor(
             patterns.forEach { (key, occurrences) ->
                 if (occurrences.size >= 2) {
                     val sortedOccurrences = occurrences.sortedBy { it.occurredAt }
-                    // Check periodicity: average days between transactions
-                    var totalDays = 0L
-                    var periodicMatch = false
-                    for (i in 0 until sortedOccurrences.size - 1) {
+                    val intervals = (0 until sortedOccurrences.size - 1).map { i ->
                         val d1 = Instant.ofEpochMilli(sortedOccurrences[i].occurredAt).atZone(zoneId).toLocalDate()
-                        val d2 = Instant.ofEpochMilli(sortedOccurrences[i+1].occurredAt).atZone(zoneId).toLocalDate()
-                        val daysBetween = ChronoUnit.DAYS.between(d1, d2)
-                        
-                        // Look for weekly (~7d), monthly (~30d), or annual (~365d)
-                        if (daysBetween in 6..8 || daysBetween in 25..35 || daysBetween in 360..370) {
-                            periodicMatch = true
-                        }
+                        val d2 = Instant.ofEpochMilli(sortedOccurrences[i + 1].occurredAt).atZone(zoneId).toLocalDate()
+                        ChronoUnit.DAYS.between(d1, d2)
                     }
+                    // All intervals must match the same cadence band — prevents single-coincidence false positives
+                    val periodicMatch = intervals.all { it in 6..8 } ||
+                        intervals.all { it in 25..35 } ||
+                        intervals.all { it in 360..370 }
 
                     if (periodicMatch) {
                         val merchantLabel = occurrences.first().merchant ?: key.merchantKey
@@ -308,7 +305,15 @@ class GenerateInsightsUseCase @Inject constructor(
         return result
     }
 
-    private fun medianLong(values: List<Long>): Long { if (values.isEmpty()) return 0L; val sorted = values.sorted(); return sorted[sorted.size / 2] }
+    private fun medianLong(values: List<Long>): Long {
+        if (values.isEmpty()) return 0L
+        val sorted = values.sorted()
+        return if (sorted.size % 2 == 0) {
+            (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2
+        } else {
+            sorted[sorted.size / 2]
+        }
+    }
     private fun stdDevLong(values: List<Long>, median: Long): Double { if (values.size < 2) return 0.0; val variance = values.sumOf { val diff = it.toDouble() - median.toDouble(); diff * diff } / values.size; return kotlin.math.sqrt(variance) }
     private fun isDiscretionary(transaction: Transaction, categoriesById: Map<Long, Category>, customDiscretionaryCategoryIds: Set<Long>?): Boolean { if (customDiscretionaryCategoryIds != null) return transaction.categoryId in customDiscretionaryCategoryIds; val categoryName = categoriesById[transaction.categoryId]?.name?.trim()?.lowercase().orEmpty(); if (categoryName.isBlank()) return true; val essentialKeywords = listOf("loyer", "logement", "rent", "facture", "utilities", "service", "assurance", "insurance", "sante", "health", "education", "school", "impot", "tax", "transport", "carburant", "courses", "groceries", "alimentation"); return essentialKeywords.none { keyword -> categoryName.contains(keyword) } }
 }

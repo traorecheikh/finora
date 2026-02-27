@@ -1,5 +1,6 @@
 package com.finora.app.features.transactions
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +34,7 @@ import com.finora.app.ui.theme.FinoraGreen
 import com.finora.app.ui.theme.FinoraRed
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,12 +46,18 @@ fun TransactionDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     var showDeleteDialog by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(transactionId) {
         viewModel.loadTransaction(transactionId)
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.events.collectLatest { msg -> snackbarHostState.showSnackbar(msg) }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {},
@@ -133,7 +141,8 @@ fun TransactionDetailScreen(
                         .padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
                 ) {
                     Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         DetailItem(
@@ -182,7 +191,10 @@ fun TransactionDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { /* Duplicate logic in VM */ },
+                        onClick = {
+                            viewModel.duplicateTransaction()
+                            onNavigateBack()
+                        },
                         modifier = Modifier.weight(1f).height(56.dp),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -191,7 +203,7 @@ fun TransactionDetailScreen(
                         Text("Dupliquer")
                     }
                     Button(
-                        onClick = { /* Save as Template in VM */ },
+                        onClick = { viewModel.saveAsTemplate() },
                         modifier = Modifier.weight(1f).height(56.dp),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = FinoraBlue)

@@ -61,10 +61,18 @@ class DetectDuplicatesUseCase @Inject constructor() {
 
     private fun timeScore(existingEpochMs: Long, incomingEpochMs: Long): Double {
         val deltaMs = abs(existingEpochMs - incomingEpochMs)
+        val hoursDiff = deltaMs.toDouble() / Duration.ofHours(1).toMillis().toDouble()
+        
+        // Check if it's a daily/multi-daily routine (e.g. coffee every morning)
+        // If it's roughly a multiple of 24h (±2 hours), it's likely a routine, not a duplicate.
+        val isRoutine = (hoursDiff in 22.0..26.0) || (hoursDiff in 46.0..50.0) || (hoursDiff in 70.0..74.0)
+
         return when {
-            deltaMs <= Duration.ofHours(2).toMillis() -> 1.0
-            deltaMs <= Duration.ofHours(24).toMillis() -> 0.75
-            deltaMs <= Duration.ofHours(72).toMillis() -> 0.45
+            deltaMs <= Duration.ofMinutes(10).toMillis() -> 1.0 // Very tight window, definite duplicate
+            deltaMs <= Duration.ofHours(2).toMillis() -> 0.85
+            isRoutine -> 0.1 // Treat exactly 24h/48h as a routine, massive penalty to duplicate score
+            deltaMs <= Duration.ofHours(24).toMillis() -> 0.60
+            deltaMs <= Duration.ofHours(72).toMillis() -> 0.30
             else -> 0.0
         }
     }

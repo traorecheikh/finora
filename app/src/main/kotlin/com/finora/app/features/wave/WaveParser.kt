@@ -103,13 +103,19 @@ object WaveParser {
     private fun parseTransferOut(text: String): WaveDraftTransaction? {
         val m = TRANSFER_OUT.find(text) ?: return null
         val recipient = m.groupValues[2].trim()
-        val phone = m.groupValues[3]
+        val phone = m.groupValues[3].trim()
+        if (recipient.isBlank() && phone.isBlank()) return null
+        val counterparty = when {
+            recipient.isBlank() -> phone
+            phone.isBlank() -> recipient
+            else -> "$recipient ($phone)"
+        }
         return WaveDraftTransaction(
             type = TransactionType.EXPENSE,
             amount = cleanAmount(m.groupValues[1]),
-            counterparty = if (phone.isBlank()) recipient else "$recipient ($phone)",
-            fee = cleanAmount(m.groupValues[4]),
-            waveBalance = cleanAmount(m.groupValues[5]),
+            counterparty = counterparty,
+            fee = cleanAmount(m.groupValues[4]).takeIf { it > 0L },
+            waveBalance = cleanAmount(m.groupValues[5]).takeIf { it > 0L },
             rawText = text
         )
     }
@@ -153,8 +159,8 @@ object WaveParser {
             type = TransactionType.EXPENSE,
             amount = cleanAmount(m.groupValues[1]),
             counterparty = "Retrait — ${m.groupValues[2].trim()}",
-            fee = cleanAmount(m.groupValues[3]),
-            waveBalance = cleanAmount(m.groupValues[4]),
+            fee = cleanAmount(m.groupValues[3]).takeIf { it > 0L },
+            waveBalance = cleanAmount(m.groupValues[4]).takeIf { it > 0L },
             rawText = text
         )
     }

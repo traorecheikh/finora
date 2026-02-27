@@ -71,17 +71,32 @@ class ComputeForecastUseCase @Inject constructor() {
         val observedDays = historicalNetByDate.size
         val coverageRatio = observedDays.toDouble() / historyWindowDays.toDouble()
         
-        // SMARTER BASELINE: Use Median to ignore one-time massive spikes
-        val weekdayBaselineRaw = historicalSeries
-            .filterNot { (date, _) -> date.isWeekend() }
-            .map { (_, amount) -> amount.toDouble() }
-            .median()
-        val weekendBaselineRaw = historicalSeries
-            .filter { (date, _) -> date.isWeekend() }
-            .map { (_, amount) -> amount.toDouble() }
-            .median()
-        val overallBaselineRaw = historicalSeries.map { it.second.toDouble() }.median()
-        
+        // SAWTOOTH BASELINE: Expense-only average burn rate produces realistic payday-driven projection.
+        // median(daily_net) ≈ 0 on sparse data (most days = 0 transactions), giving a flat useless line.
+        // When recurring income exists, income spikes are already scheduled as discrete future events
+        // via recurringNetByDate, so the baseline should capture spending velocity only.
+        val hasRecurringIncome = recurringRules.any { it.isActive && it.type == TransactionType.INCOME }
+        val weekdayDayCount = (1..historyWindowDays).count { d -> !today.minusDays(d.toLong()).isWeekend() }.coerceAtLeast(1)
+        val weekendDayCount = (1..historyWindowDays).count { d -> today.minusDays(d.toLong()).isWeekend() }.coerceAtLeast(1)
+        val weekdayBaselineRaw: Double
+        val weekendBaselineRaw: Double
+        val overallBaselineRaw: Double
+
+        if (hasRecurringIncome) {
+            weekdayBaselineRaw = historicalSeries
+                .filterNot { (date, _) -> date.isWeekend() }
+                .sumOf { (_, amt) -> if (amt < 0L) amt.toDouble() else 0.0 } / weekdayDayCount
+            weekendBaselineRaw = historicalSeries
+                .filter { (date, _) -> date.isWeekend() }
+                .sumOf { (_, amt) -> if (amt < 0L) amt.toDouble() else 0.0 } / weekendDayCount
+            overallBaselineRaw = historicalSeries
+                .sumOf { (_, amt) -> if (amt < 0L) amt.toDouble() else 0.0 } / historyWindowDays
+        } else {
+            weekdayBaselineRaw = historicalSeries.filterNot { (date, _) -> date.isWeekend() }.map { it.second.toDouble() }.median()
+            weekendBaselineRaw = historicalSeries.filter { (date, _) -> date.isWeekend() }.map { it.second.toDouble() }.median()
+            overallBaselineRaw = historicalSeries.map { it.second.toDouble() }.median()
+        }
+
         val neutralWeekdayBaseline = if (weekdayBaselineRaw == 0.0) overallBaselineRaw else weekdayBaselineRaw
         val neutralWeekendBaseline = if (weekendBaselineRaw == 0.0) overallBaselineRaw else weekendBaselineRaw
         val conservativeWeekdayBaseline = conservativeAdjust(neutralWeekdayBaseline, coverageRatio)
@@ -89,10 +104,12 @@ class ComputeForecastUseCase @Inject constructor() {
 
         val historyWindowStart = recentTransactions.minOfOrNull { it.occurredAt } ?: System.currentTimeMillis()
         val historyAgeDays = ((System.currentTimeMillis() - historyWindowStart) / (24 * 3600 * 1000)).toInt()
-        
+        val hasActiveRules = recurringRules.any { it.isActive }
+
         val confidence = when {
             observedDays >= 20 && coverageRatio >= 0.65 && historyAgeDays >= 25 -> ConfidenceLevel.HIGH
             observedDays >= 8 && coverageRatio >= 0.25 && historyAgeDays >= 10 -> ConfidenceLevel.MEDIUM
+            observedDays == 0 && hasActiveRules -> ConfidenceLevel.MEDIUM // Rule-based projection with no transaction history yet
             else -> ConfidenceLevel.LOW
         }
 

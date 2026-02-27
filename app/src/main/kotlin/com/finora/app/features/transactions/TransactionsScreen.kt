@@ -1,5 +1,6 @@
 package com.finora.app.features.transactions
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -104,124 +105,126 @@ fun TransactionsScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
-        Column(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp, 16.dp, 16.dp, 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Transactions",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(
-                    onClick = { showAddSheet = true },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(FinoraBlue.copy(alpha = 0.1f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Ajouter",
-                        tint = FinoraBlue
-                    )
-                }
-            }
-
-            // Search bar using FinoraTextField
-            FinoraTextField(
-                value = searchQuery,
-                onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = "Rechercher transactions, marchands, notes…",
-                leadingIcon = Icons.Rounded.Search,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(16.dp),
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "Effacer")
+        LazyColumn(
+            modifier = Modifier.padding(innerPadding).fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            item(key = "header") {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp, 16.dp, 16.dp, 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Transactions",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { showAddSheet = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .background(FinoraBlue.copy(alpha = 0.1f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Ajouter",
+                                tint = FinoraBlue
+                            )
                         }
                     }
-                }
-            )
-
-            // Filter Chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Category Filter Chip
-                FilterChip(
-                    selected = selectedCategoryId == null,
-                    onClick = { viewModel.selectCategory(null) },
-                    label = { Text("Toutes") }
-                )
-                categories.values.forEach { category ->
-                    FilterChip(
-                        selected = selectedCategoryId == category.id,
-                        onClick = { viewModel.selectCategory(category.id) },
-                        label = { Text(category.name) },
-                        leadingIcon = {
-                            CategoryIcon(category.icon, null, modifier = Modifier.size(18.dp))
+                    FinoraTextField(
+                        value = searchQuery,
+                        onValueChange = { viewModel.setSearchQuery(it) },
+                        placeholder = "Rechercher transactions, marchands, notes…",
+                        leadingIcon = Icons.Rounded.Search,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Effacer")
+                                }
+                            }
                         }
                     )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = { showBulkSheet = true }) {
-                    Text("Saisie groupée")
-                }
-            }
-
-            if (templates.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    templates.take(8).forEach { template ->
-                        AssistChip(
-                            onClick = { viewModel.applyTemplate(template) },
-                            label = { Text(template.name) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedCategoryId == null,
+                            onClick = { viewModel.selectCategory(null) },
+                            label = { Text("Toutes") }
                         )
+                        categories.values.forEach { category ->
+                            FilterChip(
+                                selected = selectedCategoryId == category.id,
+                                onClick = { viewModel.selectCategory(category.id) },
+                                label = { Text(category.name) },
+                                leadingIcon = {
+                                    CategoryIcon(category.icon, null, modifier = Modifier.size(18.dp))
+                                }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showBulkSheet = true }) {
+                            Text("Saisie groupée")
+                        }
+                    }
+                    if (templates.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            templates.take(8).forEach { template ->
+                                AssistChip(
+                                    onClick = { viewModel.applyTemplate(template) },
+                                    label = { Text(template.name) }
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             if (!hasLoadedTransactions) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = FinoraBlue)
+                item(key = "loading") {
+                    Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = FinoraBlue)
+                    }
                 }
             } else if (transactions.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Aucune transaction", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = { showAddSheet = true }) {
-                            Text("Ajouter une transaction")
+                item(key = "empty") {
+                    Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Aucune transaction", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { showAddSheet = true }) {
+                                Text("Ajouter une transaction")
+                            }
                         }
                     }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(transactions, key = { it.id }) { transaction ->
+                item(key = "tx_spacer_top") { Spacer(modifier = Modifier.height(8.dp)) }
+                items(transactions, key = { it.id }) { transaction ->
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         TransactionCard(
                             transaction = transaction,
                             category = categories[transaction.categoryId],
@@ -367,13 +370,14 @@ fun TransactionCard(
     onEdit: (Transaction) -> Unit,
     onDelete: () -> Unit
 ) {
-    val dateFormat = SimpleDateFormat("dd MMM", Locale.getDefault())
+    val dateFormat = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
     val amountColor = if (transaction.type == TransactionType.INCOME) FinoraGreen else FinoraRed
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = MaterialTheme.shapes.medium,
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
     ) {
         Row(
             modifier = Modifier
@@ -419,12 +423,12 @@ fun TransactionCard(
                     fontWeight = FontWeight.Bold,
                     color = amountColor
                 )
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Default.Delete,
                         contentDescription = "Supprimer",
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        modifier = Modifier.size(24.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -472,7 +476,7 @@ fun AddTransactionSheet(
     var selectedCategory by remember(categories, initialTransaction) {
         mutableStateOf(
             if (initialTransaction != null) categories.firstOrNull { it.id == initialTransaction.categoryId }
-            else categories.firstOrNull()
+            else null // Do not default to the first category! Let the ViewModel handle fallback/suggestions.
         )
     }
     val suggestedCategory = categorySuggestion?.let { suggestion ->
@@ -495,6 +499,7 @@ fun AddTransactionSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .imePadding()
         ) {
             // Type Selection (Segmented Control style)
@@ -562,18 +567,17 @@ fun AddTransactionSheet(
                         readOnly = true,
                         label = "Catégorie",
                         leadingIcon = null,
+                        leadingIconComposable = {
+                            if (selectedCategory != null) {
+                                CategoryIcon(
+                                    iconPath = selectedCategory?.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    // Custom leading icon overlay
-                    if (selectedCategory != null) {
-                         CategoryIcon(
-                            iconPath = selectedCategory?.icon,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(start = 16.dp, top = 40.dp) // Adjust based on FinoraTextField layout
-                                .size(24.dp)
-                        )
-                    }
                 }
                 
                 ExposedDropdownMenu(
@@ -694,7 +698,10 @@ fun AddTransactionSheet(
                     onClick = {
                         val validAmount = amountValue ?: return@OutlinedButton
                         val autoName = templateName.ifBlank {
-                            merchant.ifBlank { if (type == TransactionType.EXPENSE) "Dépense rapide" else "Revenu rapide" }
+                            merchant.ifBlank { 
+                                val catName = selectedCategory?.name ?: if (type == TransactionType.EXPENSE) "Dépense" else "Revenu"
+                                "$catName ${validAmount.formatFcfa()}" 
+                            }
                         }
                         onSaveTemplate(
                             autoName,
@@ -712,7 +719,17 @@ fun AddTransactionSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val isValidAmount = amountValue != null && amountValue > 0L
+            if (!isValidAmount && amount.isNotEmpty()) {
+                Text(
+                    text = "Montant invalide ou manquant",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            }
 
             FinoraButton(
                 onClick = {
@@ -724,27 +741,30 @@ fun AddTransactionSheet(
                     }
                 },
                 text = if (initialTransaction != null) "Modifier" else "Ajouter",
-                enabled = amountValue?.let { it > 0L } == true
+                enabled = isValidAmount
             )
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = selectedDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-        )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { ms ->
-                        selectedDate = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-                    }
-                    showDatePicker = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Annuler") } }
-        ) { DatePicker(state = datePickerState) }
+        key(showDatePicker, selectedDate) {
+            val datePickerState = rememberDatePickerState(
+                initialSelectedDateMillis = selectedDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            )
+            DatePickerDialog(
+                onDismissRequest = { showDatePicker = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        datePickerState.selectedDateMillis?.let { ms ->
+                            selectedDate = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                        }
+                        showDatePicker = false
+                    }) { Text("OK") }
+                },
+                dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Annuler") } }
+            ) { DatePicker(state = datePickerState) }
+        }
     }
 }
 

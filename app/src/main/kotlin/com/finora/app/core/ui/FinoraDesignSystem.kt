@@ -40,6 +40,7 @@ fun FinoraTextField(
     label: String? = null,
     placeholder: String? = null,
     leadingIcon: ImageVector? = null,
+    leadingIconComposable: @Composable (() -> Unit)? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
@@ -84,7 +85,9 @@ fun FinoraTextField(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (leadingIcon != null) {
+                    if (leadingIconComposable != null) {
+                        leadingIconComposable()
+                    } else if (leadingIcon != null) {
                         Icon(
                             imageVector = leadingIcon,
                             contentDescription = null,

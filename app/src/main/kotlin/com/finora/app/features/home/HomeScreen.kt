@@ -25,6 +25,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.foundation.Canvas
+import com.finora.app.core.ui.FinoraBottomSheet
+import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.domain.model.*
 import com.finora.app.ui.theme.*
@@ -44,6 +47,15 @@ fun HomeScreen(
     val headerAlpha by animateFloatAsState(if (scrollState.firstVisibleItemIndex > 0) 0f else 1f, label = "Alpha")
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+        val weeklyReviewData = state.weeklyReviewData
+        if (state.showWeeklyReview && weeklyReviewData != null) {
+            WeeklyReviewSheet(
+                data = weeklyReviewData,
+                onDismiss = { viewModel.dismissWeeklyReview() },
+                onAdjustBudgets = { onNavigateToSettings() }
+            )
+        }
+
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 state = scrollState,
@@ -64,11 +76,11 @@ fun HomeScreen(
                 }
 
                 // 2. Main Balance & Safe to Spend
-                item { BalanceCard(state.balance) }
+                item { BalanceCard(state.balance, state.netWorthTrend, state.savingsRate) }
 
                 item {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        SafeToSpendCard(state.safeToSpend, modifier = Modifier.weight(1f))
+                        SafeToSpendCard(state.safeToSpendToday, modifier = Modifier.weight(1f))
                         MetricCard(
                             "AUTONOMIE",
                             if (state.isRunwayCapped) "${state.runwayDays}+ Jours" else "${state.runwayDays} Jours",
@@ -79,7 +91,12 @@ fun HomeScreen(
                     }
                 }
 
-                // 3. Proactive Assistant Nudge
+                // 3. Budget status strip
+                if (state.budgetStatuses.isNotEmpty()) {
+                    item { BudgetStatusStrip(state.budgetStatuses) }
+                }
+
+                // 4. Proactive Assistant Nudge
                 state.coPilotTip?.let { tip ->
                     item { IntelligenceTipCard(tip) }
                 }
@@ -115,7 +132,7 @@ fun HomeScreen(
                                 onNavigateToAssistant("Analyse mon score de stabilité financière de ${score.value}/100 et donne-moi un rapport détaillé.")
                             }
                         )
-                        HealthScoreSection(score)
+                        HealthScoreSection(score, state.healthScoreHistory)
                     }
                 }
 
@@ -130,7 +147,7 @@ fun HomeScreen(
 }
 
 @Composable
-fun HealthScoreSection(score: HealthScore) {
+fun HealthScoreSection(score: HealthScore, history: List<HealthScoreHistory> = emptyList()) {
     val progressColor = when {
         score.value >= 75 -> FinoraGreen
         score.value >= 50 -> FinoraOrange
@@ -180,6 +197,30 @@ fun HealthScoreSection(score: HealthScore) {
                     }
                 }
             }
+
+            if (history.size >= 3) {
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("Historique", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${history.first().score} → ${history.last().score}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = progressColor)
+                }
+                Spacer(Modifier.height(8.dp))
+                Canvas(modifier = Modifier.fillMaxWidth().height(40.dp)) {
+                    val scores = history.map { it.score.toDouble() }
+                    val max = (scores.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
+                    val min = scores.minOrNull() ?: 0.0
+                    val range = (max - min).coerceAtLeast(1.0)
+                    val path = Path()
+                    scores.forEachIndexed { i, s ->
+                        val x = i.toFloat() / (scores.size - 1) * size.width
+                        val y = size.height - (((s - min) / range).toFloat() * size.height)
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(path, progressColor, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                }
+            }
         }
     }
 }
@@ -211,8 +252,8 @@ fun SparklineCard(values: List<Long>) {
             Spacer(Modifier.height(16.dp))
             androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 val path = Path()
-                val max = values.max().toDouble()
-                val min = values.min().toDouble()
+                val max = values.maxOrNull()?.toDouble() ?: 1.0
+                val min = values.minOrNull()?.toDouble() ?: 0.0
                 val range = (max - min).coerceAtLeast(1.0)
                 values.forEachIndexed { i, v ->
                     val x = i.toFloat() / (values.size - 1) * size.width
@@ -254,9 +295,135 @@ fun EmptyGoalsCard(onClick: () -> Unit) {
     }
 }
 
-@Composable fun IntelligenceTipCard(t: String) { Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = FinoraBlue), elevation = CardDefaults.cardElevation(8.dp)) { Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(22.dp)) }; Spacer(Modifier.width(16.dp)); Text(t, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Color.White) } } }
-@Composable fun BalanceCard(b: Long) { Card(Modifier.fillMaxWidth().height(150.dp), shape = RoundedCornerShape(32.dp), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) { Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF334155))))) { Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.Center) { Text("Solde Total", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.6f)); Text(b.formatFcfa(), style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black), color = Color.White) } } } }
-@Composable fun SafeToSpendCard(a: Long, modifier: Modifier = Modifier) { Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(16.dp)) { Text("MARGE DE MANOEUVRE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(a.formatFcfa(), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = if (a > 0) FinoraGreen else FinoraRed) } } }
+@Composable fun IntelligenceTipCard(t: String) { Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = FinoraBlue), elevation = CardDefaults.cardElevation(0.dp)) { Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(22.dp)) }; Spacer(Modifier.width(16.dp)); Text(t, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Color.White) } } }
+@Composable
+fun BalanceCard(balance: Long, trend: List<Long>, savingsRate: Double) {
+    var isFlipped by remember { mutableStateOf(false) }
+    val rotation by animateFloatAsState(
+        targetValue = if (isFlipped) 180f else 0f,
+        animationSpec = tween(500, easing = FastOutSlowInEasing),
+        label = "cardFlip"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(150.dp)
+            .clickable { isFlipped = !isFlipped }
+    ) {
+        // Front face
+        Card(
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                rotationY = rotation
+                cameraDistance = 12f * density
+                alpha = if (rotation < 90f) 1f else 0f
+            },
+            shape = RoundedCornerShape(32.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+        ) {
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF334155))))) {
+                Column(Modifier.padding(24.dp).fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                    Text("SOLDE TOTAL", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp), color = Color.White.copy(alpha = 0.5f))
+                    Text(balance.formatFcfa(), style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black), color = Color.White)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Tendance →", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.35f))
+                }
+            }
+        }
+        // Back face
+        Card(
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                rotationY = rotation - 180f
+                cameraDistance = 12f * density
+                alpha = if (rotation >= 90f) 1f else 0f
+            },
+            shape = RoundedCornerShape(32.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+        ) {
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF1E3A5F))))) {
+                Column(Modifier.padding(20.dp).fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    val trendDelta = if (trend.size >= 2) trend.last() - trend.first() else 0L
+                    val trendColor = if (trendDelta >= 0) FinoraGreen else FinoraRed
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text("TENDANCE 30J", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp), color = Color.White.copy(alpha = 0.5f))
+                        Text(
+                            (if (trendDelta >= 0) "+" else "") + trendDelta.formatFcfa(),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = trendColor
+                        )
+                    }
+                    if (trend.size >= 2) {
+                        Canvas(modifier = Modifier.fillMaxWidth().height(42.dp)) {
+                            val path = Path()
+                            val max = trend.max().toDouble()
+                            val min = trend.min().toDouble()
+                            val range = (max - min).coerceAtLeast(1.0)
+                            trend.forEachIndexed { i, v ->
+                                val x = i.toFloat() / (trend.size - 1) * size.width
+                                val y = size.height - (((v.toDouble() - min) / range).toFloat() * size.height)
+                                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                            drawPath(path, trendColor, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                        }
+                    }
+                    Text(
+                        "Épargne ce mois : ${"%.0f".format(savingsRate * 100)}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BudgetStatusStrip(statuses: List<BudgetStatus>) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        statuses.forEach { bs ->
+            val progress = (bs.spent.toFloat() / bs.effectiveLimit.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1.5f)
+            val displayProgress = progress.coerceAtMost(1f)
+            val color = when {
+                bs.isOverBudget -> FinoraRed
+                progress > 0.8f -> FinoraOrange
+                else -> FinoraGreen
+            }
+            val label = if (bs.budget.scope == BudgetScope.GLOBAL) "Global" else "Catégorie"
+            Card(
+                modifier = Modifier.width(88.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (bs.isOverBudget) FinoraRed.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
+                        CircularProgressIndicator(
+                            progress = { displayProgress },
+                            color = color,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            strokeWidth = 4.dp,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Text(
+                            "${(displayProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = color
+                        )
+                    }
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+@Composable fun SafeToSpendCard(a: Long, modifier: Modifier = Modifier) { Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(16.dp)) { Text("DÉPENSE SÛRE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(a.formatFcfa(), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = if (a > 0) FinoraGreen else FinoraRed); Text("/ jour", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
 @Composable fun MetricCard(t: String, v: String, i: ImageVector, c: Color, modifier: Modifier = Modifier) { Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(16.dp)) { Icon(i, null, tint = c, modifier = Modifier.size(20.dp)); Spacer(Modifier.height(8.dp)); Text(t, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(v, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } } }
 @Composable fun TechnicalActionCard(t: String, s: String, i: ImageVector, onClick: () -> Unit) { Card(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(44.dp).clip(CircleShape).background(FinoraBlue.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) { Icon(i, null, tint = FinoraBlue) }; Spacer(Modifier.width(16.dp)); Column { Text(t, fontWeight = FontWeight.ExtraBold); Text(s, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } } } }
 @Composable fun SectionHeader(title: String, actionLabel: String? = null, onAction: () -> Unit = {}) { 
@@ -267,3 +434,57 @@ fun EmptyGoalsCard(onClick: () -> Unit) {
 }
 @Composable fun TodayStripCard(i: Long, e: Long) { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { Text("Aujourd'hui", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { if (i>0) Text("+${i.formatFcfa()}", color = FinoraGreen, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge); if (e>0) Text("-${e.formatFcfa()}", color = FinoraRed, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge) } } }
 @Composable fun WavePendingCard(c: Int, onClick: () -> Unit) { Card(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = FinoraBlue.copy(alpha = 0.1f))) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(36.dp).clip(CircleShape).background(FinoraBlue), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Wallet, null, tint = Color.White, modifier = Modifier.size(18.dp)) }; Spacer(Modifier.width(16.dp)); Text("$c TRANSACTIONS WAVE EN ATTENTE", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black), color = FinoraBlue) } } }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WeeklyReviewSheet(
+    data: WeeklyReviewData,
+    onDismiss: () -> Unit,
+    onAdjustBudgets: () -> Unit
+) {
+    FinoraBottomSheet(onDismissRequest = onDismiss, title = "Bilan de la Semaine") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                    .background(FinoraGreen.copy(alpha = 0.1f)).padding(16.dp)
+            ) {
+                Text("Revenus", style = MaterialTheme.typography.labelSmall, color = FinoraGreen)
+                Text(data.weekIncome.formatFcfa(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = FinoraGreen)
+            }
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                    .background(FinoraRed.copy(alpha = 0.1f)).padding(16.dp)
+            ) {
+                Text("Dépenses", style = MaterialTheme.typography.labelSmall, color = FinoraRed)
+                Text(data.weekExpense.formatFcfa(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = FinoraRed)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val rateColor = if (data.savingsRate >= 0.2) FinoraGreen else if (data.savingsRate >= 0) FinoraOrange else FinoraRed
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(rateColor.copy(alpha = 0.08f)).padding(12.dp),
+            Arrangement.SpaceBetween, Alignment.CenterVertically
+        ) {
+            Text("Taux d'épargne", style = MaterialTheme.typography.labelMedium)
+            Text("${"%.0f".format(data.savingsRate * 100)}%", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = rateColor)
+        }
+        if (data.topMerchants.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            Text("TOP DÉPENSES", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            data.topMerchants.forEach { (merchant, amount) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.SpaceBetween) {
+                    Text(merchant, style = MaterialTheme.typography.bodyMedium)
+                    Text(amount.formatFcfa(), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Tout va bien") }
+            FinoraButton(onClick = { onAdjustBudgets(); onDismiss() }, text = "Ajuster", modifier = Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}

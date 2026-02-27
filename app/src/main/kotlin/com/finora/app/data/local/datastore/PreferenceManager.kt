@@ -54,6 +54,7 @@ class PreferenceManager @Inject constructor(
     private val PAYDAY_DAY = intPreferencesKey("payday_day")
     private val DISMISSED_INSIGHT_KEYS = stringSetPreferencesKey("dismissed_insight_keys")
     private val APP_LANGUAGE = stringPreferencesKey("app_language")
+    private val WEEKLY_REVIEW_LAST_SHOWN_DATE = stringPreferencesKey("weekly_review_last_shown_date")
 
     val isOnboardingCompleted: Flow<Boolean> = context.dataStore.data.map { it[ONBOARDING_COMPLETED] ?: false }
     val lastHealthScore: Flow<Int?> = context.dataStore.data.map { it[LAST_HEALTH_SCORE] }
@@ -74,6 +75,7 @@ class PreferenceManager @Inject constructor(
     val insightGhostSubscriptionEnabled: Flow<Boolean> = context.dataStore.data.map { it[INSIGHT_GHOST_SUBSCRIPTION_ENABLED] ?: true }
     val paydayDay: Flow<Int> = context.dataStore.data.map { it[PAYDAY_DAY] ?: 1 }
     val dismissedInsightKeys: Flow<Set<String>> = context.dataStore.data.map { it[DISMISSED_INSIGHT_KEYS] ?: emptySet() }
+    val weeklyReviewLastShownDate: Flow<String?> = context.dataStore.data.map { it[WEEKLY_REVIEW_LAST_SHOWN_DATE] }
 
     val lastJsonImportSummary: Flow<JsonImportSummarySnapshot?> = context.dataStore.data.map { prefs ->
         val runEpochMs = prefs[IMPORT_LAST_RUN_EPOCH_MS] ?: return@map null
@@ -135,6 +137,7 @@ class PreferenceManager @Inject constructor(
     suspend fun setInsightGhostSubscriptionEnabled(enabled: Boolean) = context.dataStore.edit { it[INSIGHT_GHOST_SUBSCRIPTION_ENABLED] = enabled }
     suspend fun setPaydayDay(day: Int) = context.dataStore.edit { it[PAYDAY_DAY] = day.coerceIn(1, 28) }
     suspend fun dismissInsight(key: String) = context.dataStore.edit { it[DISMISSED_INSIGHT_KEYS] = (it[DISMISSED_INSIGHT_KEYS] ?: emptySet()) + key }
+    suspend fun setWeeklyReviewLastShownDate(date: String) = context.dataStore.edit { it[WEEKLY_REVIEW_LAST_SHOWN_DATE] = date }
     suspend fun setRecurringLastFailure(message: String, epochMs: Long = System.currentTimeMillis()) = context.dataStore.edit { it[RECURRING_LAST_FAILURE_MESSAGE] = message; it[RECURRING_LAST_FAILURE_EPOCH_MS] = epochMs }
     suspend fun clearRecurringLastFailure() = context.dataStore.edit { it.remove(RECURRING_LAST_FAILURE_MESSAGE); it.remove(RECURRING_LAST_FAILURE_EPOCH_MS) }
 }

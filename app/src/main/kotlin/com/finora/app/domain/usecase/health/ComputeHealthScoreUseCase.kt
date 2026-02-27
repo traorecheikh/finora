@@ -27,10 +27,17 @@ class ComputeHealthScoreUseCase @Inject constructor() {
                         runwayHealth * 0.30 + balanceHealth * 0.15)
                         .coerceIn(0.0, 1.0)
         
-        val finalScore = if (currentBalance <= 0)
-            (rawScore * 20).roundToInt() // Harsh penalty for debt
-        else
+        val finalScore = if (currentBalance < 0) {
+            val debtDepth = (-currentBalance).toDouble() / monthlyExpenses.toDouble()
+            val multiplier = when {
+                debtDepth < 0.5 -> 0.70
+                debtDepth < 2.0 -> 0.50
+                else -> 0.30
+            }
+            (rawScore * multiplier * 100).roundToInt().coerceIn(0, 100)
+        } else {
             (rawScore * 100).roundToInt()
+        }
 
         val components = listOf(
             HealthScoreComponent("savings_rate",  savingsRate,  0.30, "Taux d'épargne"),
@@ -63,17 +70,13 @@ class ComputeHealthScoreUseCase @Inject constructor() {
     }
 
     private fun computeWeightedBudgetHealth(budgetStatuses: List<BudgetStatus>): Double {
-        if (budgetStatuses.isEmpty()) return 0.4 // Penalty for no planning
-        
-        val totalLimit = budgetStatuses.sumOf { it.budget.limitAmount }.toDouble()
-        if (totalLimit <= 0) return 1.0
-        
-        val weightedHealth = budgetStatuses.sumOf { status ->
-            val health = if (status.isOverBudget) 0.0 else 1.0
-            val weight = status.budget.limitAmount.toDouble() / totalLimit
-            health * weight
-        }
-        return weightedHealth
+        if (budgetStatuses.isEmpty()) return 0.4
+        val overBudgetCount = budgetStatuses.count { it.isOverBudget }
+        val equalWeightScore = (budgetStatuses.size - overBudgetCount).toDouble() / budgetStatuses.size.toDouble()
+        val maxOvershootRatio = budgetStatuses
+            .filter { it.isOverBudget }
+            .maxOfOrNull { it.spent.toDouble() / it.effectiveLimit.toDouble().coerceAtLeast(1.0) } ?: 1.0
+        return if (maxOvershootRatio > 1.5) equalWeightScore * 0.8 else equalWeightScore
     }
 
     private fun computeRunwayHealth(runwayDays: Double): Double = when {

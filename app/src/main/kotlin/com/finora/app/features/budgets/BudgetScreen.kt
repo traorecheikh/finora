@@ -81,8 +81,8 @@ fun BudgetScreen(
             contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // 1. Technical Summary
-            item {
+            // 1. Technical Summary (only when budgets exist)
+            if (statuses.isNotEmpty()) item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
@@ -180,8 +180,8 @@ fun BudgetScreen(
 
 @Composable
 fun BudgetStatusCard(status: BudgetStatus, onEdit: () -> Unit, onDelete: () -> Unit) {
-    val progress = if (status.budget.limitAmount > 0L) {
-        (status.spent.toDouble() / status.budget.limitAmount.toDouble()).toFloat().coerceIn(0f, 1f)
+    val progress = if (status.effectiveLimit > 0L) {
+        (status.spent.toDouble() / status.effectiveLimit.toDouble()).toFloat().coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -259,7 +259,7 @@ fun BudgetStatusCard(status: BudgetStatus, onEdit: () -> Unit, onDelete: () -> U
                     color = progressColor
                 )
                 Text(
-                    text = "${status.spent.formatFcfa()} / ${status.budget.limitAmount.formatFcfa()}",
+                    text = "${status.spent.formatFcfa()} / ${status.effectiveLimit.formatFcfa()}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -279,7 +279,7 @@ fun BudgetStatusCard(status: BudgetStatus, onEdit: () -> Unit, onDelete: () -> U
                     Icon(Icons.Rounded.Warning, contentDescription = null, tint = FinoraRed, modifier = Modifier.size(12.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        "Dépassement: ${(status.spent - status.budget.limitAmount).formatAmount()} FCFA",
+                        "Dépassement: ${(status.spent - status.effectiveLimit).formatAmount()} FCFA",
                         style = MaterialTheme.typography.labelSmall,
                         color = FinoraRed
                     )
