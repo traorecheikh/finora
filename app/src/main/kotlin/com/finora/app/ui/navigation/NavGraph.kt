@@ -42,6 +42,7 @@ sealed interface Screen {
     @Serializable data object TransactionAnalytics : Screen
     @Serializable data object Calendar : Screen
     @Serializable data object BudgetHistory : Screen
+    @Serializable data class GoalDetail(val goalId: Long) : Screen
 }
 
 @Composable
@@ -122,7 +123,14 @@ fun FinoraNavHost(
             )
         }
         composable<Screen.Goals> {
-            GoalsScreen()
+            GoalsScreen(
+                onNavigateToDetail = { goalId -> navController.navigate(Screen.GoalDetail(goalId)) }
+            )
+        }
+        composable<Screen.GoalDetail> {
+            com.finora.app.features.goals.GoalDetailScreen(
+                onNavigateBack = { navController.navigateUp() }
+            )
         }
         composable<Screen.Settings> {
             SettingsScreen(
