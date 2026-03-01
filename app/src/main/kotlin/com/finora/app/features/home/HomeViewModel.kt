@@ -6,7 +6,6 @@ import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.domain.model.*
 import java.time.Instant
 import java.time.LocalDate
-import java.time.DayOfWeek
 import java.time.ZoneId
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.repository.*
@@ -37,7 +36,10 @@ data class HomeUiState(
     val userName: String? = null,
     val pendingWaveCount: Int = 0,
     val safeToSpendToday: Long = 0L,
+    val isBalanceVisible: Boolean = true,
+    val hapticFeedbackEnabled: Boolean = true,
     val healthScoreHistory: List<HealthScoreHistory> = emptyList(),
+    val salaryPrediction: com.finora.app.domain.usecase.forecast.SalaryPrediction? = null,
     val showWeeklyReview: Boolean = false,
     val weeklyReviewData: WeeklyReviewData? = null,
     val budgetStatuses: List<BudgetStatus> = emptyList()
@@ -55,7 +57,10 @@ private data class HomeMetadata(
     val userName: String?,
     val payday: Int,
     val pendingWaveCount: Int,
-    val weeklyReviewLastShownDate: String?
+    val weeklyReviewLastShownDate: String?,
+    val isBalanceVisible: Boolean,
+    val hapticFeedbackEnabled: Boolean,
+    val forecastConservatism: Float
 )
 
 @HiltViewModel
@@ -68,22 +73,37 @@ class HomeViewModel @Inject constructor(
     private val preferenceManager: PreferenceManager,
     private val computeForecastUseCase: ComputeForecastUseCase,
     private val computeHealthScoreUseCase: ComputeHealthScoreUseCase,
+    private val predictSalaryUseCase: com.finora.app.domain.usecase.forecast.PredictSalaryUseCase,
     private val healthScoreHistoryDao: com.finora.app.data.local.dao.HealthScoreHistoryDao
 ) : ViewModel() {
 
     private val computedState = combine(
-        transactionRepository.getAllTransactions(),
-        budgetRepository.getAllBudgets(),
-        recurringRuleRepository.getAllRecurringRules(),
-        goalRepository.getAllGoals(),
+        transactionRepository.getAllTransactions().distinctUntilChanged(),
+        budgetRepository.getAllBudgets().distinctUntilChanged(),
+        recurringRuleRepository.getAllRecurringRules().distinctUntilChanged(),
+        goalRepository.getAllGoals().distinctUntilChanged(),
         combine(
-            preferenceManager.lastHealthScore,
-            preferenceManager.userName,
-            preferenceManager.paydayDay,
-            waveSuggestionRepository.getPendingCount(),
-            preferenceManager.weeklyReviewLastShownDate
-        ) { score, name, payday, waveCount, lastReviewDate ->
-            HomeMetadata(score, name, payday, waveCount, lastReviewDate)
+            listOf(
+                preferenceManager.lastHealthScore.distinctUntilChanged(),
+                preferenceManager.userName.distinctUntilChanged(),
+                preferenceManager.paydayDay.distinctUntilChanged(),
+                waveSuggestionRepository.getPendingCount().distinctUntilChanged(),
+                preferenceManager.weeklyReviewLastShownDate.distinctUntilChanged(),
+                preferenceManager.isBalanceVisible.distinctUntilChanged(),
+                preferenceManager.hapticFeedbackEnabled.distinctUntilChanged(),
+                preferenceManager.forecastConservatism.distinctUntilChanged()
+            )
+        ) { array ->
+            HomeMetadata(
+                previousScore = array[0] as Int?,
+                userName = array[1] as String?,
+                payday = array[2] as Int,
+                pendingWaveCount = array[3] as Int,
+                weeklyReviewLastShownDate = array[4] as String?,
+                isBalanceVisible = array[5] as Boolean,
+                hapticFeedbackEnabled = array[6] as Boolean,
+                forecastConservatism = array[7] as Float
+            )
         }
     ) { transactions, budgets, recurringRules, goals, meta ->
         val income = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
@@ -102,20 +122,23 @@ class HomeViewModel @Inject constructor(
         val flow30 = tx30.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive } -
                      tx30.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
 
-        val forecastResult = computeForecastUseCase(balance, transactions, recurringRules, 365)
+        val salaryPrediction = predictSalaryUseCase(transactions)
+        val forecastResult = computeForecastUseCase(balance, transactions, recurringRules, 365, meta.forecastConservatism, salaryPrediction)
         val forecast90Points = forecastResult.points.take(91)
         val low90 = forecast90Points.minOfOrNull { it.projectedBalance } ?: balance
 
         val runwayFromForecast = forecastResult.points.indexOfFirst { it.projectedBalance <= 0 }
-        val runwayDays = if (runwayFromForecast >= 0) runwayFromForecast else 365
-        val isRunwayCapped = runwayFromForecast < 0
+        val exp30 = tx30.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
+        val analyticalRunway = if (exp30 > 0L) (balance.toDouble() * 30.0 / exp30.toDouble()).toInt().coerceIn(0, 3650) else 3650
+        val runwayDays = if (runwayFromForecast >= 0) runwayFromForecast else analyticalRunway
+        val isRunwayCapped = runwayFromForecast < 0 && analyticalRunway >= 3650
 
-        val effectiveGoals = goals.map {
-            it.copy(currentAmount = balance, isCompleted = balance >= it.targetAmount)
+        var remainingForGoals = balance
+        val effectiveGoals = goals.sortedBy { it.targetAmount }.map {
+            val isCompleted = remainingForGoals >= it.targetAmount
+            if (isCompleted) remainingForGoals -= it.targetAmount
+            it.copy(currentAmount = if (isCompleted) it.targetAmount else remainingForGoals.coerceAtLeast(0L), isCompleted = isCompleted)
         }
-
-        // All goals are WEALTH_PATHWAY (current balance = progress) — no external reserve needed
-        val monthlyGoalReserve = 0L
 
         val payday = meta.payday.coerceIn(1, 28)
         val paydayStartDate = if (today.dayOfMonth >= payday) today.withDayOfMonth(payday) else today.minusMonths(1).withDayOfMonth(payday)
@@ -129,17 +152,35 @@ class HomeViewModel @Inject constructor(
             BudgetStatus(budget, spent)
         }
         val overshoot = budgetStatuses.sumOf { (it.spent - it.effectiveLimit).coerceAtLeast(0L) }
-        
-        val confRes = (low90.coerceAtLeast(0L) * 0.1).toLong()
-        
-        // MARGE DE MANOEUVRE / SAFE TO SPEND
-        // isSafe checks both current month AND last 30 days to detect multi-month declining trends
-        val isSafe = (flowM >= 0L && flow30 >= 0L) || balance > abs(minOf(flowM, flow30)) * 4
-        val baseSafe = (low90 - overshoot - confRes)
-        val liqSafe = (balance * 0.15).toLong()
-        val safeToSpend = if (balance > 0 && isSafe) baseSafe.coerceAtLeast(liqSafe) else 0L
 
-        val safeToSpendToday = (safeToSpend / 30L).coerceAtLeast(0L)
+        val nextPaydayDate = if (today.dayOfMonth < payday) today.withDayOfMonth(payday) else today.plusMonths(1).withDayOfMonth(payday)
+        val daysUntilPayday = java.time.temporal.ChronoUnit.DAYS.between(today, nextPaydayDate).coerceAtLeast(1)
+
+        // Safe-to-spend: remaining buffer spread across days until payday, bounded by habit spend
+        val recurringUntilPayday = recurringRules
+            .filter { it.isActive && it.type == TransactionType.EXPENSE }
+            .sumOf { rule ->
+                var nextDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+                var total = 0L
+                var guard = 0
+                while (!nextDate.isAfter(nextPaydayDate) && guard < 120) {
+                    if (!nextDate.isBefore(today)) total += rule.amountPositive
+                    nextDate = rule.cadence.advance(nextDate)
+                    guard++
+                }
+                total
+            }
+
+        val buffer = (balance - overshoot - recurringUntilPayday).coerceAtLeast(0L)
+        val dailyNeed = (exp30 / 30L).coerceAtLeast(1L).toDouble()
+        val habitLimit = (dailyNeed * 1.2).toLong().coerceAtLeast(1L)
+        val mathLimit = if (daysUntilPayday > 0) (buffer.toDouble() / daysUntilPayday.toDouble()).toLong() else 0L
+        val safeToSpend = (buffer - (dailyNeed * daysUntilPayday).toLong()).coerceAtLeast(0L)
+        val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val todayExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }.sumOf { it.amountPositive }
+        
+        val rawDailyLimit = if (buffer > 0) minOf(habitLimit, mathLimit).coerceAtLeast(0L) else 0L
+        val safeToSpendToday = (rawDailyLimit - todayExpense).coerceAtLeast(0L)
 
         val weekStartMs = today.minusDays(today.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val weekTx = transactions.filter { it.occurredAt >= weekStartMs }
@@ -158,18 +199,34 @@ class HomeViewModel @Inject constructor(
             topMerchants = topMerchants,
             savingsRate = if (weekIncome > 0) ((weekIncome - weekExpense).toDouble() / weekIncome).coerceIn(-1.0, 1.0) else 0.0
         )
-        val showWeeklyReview = today.dayOfWeek == DayOfWeek.SUNDAY && meta.weeklyReviewLastShownDate != today.toString()
+        val showWeeklyReview = run {
+            val lastShown = meta.weeklyReviewLastShownDate?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            }
+            lastShown == null || java.time.temporal.ChronoUnit.DAYS.between(lastShown, today) >= 6
+        }
 
         val adjustedHealthScore = computeHealthScoreUseCase(
-            recentTransactions = transactions,
+            recentTransactions = tx30, // last 30 days for volatility / recency
             budgetStatuses = budgetStatuses,
             runwayDays = runwayDays.toDouble(),
             currentBalance = balance,
             previousScore = meta.previousScore
         )
 
-        val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        
+        val trendPoints = LongArray(30)
+        val thirtyDaysAgoStart = today.minusDays(29).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val dailyNet = LongArray(30)
+        transactions.forEach { tx ->
+            if (tx.occurredAt >= thirtyDaysAgoStart) {
+                val txDate = Instant.ofEpochMilli(tx.occurredAt).atZone(zoneId).toLocalDate()
+                val daysAgo = java.time.temporal.ChronoUnit.DAYS.between(txDate, today).toInt()
+                if (daysAgo in 0..29) dailyNet[29 - daysAgo] += if (tx.type == TransactionType.INCOME) tx.amountPositive else -tx.amountPositive
+            }
+        }
+        var currentW = balance
+        for (i in 29 downTo 0) { trendPoints[i] = currentW; currentW -= dailyNet[i] }
+
         HomeUiState(
             balance = balance,
             safeToSpend = safeToSpend,
@@ -182,32 +239,32 @@ class HomeViewModel @Inject constructor(
                     else -> null
                 }
             },
-            savingsRate = if (income > 0) (income - expense).toDouble() / income else 0.0,
+            savingsRate = if (incM > 0L) flowM.toDouble() / incM.toDouble() else 0.0,
             runwayDays = runwayDays,
             isRunwayCapped = isRunwayCapped,
             healthScore = adjustedHealthScore,
-            netWorthTrend = (29 downTo 0).map { d -> 
-                val end = today.minusDays(d.toLong()).plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-                transactions.filter { it.occurredAt < end }.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }
-            },
+            netWorthTrend = trendPoints.toList(),
             goals = effectiveGoals,
             todayIncome = transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= todayMs }.sumOf { it.amountPositive },
             todayExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }.sumOf { it.amountPositive },
             userName = meta.userName,
             pendingWaveCount = meta.pendingWaveCount,
             safeToSpendToday = safeToSpendToday,
+            isBalanceVisible = meta.isBalanceVisible,
+            hapticFeedbackEnabled = meta.hapticFeedbackEnabled,
+            salaryPrediction = salaryPrediction,
             showWeeklyReview = showWeeklyReview,
             weeklyReviewData = weeklyReviewData,
             budgetStatuses = budgetStatuses
         )
-    }.flowOn(Dispatchers.Default)
+    }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.Lazily, 1)
 
     val uiState: StateFlow<HomeUiState> = combine(
         computedState,
-        healthScoreHistoryDao.getAllHistory()
+        healthScoreHistoryDao.getAllHistory().distinctUntilChanged()
     ) { state, history ->
         state.copy(healthScoreHistory = history.take(30).reversed())
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Lazily, HomeUiState())
 
     init {
         viewModelScope.launch {
@@ -221,6 +278,13 @@ class HomeViewModel @Inject constructor(
     fun dismissWeeklyReview() {
         viewModelScope.launch {
             preferenceManager.setWeeklyReviewLastShownDate(LocalDate.now().toString())
+        }
+    }
+
+    fun toggleBalanceVisibility() {
+        viewModelScope.launch {
+            val current = preferenceManager.isBalanceVisible.first()
+            preferenceManager.setBalanceVisible(!current)
         }
     }
 
