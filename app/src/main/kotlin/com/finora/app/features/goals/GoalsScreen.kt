@@ -39,7 +39,10 @@ import com.finora.app.ui.theme.FinoraRed
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
+fun GoalsScreen(
+    viewModel: GoalsViewModel = hiltViewModel(),
+    onNavigateToDetail: (Long) -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsState()
     val goals = state.goals
     var showAddSheet by remember { mutableStateOf(false) }
@@ -106,7 +109,8 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
                         statusLabel = goalWithEta.statusLabel,
                         isDelayed = goalWithEta.isDelayed,
                         timeProgress = goalWithEta.timeProgress,
-                        onDelete = { viewModel.deleteGoal(goalWithEta.goal) }
+                        onDelete = { viewModel.deleteGoal(goalWithEta.goal) },
+                        onClick = { onNavigateToDetail(goalWithEta.goal.id) }
                     )
                 }
             }
@@ -125,7 +129,7 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
 }
 
 @Composable
-fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: Float?, onDelete: () -> Unit) {
+fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: Float?, onDelete: () -> Unit, onClick: () -> Unit = {}) {
     val progress = if (goal.targetAmount > 0L) {
         (goal.currentAmount.toDouble() / goal.targetAmount.toDouble()).toFloat().coerceIn(0f, 1f)
     } else {
@@ -133,7 +137,7 @@ fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: 
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() },
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
