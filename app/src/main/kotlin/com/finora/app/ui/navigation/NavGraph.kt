@@ -38,6 +38,9 @@ sealed interface Screen {
     @Serializable data object RecurringRules : Screen
     @Serializable data object Categories : Screen
     @Serializable data object Migration : Screen
+    @Serializable data object AnnualReport : Screen
+    @Serializable data object TransactionAnalytics : Screen
+    @Serializable data object Calendar : Screen
 }
 
 @Composable
@@ -71,7 +74,10 @@ fun FinoraNavHost(
                 onNavigateToGoals = { navController.navigate(Screen.Goals) },
                 onNavigateToAssistant = { prompt -> 
                     navController.navigate(Screen.Assistant(initialPrompt = prompt)) 
-                }
+                },
+                onNavigateToAnnualReport = { navController.navigate(Screen.AnnualReport) },
+                onNavigateToAnalytics = { navController.navigate(Screen.TransactionAnalytics) },
+                onNavigateToCalendar = { navController.navigate(Screen.Calendar) }
             )
         }
         composable<Screen.Transactions> {
@@ -145,6 +151,21 @@ fun FinoraNavHost(
                         popUpTo(Screen.Migration) { inclusive = true }
                     }
                 }
+            )
+        }
+        composable<Screen.AnnualReport> {
+            com.finora.app.features.insights.AnnualReportScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable<Screen.TransactionAnalytics> {
+            com.finora.app.features.insights.TransactionAnalyticsScreen(
+                onBack = { navController.navigateUp() }
+            )
+        }
+        composable<Screen.Calendar> {
+            com.finora.app.features.calendar.CalendarScreen(
+                onNavigateBack = { navController.navigateUp() }
             )
         }
     }
