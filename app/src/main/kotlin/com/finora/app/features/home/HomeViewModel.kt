@@ -74,7 +74,7 @@ class HomeViewModel @Inject constructor(
     private val computeForecastUseCase: ComputeForecastUseCase,
     private val computeHealthScoreUseCase: ComputeHealthScoreUseCase,
     private val predictSalaryUseCase: com.finora.app.domain.usecase.forecast.PredictSalaryUseCase,
-    private val healthScoreHistoryDao: com.finora.app.data.local.dao.HealthScoreHistoryDao
+    private val healthScoreHistoryRepository: com.finora.app.domain.repository.HealthScoreHistoryRepository
 ) : ViewModel() {
 
     private val computedState = combine(
@@ -261,16 +261,16 @@ class HomeViewModel @Inject constructor(
 
     val uiState: StateFlow<HomeUiState> = combine(
         computedState,
-        healthScoreHistoryDao.getAllHistory().distinctUntilChanged()
+        healthScoreHistoryRepository.getAllHistory().distinctUntilChanged()
     ) { state, history ->
         state.copy(healthScoreHistory = history.take(30).reversed())
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Lazily, HomeUiState())
 
     init {
         viewModelScope.launch {
-            uiState.mapNotNull { it.healthScore?.value }.distinctUntilChanged().collect { 
-                preferenceManager.setLastHealthScore(it)
-                healthScoreHistoryDao.insert(com.finora.app.domain.model.HealthScoreHistory(score = it))
+            uiState.mapNotNull { it.healthScore?.value }.distinctUntilChanged().collect { score ->
+                preferenceManager.setLastHealthScore(score)
+                healthScoreHistoryRepository.insert(com.finora.app.domain.model.HealthScoreHistory(score = score))
             }
         }
     }
