@@ -38,7 +38,8 @@ object DatabaseModule {
                 FinoraDatabase.MIGRATION_7_8,
                 FinoraDatabase.MIGRATION_8_9,
                 FinoraDatabase.MIGRATION_9_10,
-                FinoraDatabase.MIGRATION_8_10
+                FinoraDatabase.MIGRATION_8_10,
+                FinoraDatabase.MIGRATION_10_11
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -113,4 +114,11 @@ object DatabaseModule {
     @Provides @Singleton
     fun provideHealthScoreHistoryDao(db: FinoraDatabase): com.finora.app.data.local.dao.HealthScoreHistoryDao =
         db.healthScoreHistoryDao()
+
+    @Provides
+    @Singleton
+    fun provideHealthScoreHistoryRepository(
+        dao: com.finora.app.data.local.dao.HealthScoreHistoryDao
+    ): com.finora.app.domain.repository.HealthScoreHistoryRepository =
+        com.finora.app.data.repository.HealthScoreHistoryRepositoryImpl(dao)
 }
