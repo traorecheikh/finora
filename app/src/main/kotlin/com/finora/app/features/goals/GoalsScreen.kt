@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -99,11 +100,12 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
                     }
                 }
             } else {
-                items(goals) { goalWithEta ->
+            items(goals, key = { it.goal.id }) { goalWithEta ->
                     GoalItem(
                         goal = goalWithEta.goal,
                         statusLabel = goalWithEta.statusLabel,
                         isDelayed = goalWithEta.isDelayed,
+                        timeProgress = goalWithEta.timeProgress,
                         onDelete = { viewModel.deleteGoal(goalWithEta.goal) }
                     )
                 }
@@ -123,7 +125,7 @@ fun GoalsScreen(viewModel: GoalsViewModel = hiltViewModel()) {
 }
 
 @Composable
-fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, onDelete: () -> Unit) {
+fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: Float?, onDelete: () -> Unit) {
     val progress = if (goal.targetAmount > 0L) {
         (goal.currentAmount.toDouble() / goal.targetAmount.toDouble()).toFloat().coerceIn(0f, 1f)
     } else {
@@ -137,64 +139,50 @@ fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, onDelete: () -
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = goal.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                        if (isDelayed && !goal.isCompleted) {
-                            Spacer(Modifier.width(8.dp))
-                            Icon(Icons.Rounded.Warning, null, tint = FinoraRed, modifier = Modifier.size(16.dp))
-                        }
+        Row(
+            modifier = Modifier.padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            com.finora.app.core.ui.FinoraDualRing(
+                progress = progress,
+                timeProgress = timeProgress,
+                size = 64.dp,
+                strokeWidth = 6.dp,
+                progressColor = if (goal.isCompleted) FinoraGreen else FinoraBlue
+            )
+            
+            Spacer(modifier = Modifier.width(20.dp))
+            
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = goal.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    if (goal.isCompleted) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Rounded.Star, null, tint = FinoraGreen, modifier = Modifier.size(16.dp))
+                    } else if (isDelayed) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Rounded.Warning, null, tint = FinoraRed, modifier = Modifier.size(16.dp))
                     }
-                    Text(
-                        text = statusLabel, 
-                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), 
-                        color = if (goal.isCompleted) FinoraGreen else if (isDelayed) FinoraRed else FinoraBlue
-                    )
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    text = "${(progress * 100).toInt()}%",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = FinoraBlue
+                    text = if (goal.isCompleted) "FÉLICITATIONS ! Objectif atteint. ✨" else statusLabel, 
+                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp, fontWeight = if (goal.isCompleted) FontWeight.Black else FontWeight.Normal), 
+                    color = if (goal.isCompleted) FinoraGreen else if (isDelayed) FinoraRed else FinoraBlue
                 )
+                
+                Spacer(modifier = Modifier.height(8.dp))
+                
+                val progressLabel = if (goal.kind == GoalKind.DEBT) "Remboursé" else "Épargné"
                 Text(
-                    text = "${goal.currentAmount.formatAmount()} / ${goal.targetAmount.formatAmount()} FCFA",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "${(progress * 100).toInt()}% · $progressLabel: ${goal.currentAmount.formatAmount()} / ${goal.targetAmount.formatAmount()} FCFA",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            var animationPlayed by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) {
-                animationPlayed = true
+            
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
             }
-            val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (animationPlayed) progress else 0f,
-                animationSpec = androidx.compose.animation.core.tween(durationMillis = 1000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                label = "progress_anim"
-            )
-
-            LinearProgressIndicator(
-                progress = { animatedProgress },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
-                color = FinoraBlue,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
         }
     }
 }
@@ -206,6 +194,7 @@ fun AddGoalSheet(onDismiss: () -> Unit, onConfirm: (String, Long, Long?, GoalKin
     var amount by remember { mutableStateOf("") }
     var selectedDeadline by remember { mutableStateOf<java.time.LocalDate?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var selectedKind by remember { mutableStateOf(GoalKind.WEALTH_PATHWAY) }
 
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
@@ -215,9 +204,22 @@ fun AddGoalSheet(onDismiss: () -> Unit, onConfirm: (String, Long, Long?, GoalKin
             FinoraTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = "Nom du Pathway",
+                label = "Nom de l'objectif",
                 modifier = Modifier.fillMaxWidth()
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    GoalKind.SAVINGS to "Épargne",
+                    GoalKind.WEALTH_PATHWAY to "Patrimoine",
+                    GoalKind.DEBT to "Dette"
+                ).forEach { (kind, label) ->
+                    FilterChip(
+                        selected = selectedKind == kind,
+                        onClick = { selectedKind = kind },
+                        label = { Text(label) }
+                    )
+                }
+            }
             FinoraTextField(
                 value = amount,
                 onValueChange = { amount = it },
@@ -249,18 +251,41 @@ fun AddGoalSheet(onDismiss: () -> Unit, onConfirm: (String, Long, Long?, GoalKin
                         color = if (selectedDeadline == null) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface
                     )
                 }
+                
+                val amountVal = amount.toMoneyAmountOrNull()
+                if (amountVal != null && selectedDeadline != null) {
+                    val months = java.time.temporal.ChronoUnit.MONTHS.between(java.time.LocalDate.now(), selectedDeadline!!)
+                    val requiredPerMonth = if (months > 0) amountVal / months else amountVal
+                    if (requiredPerMonth > 1_000_000L || months <= 0) {
+                        Text(
+                            text = "⚠ L'effort requis est de ${requiredPerMonth.formatAmount()} FCFA/mois. L'échéance est-elle réaliste ?",
+                            color = FinoraRed,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(start = 4.dp, top = 8.dp)
+                        )
+                    }
+                }
             }
             
+            val deadlineIsValid = selectedDeadline == null || !selectedDeadline!!.isBefore(java.time.LocalDate.now().plusDays(1))
+            if (selectedDeadline != null && !deadlineIsValid) {
+                Text(
+                    text = "⚠ L'échéance ne peut pas être dans le passé.",
+                    color = FinoraRed,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
             FinoraButton(
                 onClick = {
                     val amountVal = amount.toMoneyAmountOrNull()
-                    if (name.isNotBlank() && amountVal != null) {
+                    if (name.isNotBlank() && amountVal != null && deadlineIsValid) {
                         val deadlineMs = selectedDeadline?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-                        onConfirm(name, amountVal, deadlineMs, GoalKind.WEALTH_PATHWAY)
+                        onConfirm(name, amountVal, deadlineMs, selectedKind)
                     }
                 },
                 text = "Lancer le Pathway",
-                enabled = name.isNotBlank() && amount.toMoneyAmountOrNull() != null
+                enabled = name.isNotBlank() && amount.toMoneyAmountOrNull() != null && deadlineIsValid
             )
         }
     }

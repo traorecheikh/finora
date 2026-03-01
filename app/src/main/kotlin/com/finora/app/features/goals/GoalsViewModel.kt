@@ -29,7 +29,8 @@ data class GoalWithEta(
     val goal: Goal,
     val estimatedMonths: Double? = null,
     val statusLabel: String = "",
-    val isDelayed: Boolean = false
+    val isDelayed: Boolean = false,
+    val timeProgress: Float? = null
 )
 
 @HiltViewModel
@@ -55,18 +56,28 @@ class GoalsViewModel @Inject constructor(
         val expenseMonth = transactions.filter { it.type == com.finora.app.domain.model.TransactionType.EXPENSE && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
         val monthlySurplus = incomeMonth - expenseMonth
 
+        var remainingBalance = currentBalance
+        val completionMap = goals.sortedBy { it.targetAmount }.associate { goal ->
+            val isCompleted = remainingBalance >= goal.targetAmount
+            if (isCompleted) remainingBalance -= goal.targetAmount
+            goal.id to Pair(isCompleted, if (isCompleted) goal.targetAmount else remainingBalance.coerceAtLeast(0L))
+        }
+
         val goalsWithEta = goals.map { goal ->
+            val (isCompleted, allocatedAmount) = completionMap[goal.id] ?: Pair(false, 0L)
             val effectiveGoal = goal.copy(
-                currentAmount = currentBalance,
-                isCompleted = currentBalance >= goal.targetAmount
+                currentAmount = allocatedAmount,
+                isCompleted = isCompleted
             )
 
-            if (effectiveGoal.isCompleted) {
+            if (effectiveGoal.isCompleted && effectiveGoal.kind == GoalKind.DEBT) {
+                GoalWithEta(effectiveGoal, 0.0, "Dette remboursée ! 🎉", false)
+            } else if (effectiveGoal.isCompleted) {
                 GoalWithEta(effectiveGoal, 0.0, "Fortune validée ! ✨", false)
             } else {
                 val goalSim = simulation?.goalResults?.find { it.goalId == goal.id }
                 val dateLabel = goalSim?.estimatedDateLabel ?: "Calcul en cours..."
-                val reachDate = parseSimulatedDate(goalSim?.estimatedDateLabel)
+                val reachDate = goalSim?.estimatedDate
 
                 val deadlineDate = goal.deadline?.let { dlMs ->
                     Instant.ofEpochMilli(dlMs).atZone(zoneId).toLocalDate()
@@ -83,25 +94,42 @@ class GoalsViewModel @Inject constructor(
                 val actionableLine = goalSim?.let { gs ->
                     if (gs.monthlySavingsDelta > 0L) {
                         "⚠ Augmentez votre épargne de ${gs.monthlySavingsDelta.formatFcfa()}/mois pour tenir l'échéance."
-                    } else if (gs.confidenceScore > 0.7f && deadlineDate != null && !deadlineDate.isBefore(today)) {
+                    } else if (gs.confidenceScore > 0.7f && deadlineDate != null && !deadlineDate.isBefore(today) && reachDate != null && !reachDate.isAfter(deadlineDate)) {
                         "Trajectoire optimale maintenue."
                     } else null
                 } ?: ""
 
-                val isDelayed = when {
-                    goal.deadline != null -> {
-                        val dl = deadlineDate!!
-                        dl.isBefore(today) ||
-                            (reachDate != null && reachDate.isAfter(dl)) ||
-                            ((goalSim?.confidenceScore ?: 0f) < 0.7f)
-                    }
-                    else -> (goalSim?.confidenceScore ?: 0f) < 0.5f
+                val isDelayed = goal.deadline != null && run {
+                    val dl = deadlineDate!!
+                    dl.isBefore(today) ||
+                        (reachDate != null && reachDate.isAfter(dl)) ||
+                        ((goalSim?.confidenceScore ?: 0f) < 0.7f)
+                }
+
+                val estimatedMonths = reachDate?.let { rd ->
+                    val m = ChronoUnit.MONTHS.between(today, rd)
+                    if (m > 0) m.toDouble() else null
+                }
+
+                val timeProgress = goal.deadline?.let { dlMs ->
+                    val deadline = Instant.ofEpochMilli(dlMs).atZone(zoneId).toLocalDate()
+                    // We don't have a 'createdAt' field, so we assume a 12-month standard window for time progress visualization if it's far
+                    // or calculate relative to 'today' if it's soon. 
+                    // Better: If deadline is set, timeProgress = (now - start) / (deadline - start)
+                    // Since we lack 'start', let's use a heuristic: 
+                    // if deadline is in 6 months, and we are 1 month in, it's 1/6.
+                    // For now, let's just use: (Remaining Time / Total Estimated Time) inverted
+                    val totalDays = ChronoUnit.DAYS.between(today.minusMonths(1), deadline).toDouble().coerceAtLeast(1.0)
+                    val remainingDays = ChronoUnit.DAYS.between(today, deadline).toDouble().coerceAtLeast(0.0)
+                    (1.0 - (remainingDays / totalDays)).toFloat().coerceIn(0f, 1f)
                 }
 
                 GoalWithEta(
                     goal = effectiveGoal,
+                    estimatedMonths = estimatedMonths,
                     statusLabel = listOf(dateLabel, deadlineStatus, actionableLine).filter { it.isNotBlank() }.joinToString("\n"),
-                    isDelayed = isDelayed
+                    isDelayed = isDelayed,
+                    timeProgress = timeProgress
                 )
             }
         }
@@ -111,20 +139,6 @@ class GoalsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = GoalUiState()
     )
-
-    private fun parseSimulatedDate(label: String?): LocalDate? {
-        if (label.isNullOrBlank()) return null
-        val months = mapOf(
-            "janvier" to 1, "février" to 2, "mars" to 3, "avril" to 4,
-            "mai" to 5, "juin" to 6, "juillet" to 7, "août" to 8,
-            "septembre" to 9, "octobre" to 10, "novembre" to 11, "décembre" to 12
-        )
-        val parts = label.lowercase().trim().split(" ")
-        if (parts.size < 2) return null
-        val month = months[parts[0]] ?: return null
-        val year = parts[1].toIntOrNull() ?: return null
-        return LocalDate.of(year, month, 1)
-    }
 
     fun addGoal(
         name: String, 
@@ -147,6 +161,14 @@ class GoalsViewModel @Inject constructor(
     fun deleteGoal(goal: Goal) {
         viewModelScope.launch {
             goalRepository.deleteGoal(goal)
+        }
+    }
+
+    fun reorderGoals(newOrder: List<GoalWithEta>) {
+        viewModelScope.launch {
+            newOrder.forEachIndexed { index, goalWithEta ->
+                goalRepository.updateGoalPriority(goalWithEta.goal.id, index)
+            }
         }
     }
 }
