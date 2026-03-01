@@ -175,12 +175,12 @@ class HomeViewModel @Inject constructor(
         val dailyNeed = (exp30 / 30L).coerceAtLeast(1L).toDouble()
         val habitLimit = (dailyNeed * 1.2).toLong().coerceAtLeast(1L)
         val mathLimit = if (daysUntilPayday > 0) (buffer.toDouble() / daysUntilPayday.toDouble()).toLong() else 0L
-        val safeToSpend = (buffer - (dailyNeed * daysUntilPayday).toLong()).coerceAtLeast(0L)
+        val rawDailyLimit = if (buffer > 0) minOf(habitLimit, mathLimit).coerceAtLeast(0L) else 0L
         val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val todayExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }.sumOf { it.amountPositive }
-        
-        val rawDailyLimit = if (buffer > 0) minOf(habitLimit, mathLimit).coerceAtLeast(0L) else 0L
         val safeToSpendToday = (rawDailyLimit - todayExpense).coerceAtLeast(0L)
+        // safeToSpend = total discretionary buffer over the remaining period (surplus after pace)
+        val safeToSpend = (buffer - (rawDailyLimit * daysUntilPayday)).coerceAtLeast(0L)
 
         val weekStartMs = today.minusDays(today.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val weekTx = transactions.filter { it.occurredAt >= weekStartMs }
