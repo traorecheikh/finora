@@ -5,7 +5,8 @@ import androidx.room.PrimaryKey
 
 enum class GoalKind {
     SAVINGS,
-    WEALTH_PATHWAY
+    WEALTH_PATHWAY,
+    DEBT
 }
 
 @Entity(tableName = "goals")
@@ -16,5 +17,8 @@ data class Goal(
     val currentAmount: Long = 0L,
     val deadline: Long? = null,
     val isCompleted: Boolean = false,
-    val kind: GoalKind = GoalKind.WEALTH_PATHWAY
+    val kind: GoalKind = GoalKind.WEALTH_PATHWAY,
+    val streakCount: Int = 0,
+    val lastContributionMonth: Long? = null,
+    val priority: Int = 0
 )
