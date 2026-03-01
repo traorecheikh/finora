@@ -16,4 +16,6 @@ interface TransactionRepository {
         amount: Long,
         type: com.finora.app.domain.model.TransactionType
     ): com.finora.app.domain.model.Transaction?
+    suspend fun getTransactionsSince(fromEpochMs: Long): List<Transaction>
+    suspend fun deleteAll()
 }

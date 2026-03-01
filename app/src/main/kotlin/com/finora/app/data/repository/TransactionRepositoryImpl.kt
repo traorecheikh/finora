@@ -21,4 +21,9 @@ class TransactionRepositoryImpl @Inject constructor(
         amount: Long,
         type: com.finora.app.domain.model.TransactionType
     ) = dao.findSimilarTransaction(startMs, endMs, amount, type)
+
+    override suspend fun getTransactionsSince(fromEpochMs: Long): List<Transaction> =
+        dao.getTransactionsSince(fromEpochMs)
+
+    override suspend fun deleteAll() = dao.deleteAllTransactions()
 }
