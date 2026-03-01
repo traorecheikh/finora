@@ -16,6 +16,7 @@ import com.finora.app.data.worker.AnalyticsRefreshWorker
 import com.finora.app.data.worker.BehavioralReminderWorker
 import com.finora.app.data.worker.RecurringDiscoveryWorker
 import com.finora.app.data.worker.RecurringRulesWorker
+import com.finora.app.data.worker.SpendingVelocityWorker
 import dagger.hilt.android.HiltAndroidApp
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -35,6 +36,7 @@ class FinoraApp : Application(), Configuration.Provider {
         scheduleRecurringDiscovery()
         scheduleAnalyticsRefresh()
         scheduleBehavioralReminders()
+        scheduleSpendingVelocity()
     }
 
     private fun createWaveNotificationChannel() {
@@ -113,6 +115,23 @@ class FinoraApp : Application(), Configuration.Provider {
             .build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             BehavioralReminderWorker.WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
+    }
+
+    private fun scheduleSpendingVelocity() {
+        val request = PeriodicWorkRequestBuilder<SpendingVelocityWorker>(1, TimeUnit.DAYS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiresBatteryNotLow(true)
+                    .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
+                    .build()
+            )
+            .build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            SpendingVelocityWorker.WORK_NAME,
             ExistingPeriodicWorkPolicy.KEEP,
             request
         )
