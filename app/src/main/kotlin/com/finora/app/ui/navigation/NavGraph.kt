@@ -43,6 +43,7 @@ sealed interface Screen {
     @Serializable data object Calendar : Screen
     @Serializable data object BudgetHistory : Screen
     @Serializable data class GoalDetail(val goalId: Long) : Screen
+    @Serializable data object DataHealth : Screen
 }
 
 @Composable
@@ -137,7 +138,14 @@ fun FinoraNavHost(
                 onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
                 onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
                 onNavigateToCategories = { navController.navigate(Screen.Categories) },
-                onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) }
+                onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) },
+                onNavigateToDataHealth = { navController.navigate(Screen.DataHealth) },
+                onNavigateToAnnualReport = { navController.navigate(Screen.AnnualReport) }
+            )
+        }
+        composable<Screen.DataHealth> {
+            com.finora.app.features.settings.DataHealthScreen(
+                onNavigateBack = { navController.navigateUp() }
             )
         }
         composable<Screen.Forecast> {

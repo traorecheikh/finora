@@ -12,13 +12,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.finora.app.core.ui.formatFcfa
+import androidx.compose.material3.ExperimentalMaterial3Api
+import com.finora.app.core.util.formatFcfa
 import com.finora.app.domain.model.GoalKind
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GoalDetailScreen(
     onNavigateBack: () -> Unit,
