@@ -11,6 +11,8 @@ class GoalRepositoryImpl @Inject constructor(
 ) : GoalRepository {
     override fun getAllGoals(): Flow<List<Goal>> = dao.getAllGoals()
     override suspend fun insertGoal(goal: Goal) = dao.insertGoal(goal)
-    override suspend fun updateGoal(goal: Goal) = dao.insertGoal(goal)
+    override suspend fun updateGoal(goal: Goal) = dao.updateGoal(goal)
+    override suspend fun updateGoalPriority(id: Long, priority: Int) = dao.updateGoalPriority(id, priority)
     override suspend fun deleteGoal(goal: Goal) = dao.deleteGoal(goal)
+    override suspend fun deleteAll() = dao.deleteAllGoals()
 }
