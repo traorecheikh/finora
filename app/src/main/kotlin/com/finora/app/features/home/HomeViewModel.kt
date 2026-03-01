@@ -78,7 +78,7 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val computedState = combine(
-        transactionRepository.getAllTransactions().distinctUntilChanged(),
+        transactionRepository.getAllTransactions().distinctUntilChanged().debounce(200),
         budgetRepository.getAllBudgets().distinctUntilChanged(),
         recurringRuleRepository.getAllRecurringRules().distinctUntilChanged(),
         goalRepository.getAllGoals().distinctUntilChanged(),
