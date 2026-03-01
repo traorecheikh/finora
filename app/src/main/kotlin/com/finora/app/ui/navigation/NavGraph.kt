@@ -41,6 +41,7 @@ sealed interface Screen {
     @Serializable data object AnnualReport : Screen
     @Serializable data object TransactionAnalytics : Screen
     @Serializable data object Calendar : Screen
+    @Serializable data object BudgetHistory : Screen
 }
 
 @Composable
@@ -135,7 +136,15 @@ fun FinoraNavHost(
             ForecastScreen(onNavigateBack = { navController.navigateUp() })
         }
         composable<Screen.Budgets> {
-            BudgetScreen(onNavigateBack = { navController.navigateUp() })
+            BudgetScreen(
+                onNavigateBack = { navController.navigateUp() },
+                onNavigateToHistory = { navController.navigate(Screen.BudgetHistory) }
+            )
+        }
+        composable<Screen.BudgetHistory> {
+            com.finora.app.features.budgets.BudgetHistoryScreen(
+                onNavigateBack = { navController.navigateUp() }
+            )
         }
         composable<Screen.RecurringRules> {
             RecurringRulesScreen(onNavigateBack = { navController.navigateUp() })

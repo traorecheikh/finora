@@ -47,7 +47,8 @@ import com.finora.app.ui.theme.FinoraRed
 @Composable
 fun BudgetScreen(
     viewModel: BudgetViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit = {}
+    onNavigateBack: () -> Unit = {},
+    onNavigateToHistory: () -> Unit = {}
 ) {
     val statuses by viewModel.budgetStatuses.collectAsState()
     var showAddSheet by remember { mutableStateOf(false) }
@@ -68,6 +69,7 @@ fun BudgetScreen(
                     } 
                 },
                 actions = {
+                    TextButton(onClick = onNavigateToHistory) { Text("Historique") }
                     IconButton(onClick = { showAddSheet = true }) {
                         Icon(Icons.Rounded.Add, contentDescription = "Nouveau Budget", tint = FinoraBlue)
                     }
