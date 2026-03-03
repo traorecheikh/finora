@@ -1,5 +1,6 @@
 package com.finora.app.domain.usecase.forecast
 
+import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import java.time.Instant
@@ -27,7 +28,20 @@ class PredictSalaryUseCase @Inject constructor() {
             .filter { it.type == TransactionType.INCOME && it.source != "initial" }
             .sortedByDescending { it.occurredAt }
             
-        if (incomes.isEmpty()) return null
+        if (incomes.isEmpty()) {
+            FinanceDebugLogger.logCalc(
+                "salary.predict",
+                linkedMapOf(
+                    "txCount" to transactions.size,
+                    "incomeCount" to 0,
+                    "groupCount" to 0,
+                    "candidateCount" to 0,
+                    "selectedAmount" to 0L,
+                    "selectedDate" to null
+                )
+            )
+            return null
+        }
         
         // 2. Group by merchant or amount similarity (within 5% range)
         val groups = incomes
@@ -77,6 +91,21 @@ class PredictSalaryUseCase @Inject constructor() {
             )
         }.sortedByDescending { it.confidence }
         
-        return candidates.firstOrNull()
+        val selected = candidates.firstOrNull()
+        FinanceDebugLogger.logCalc(
+            "salary.predict",
+            linkedMapOf(
+                "txCount" to transactions.size,
+                "incomeCount" to incomes.size,
+                "groupCount" to groups.size,
+                "candidateCount" to candidates.size,
+                "selectedAmount" to (selected?.amount ?: 0L),
+                "selectedDate" to selected?.nextDate,
+                "selectedDaysUntil" to selected?.daysUntil,
+                "selectedConfidence" to "%.3f".format(java.util.Locale.US, selected?.confidence ?: 0.0),
+                "selectedMerchant" to selected?.merchant
+            )
+        )
+        return selected
     }
 }

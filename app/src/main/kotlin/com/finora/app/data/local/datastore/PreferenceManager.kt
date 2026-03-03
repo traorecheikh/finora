@@ -53,8 +53,16 @@ class PreferenceManager @Inject constructor(
     private val INSIGHT_GHOST_SUBSCRIPTION_ENABLED = booleanPreferencesKey("insight_ghost_subscription_enabled")
     private val PAYDAY_DAY = intPreferencesKey("payday_day")
     private val DISMISSED_INSIGHT_KEYS = stringSetPreferencesKey("dismissed_insight_keys")
+    private val DISMISSED_INSIGHT_EXPIRATIONS = stringPreferencesKey("dismissed_insight_expirations")
     private val APP_LANGUAGE = stringPreferencesKey("app_language")
     private val WEEKLY_REVIEW_LAST_SHOWN_DATE = stringPreferencesKey("weekly_review_last_shown_date")
+    private val IS_BALANCE_VISIBLE = booleanPreferencesKey("is_balance_visible")
+    private val FORECAST_HORIZON_DAYS = intPreferencesKey("forecast_horizon_days")
+    private val FORECAST_CONSERVATISM = floatPreferencesKey("forecast_conservatism")
+    private val HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("haptic_feedback_enabled")
+    private val AUTO_CAT_CONFIDENCE_THRESHOLD = floatPreferencesKey("auto_cat_confidence_threshold")
+    private val LAST_BACKUP_EPOCH_MS = longPreferencesKey("last_backup_epoch_ms")
+    private val AUTO_SNAPSHOT_ENABLED = booleanPreferencesKey("auto_snapshot_enabled")
 
     val isOnboardingCompleted: Flow<Boolean> = context.dataStore.data.map { it[ONBOARDING_COMPLETED] ?: false }
     val lastHealthScore: Flow<Int?> = context.dataStore.data.map { it[LAST_HEALTH_SCORE] }
@@ -62,6 +70,13 @@ class PreferenceManager @Inject constructor(
     val notificationsEnabled: Flow<Boolean> = context.dataStore.data.map { it[NOTIFICATIONS_ENABLED] ?: true }
     val appLanguage: Flow<String> = context.dataStore.data.map { it[APP_LANGUAGE] ?: "fr" }
     val userName: Flow<String?> = context.dataStore.data.map { it[USER_NAME] }
+    val isBalanceVisible: Flow<Boolean> = context.dataStore.data.map { it[IS_BALANCE_VISIBLE] ?: true }
+    val forecastHorizonDays: Flow<Int> = context.dataStore.data.map { it[FORECAST_HORIZON_DAYS] ?: 90 }
+    val forecastConservatism: Flow<Float> = context.dataStore.data.map { it[FORECAST_CONSERVATISM] ?: 1.0f }
+    val hapticFeedbackEnabled: Flow<Boolean> = context.dataStore.data.map { it[HAPTIC_FEEDBACK_ENABLED] ?: true }
+    val autoCatConfidenceThreshold: Flow<Float> = context.dataStore.data.map { it[AUTO_CAT_CONFIDENCE_THRESHOLD] ?: 0.6f }
+    val lastBackupEpochMs: Flow<Long?> = context.dataStore.data.map { it[LAST_BACKUP_EPOCH_MS] }
+    val autoSnapshotEnabled: Flow<Boolean> = context.dataStore.data.map { it[AUTO_SNAPSHOT_ENABLED] ?: true }
     val appLockEnabled: Flow<Boolean> = context.dataStore.data.map { it[APP_LOCK_ENABLED] ?: true }
     val appLockTimeoutMinutes: Flow<Int> = context.dataStore.data.map { it[APP_LOCK_TIMEOUT_MINUTES] ?: 5 }
     val lastUnlockEpochMs: Flow<Long?> = context.dataStore.data.map { it[LAST_UNLOCK_EPOCH_MS] }
@@ -75,6 +90,16 @@ class PreferenceManager @Inject constructor(
     val insightGhostSubscriptionEnabled: Flow<Boolean> = context.dataStore.data.map { it[INSIGHT_GHOST_SUBSCRIPTION_ENABLED] ?: true }
     val paydayDay: Flow<Int> = context.dataStore.data.map { it[PAYDAY_DAY] ?: 1 }
     val dismissedInsightKeys: Flow<Set<String>> = context.dataStore.data.map { it[DISMISSED_INSIGHT_KEYS] ?: emptySet() }
+    
+    val dismissedInsightExpirations: Flow<Map<String, Long>> = context.dataStore.data.map { prefs ->
+        val json = prefs[DISMISSED_INSIGHT_EXPIRATIONS] ?: return@map emptyMap<String, Long>()
+        try {
+            kotlinx.serialization.json.Json.decodeFromString<Map<String, Long>>(json)
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+    
     val weeklyReviewLastShownDate: Flow<String?> = context.dataStore.data.map { it[WEEKLY_REVIEW_LAST_SHOWN_DATE] }
 
     val lastJsonImportSummary: Flow<JsonImportSummarySnapshot?> = context.dataStore.data.map { prefs ->
@@ -136,7 +161,28 @@ class PreferenceManager @Inject constructor(
     suspend fun setInsightLifestyleInflationEnabled(enabled: Boolean) = context.dataStore.edit { it[INSIGHT_LIFESTYLE_INFLATION_ENABLED] = enabled }
     suspend fun setInsightGhostSubscriptionEnabled(enabled: Boolean) = context.dataStore.edit { it[INSIGHT_GHOST_SUBSCRIPTION_ENABLED] = enabled }
     suspend fun setPaydayDay(day: Int) = context.dataStore.edit { it[PAYDAY_DAY] = day.coerceIn(1, 28) }
-    suspend fun dismissInsight(key: String) = context.dataStore.edit { it[DISMISSED_INSIGHT_KEYS] = (it[DISMISSED_INSIGHT_KEYS] ?: emptySet()) + key }
+    suspend fun setBalanceVisible(visible: Boolean) = context.dataStore.edit { it[IS_BALANCE_VISIBLE] = visible }
+    suspend fun setForecastHorizonDays(days: Int) = context.dataStore.edit { it[FORECAST_HORIZON_DAYS] = days }
+    suspend fun setForecastConservatism(value: Float) = context.dataStore.edit { it[FORECAST_CONSERVATISM] = value }
+    suspend fun setHapticFeedbackEnabled(enabled: Boolean) = context.dataStore.edit { it[HAPTIC_FEEDBACK_ENABLED] = enabled }
+    suspend fun setAutoCatConfidenceThreshold(value: Float) = context.dataStore.edit { it[AUTO_CAT_CONFIDENCE_THRESHOLD] = value }
+    suspend fun setLastBackupEpochMs(epochMs: Long) = context.dataStore.edit { it[LAST_BACKUP_EPOCH_MS] = epochMs }
+    suspend fun setAutoSnapshotEnabled(enabled: Boolean) = context.dataStore.edit { it[AUTO_SNAPSHOT_ENABLED] = enabled }
+    
+    suspend fun dismissInsight(key: String) = context.dataStore.edit { 
+        val currentExpirationsJson = it[DISMISSED_INSIGHT_EXPIRATIONS] ?: "{}"
+        val currentExpirations = try {
+            kotlinx.serialization.json.Json.decodeFromString<Map<String, Long>>(currentExpirationsJson).toMutableMap()
+        } catch (e: Exception) {
+            mutableMapOf()
+        }
+        currentExpirations[key] = System.currentTimeMillis()
+        it[DISMISSED_INSIGHT_EXPIRATIONS] = kotlinx.serialization.json.Json.encodeToString(currentExpirations)
+        
+        // Legacy support
+        it[DISMISSED_INSIGHT_KEYS] = (it[DISMISSED_INSIGHT_KEYS] ?: emptySet()) + key 
+    }
+    
     suspend fun setWeeklyReviewLastShownDate(date: String) = context.dataStore.edit { it[WEEKLY_REVIEW_LAST_SHOWN_DATE] = date }
     suspend fun setRecurringLastFailure(message: String, epochMs: Long = System.currentTimeMillis()) = context.dataStore.edit { it[RECURRING_LAST_FAILURE_MESSAGE] = message; it[RECURRING_LAST_FAILURE_EPOCH_MS] = epochMs }
     suspend fun clearRecurringLastFailure() = context.dataStore.edit { it.remove(RECURRING_LAST_FAILURE_MESSAGE); it.remove(RECURRING_LAST_FAILURE_EPOCH_MS) }

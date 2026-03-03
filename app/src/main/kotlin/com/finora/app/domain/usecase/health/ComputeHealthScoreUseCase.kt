@@ -1,5 +1,6 @@
 package com.finora.app.domain.usecase.health
 
+import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.domain.model.*
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -11,20 +12,23 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         budgetStatuses: List<BudgetStatus>,
         runwayDays: Double,
         currentBalance: Long,
+        liquidityRatio: Double? = null,
         previousScore: Int?,
     ): HealthScore {
         val monthlyExpenses = recentTransactions
             .filter { it.type == TransactionType.EXPENSE }
+            .filter { it.occurredAt >= System.currentTimeMillis() - 30L * 24 * 3600 * 1000 }
             .sumOf { it.amountPositive }
-            .coerceAtLeast(100_000L) // Default floor to avoid division by zero/insignificant values
+            .coerceAtLeast(30_000L) // Lower floor: keeps score fair for frugal users while avoiding divide-by-zero
 
         val savingsRate   = computeSavingsRate(recentTransactions)
         val budgetHealth  = computeWeightedBudgetHealth(budgetStatuses)
         val runwayHealth  = computeRunwayHealth(runwayDays)
-        val balanceHealth = computeDynamicBalanceHealth(currentBalance, monthlyExpenses)
+        val computedLiquidityRatio = liquidityRatio ?: computeLiquidityRatio(currentBalance, monthlyExpenses)
+        val liquidityHealth = computeLiquidityHealth(computedLiquidityRatio)
 
-        val rawScore = (savingsRate * 0.30 + budgetHealth * 0.25 +
-                        runwayHealth * 0.30 + balanceHealth * 0.15)
+        val rawScore = (savingsRate * 0.32 + budgetHealth * 0.24 +
+                        runwayHealth * 0.30 + liquidityHealth * 0.14)
                         .coerceIn(0.0, 1.0)
         
         val finalScore = if (currentBalance < 0) {
@@ -40,10 +44,10 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         }
 
         val components = listOf(
-            HealthScoreComponent("savings_rate",  savingsRate,  0.30, "Taux d'épargne"),
-            HealthScoreComponent("budget_health", budgetHealth, 0.25, "Discipline budgétaire"),
+            HealthScoreComponent("savings_rate",  savingsRate,  0.32, "Taux d'épargne"),
+            HealthScoreComponent("budget_health", budgetHealth, 0.24, "Discipline budgétaire"),
             HealthScoreComponent("runway",        runwayHealth, 0.30, "Autonomie (Runway)"),
-            HealthScoreComponent("balance",       balanceHealth, 0.15, "Sécurité (Épargne)"),
+            HealthScoreComponent("liquidity",     liquidityHealth, 0.14, "Liquidité (mois de dépenses)"),
         )
 
         val delta = previousScore?.let { finalScore - it } ?: 0
@@ -52,6 +56,27 @@ class ComputeHealthScoreUseCase @Inject constructor() {
             delta < -2 -> ScoreTrend.DECLINING
             else       -> ScoreTrend.STABLE
         }
+
+        FinanceDebugLogger.logCalc(
+            "health.compute",
+            linkedMapOf(
+                "recentTxCount" to recentTransactions.size,
+                "budgetStatusCount" to budgetStatuses.size,
+                "runwayDays" to "%.2f".format(java.util.Locale.US, runwayDays),
+                "currentBalance" to currentBalance,
+                "monthlyExpenses" to monthlyExpenses,
+                "savingsRate" to "%.4f".format(java.util.Locale.US, savingsRate),
+                "budgetHealth" to "%.4f".format(java.util.Locale.US, budgetHealth),
+                "runwayHealth" to "%.4f".format(java.util.Locale.US, runwayHealth),
+                "liquidityRatio" to "%.4f".format(java.util.Locale.US, computedLiquidityRatio),
+                "liquidityHealth" to "%.4f".format(java.util.Locale.US, liquidityHealth),
+                "rawScore" to "%.4f".format(java.util.Locale.US, rawScore),
+                "finalScore" to finalScore,
+                "previousScore" to previousScore,
+                "delta" to delta,
+                "trend" to trend
+            )
+        )
 
         return HealthScore(
             value        = finalScore,
@@ -86,11 +111,15 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         else            -> 1.0
     }
 
-    private fun computeDynamicBalanceHealth(currentBalance: Long, monthlyExpenses: Long): Double {
-        if (currentBalance <= 0) return 0.0
-        val safetyBufferMonths = currentBalance.toDouble() / monthlyExpenses.toDouble()
-        // 3 months of expenses = 100% score for this component
-        return (safetyBufferMonths / 3.0).coerceIn(0.0, 1.0)
+    private fun computeLiquidityRatio(currentBalance: Long, monthlyExpenses: Long): Double {
+        if (currentBalance <= 0L || monthlyExpenses <= 0L) return 0.0
+        return currentBalance.toDouble() / monthlyExpenses.toDouble()
+    }
+
+    private fun computeLiquidityHealth(liquidityRatio: Double): Double {
+        if (liquidityRatio <= 0.0) return 0.0
+        // 3x monthly expenses = full points for liquidity
+        return (liquidityRatio / 3.0).coerceIn(0.0, 1.0)
     }
 
     private fun buildDeltaReasons(

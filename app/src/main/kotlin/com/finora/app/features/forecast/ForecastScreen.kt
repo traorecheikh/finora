@@ -13,6 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +34,7 @@ import com.finora.app.domain.model.ForecastPoint
 import com.finora.app.ui.theme.FinoraBlue
 import com.finora.app.ui.theme.FinoraGreen
 import com.finora.app.ui.theme.FinoraOrange
+import com.finora.app.ui.theme.FinoraRed
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.math.roundToInt
@@ -45,7 +48,7 @@ fun ForecastScreen(
     onNavigateBack: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
-    val formatter = DateTimeFormatter.ofPattern("dd MMM")
+    val formatter = DateTimeFormatter.ofPattern("dd MMM", java.util.Locale.FRENCH)
     
     // Animation State
     val chartAnim = remember { Animatable(0f) }
@@ -106,9 +109,21 @@ fun ForecastScreen(
                     ) {
                         Column {
                             Text("Tendance", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            val highConfidenceRatio = result.points.count { it.confidence == ConfidenceLevel.HIGH }.toFloat() / result.points.size
-                            val confidenceDisplay = "${"%.0f".format(highConfidenceRatio * 100)}%"
-                            val confColor = if (highConfidenceRatio > 0.6f) FinoraGreen else FinoraOrange
+                            
+                            val weightedScore = result.points.sumOf { 
+                                when (it.confidence) {
+                                    ConfidenceLevel.HIGH -> 1.0
+                                    ConfidenceLevel.MEDIUM -> 0.6
+                                    ConfidenceLevel.LOW -> 0.2
+                                }
+                            } / result.points.size.toDouble()
+                            
+                            val confidenceDisplay = "${(weightedScore * 100).roundToInt()}%"
+                            val confColor = when {
+                                weightedScore > 0.7 -> FinoraGreen
+                                weightedScore > 0.4 -> FinoraOrange
+                                else -> FinoraRed
+                            }
                             
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(modifier = Modifier.size(6.dp).background(confColor, CircleShape))
@@ -143,17 +158,48 @@ fun ForecastScreen(
                 currentBalance = state.currentBalance,
                 isNegativeProjected = result.isNegativeProjected,
                 lowestBalance = result.lowestPoint?.projectedBalance,
-                lowestDate = result.lowestPointDate?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
+                lowestDate = result.lowestPointDate?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(java.util.Locale.FRENCH)),
                 divergenceDetected = result.divergenceDetected,
                 divergencePercent = result.divergencePercent
             )
 
+            // Confidence Explainer
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
+            ) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "La confiance augmente avec votre historique de transactions et la précision de vos règles récurrentes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             if (result.isNegativeProjected) {
                 CrisisCard(
-                    date = result.lowestPointDate?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) ?: "",
+                    date = result.lowestPointDate?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(java.util.Locale.FRENCH)) ?: "",
                     deficit = kotlin.math.abs(result.lowestPoint?.projectedBalance ?: 0L),
                     monthlyIncome = state.monthlyIncome30d
                 )
+
+                if (result.suggestions.isNotEmpty()) {
+                    Text(
+                        "Actions recommandées",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        result.suggestions.forEach { suggestion ->
+                            ActionableSuggestionItem(suggestion)
+                        }
+                    }
+                }
             }
 
             // 3. Weekly Milestones
@@ -192,7 +238,7 @@ fun ForecastChart(
     val areaBrush = Brush.verticalGradient(
         colors = listOf(FinoraBlue.copy(alpha = 0.2f), Color.Transparent)
     )
-    val dateFormatter = DateTimeFormatter.ofPattern("dd MMM")
+    val dateFormatter = DateTimeFormatter.ofPattern("dd MMM", java.util.Locale.FRENCH)
 
     Box(modifier = modifier) {
         androidx.compose.foundation.Canvas(
@@ -283,6 +329,48 @@ fun ForecastChart(
                     "${point.date.format(dateFormatter)} · ${point.projectedBalance.formatFcfa()}",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.inverseOnSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ActionableSuggestionItem(suggestion: com.finora.app.domain.model.ActionableSuggestion) {
+    val formatter = DateTimeFormatter.ofPattern("dd MMMM", java.util.Locale.FRENCH)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = FinoraBlue.copy(alpha = 0.05f)),
+        border = androidx.compose.foundation.BorderStroke(1.dp, FinoraBlue.copy(alpha = 0.1f))
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(40.dp).background(FinoraBlue.copy(alpha = 0.1f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = FinoraBlue, modifier = Modifier.size(20.dp))
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    suggestion.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FinoraBlue,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Reporter ${suggestion.ruleLabel} (${suggestion.amount.formatFcfa()})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Décaler du ${suggestion.targetDate.format(formatter)} de ${suggestion.impactDays} jours évite le pic négatif.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

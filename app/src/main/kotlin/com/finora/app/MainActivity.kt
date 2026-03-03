@@ -55,5 +55,11 @@ class MainActivity : FragmentActivity() {
         if (suggestionId != -1L && openEdit) {
             rootViewModel.onWaveEditTriggered(suggestionId)
         }
+
+        when (intent.getStringExtra("deeplink_destination")) {
+            "transactions" -> rootViewModel.onDeepLink(com.finora.app.ui.navigation.Screen.Transactions())
+            "assistant"    -> rootViewModel.onDeepLink(com.finora.app.ui.navigation.Screen.Assistant())
+            "forecast"     -> rootViewModel.onDeepLink(com.finora.app.ui.navigation.Screen.Forecast)
+        }
     }
 }

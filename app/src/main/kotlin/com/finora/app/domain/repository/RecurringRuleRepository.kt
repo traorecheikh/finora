@@ -8,4 +8,5 @@ interface RecurringRuleRepository {
     suspend fun insertRecurringRule(rule: RecurringRule)
     suspend fun deleteRecurringRule(rule: RecurringRule)
     suspend fun reassignRules(sourceCategoryId: Long, targetCategoryId: Long)
+    suspend fun deleteAll()
 }

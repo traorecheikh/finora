@@ -16,6 +16,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -27,6 +28,7 @@ class WaveActionReceiver : BroadcastReceiver() {
     @Inject lateinit var suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase
     @Inject lateinit var resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase
     @Inject lateinit var sanitizeMerchantUseCase: SanitizeMerchantUseCase
+    @Inject lateinit var preferenceManager: com.finora.app.data.local.datastore.PreferenceManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -70,6 +72,7 @@ class WaveActionReceiver : BroadcastReceiver() {
                 source = "wave"
             )
         )
+        // Persist learning only when user categorizes in UI (handled in TransactionsViewModel)
         waveSuggestionRepository.accept(suggestionId)
     }
 
@@ -89,7 +92,8 @@ class WaveActionReceiver : BroadcastReceiver() {
     }
 
     private suspend fun resolveCategory(suggestion: WaveSuggestion): Long {
-        val categorySuggestion = suggestCategoryForMerchantUseCase(suggestion.counterparty)
+        val threshold = preferenceManager.autoCatConfidenceThreshold.first()
+        val categorySuggestion = suggestCategoryForMerchantUseCase(suggestion.counterparty, threshold)
         if (categorySuggestion != null && categorySuggestion.action == SuggestionAction.AUTO_PREFILL) {
             return categorySuggestion.categoryId
         }

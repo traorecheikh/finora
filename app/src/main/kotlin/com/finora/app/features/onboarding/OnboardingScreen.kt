@@ -48,6 +48,8 @@ fun OnboardingScreen(
     var step by remember { mutableIntStateOf(1) }
     var userName by remember { mutableStateOf("") }
     var balance by remember { mutableStateOf("") }
+    var lastSalaryBalance by remember { mutableStateOf("") }
+    var payday by remember { mutableIntStateOf(1) }
     val pendingRules = remember { mutableStateListOf<RecurringRule>() }
     var showAddRuleSheet by remember { mutableStateOf(false) }
 
@@ -157,16 +159,16 @@ fun OnboardingScreen(
                     3 -> {
                         Text("On part de combien ? 💰", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Solde total (Comptes + Espèces)", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Solde total actuel (Comptes + Espèces)", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         
-                        Spacer(modifier = Modifier.height(48.dp))
+                        Spacer(modifier = Modifier.height(32.dp))
                         
                         Box(contentAlignment = Alignment.Center) {
                             if (balance.isEmpty()) {
                                 Text(
                                     "0",
                                     style = MaterialTheme.typography.displayLarge.copy(
-                                        fontSize = 64.sp, 
+                                        fontSize = 56.sp, 
                                         color = MaterialTheme.colorScheme.surfaceVariant
                                     )
                                 )
@@ -175,7 +177,7 @@ fun OnboardingScreen(
                                 value = balance,
                                 onValueChange = { if (it.all { char -> char.isDigit() }) balance = it },
                                 textStyle = MaterialTheme.typography.displayLarge.copy(
-                                    fontSize = 64.sp,
+                                    fontSize = 56.sp,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -185,9 +187,32 @@ fun OnboardingScreen(
                                 modifier = Modifier.width(IntrinsicSize.Min)
                             )
                         }
-                        Text("FCFA", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("FCFA ACTUELS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         
-                        Spacer(modifier = Modifier.height(48.dp))
+                        Spacer(modifier = Modifier.height(32.dp))
+                        
+                        // New Section: Last Salary Context
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("HISTORIQUE DU MOIS", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
+                                Text("Combien avais-tu après ton dernier salaire ?", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(12.dp))
+                                FinoraTextField(
+                                    value = lastSalaryBalance,
+                                    onValueChange = { if (it.all { char -> char.isDigit() }) lastSalaryBalance = it },
+                                    placeholder = "Ex: 500000",
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(32.dp))
                         
                         FinoraButton(
                             onClick = { step = 4 },
@@ -295,16 +320,74 @@ fun OnboardingScreen(
                         }
                         
                         FinoraButton(
+                            onClick = { 
+                                // Auto-detect payday from main income if available
+                                val incomeRules = pendingRules.filter { it.type == TransactionType.INCOME }
+                                if (incomeRules.isNotEmpty()) {
+                                    val mainIncome = incomeRules.maxBy { it.amountPositive }
+                                    val day = java.time.Instant.ofEpochMilli(mainIncome.nextDate)
+                                        .atZone(java.time.ZoneId.systemDefault())
+                                        .toLocalDate().dayOfMonth
+                                    payday = day.coerceIn(1, 28)
+                                }
+                                step = 5 
+                            },
+                            text = if (pendingRules.isEmpty()) "Passer cette étape" else "Continuer",
+                            containerColor = if (pendingRules.isEmpty()) MaterialTheme.colorScheme.secondary else FinoraBlue
+                        )
+                    }
+                    5 -> {
+                        val incomeRules = pendingRules.filter { it.type == TransactionType.INCOME }
+                        Text(
+                            text = if (incomeRules.size > 1) "Cycle mensuel 🗓️" else "Jour de paie 🗓️", 
+                            style = MaterialTheme.typography.headlineMedium, 
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = when {
+                                incomeRules.size > 1 -> "Tu as plusieurs sources de revenus. Quel jour souhaites-tu marquer le début de ton mois financier ?"
+                                incomeRules.size == 1 -> "Nous avons pré-rempli ton jour de paie au ${payday}. Est-ce correct ?"
+                                else -> "Quel jour reçois-tu ton salaire en général ?"
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        
+                        Spacer(modifier = Modifier.height(48.dp))
+                        
+                        Text(
+                            text = "$payday",
+                            style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold, color = FinoraBlue)
+                        )
+                        Text("Chaque mois", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        
+                        Spacer(modifier = Modifier.height(32.dp))
+                        
+                        Slider(
+                            value = payday.toFloat(),
+                            onValueChange = { payday = it.toInt() },
+                            valueRange = 1f..28f,
+                            steps = 27,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                            colors = SliderDefaults.colors(thumbColor = FinoraBlue, activeTrackColor = FinoraBlue)
+                        )
+                        
+                        Spacer(modifier = Modifier.height(48.dp))
+                        
+                        FinoraButton(
                             onClick = {
                                 viewModel.completeOnboarding(
                                     initialBalance = balance.toMoneyAmountOrNull() ?: 0L,
+                                    lastSalaryBalance = lastSalaryBalance.toMoneyAmountOrNull() ?: 0L,
                                     recurringRules = pendingRules.toList(),
-                                    name = userName
+                                    name = userName,
+                                    payday = payday
                                 )
                                 onCompleted()
                             },
-                            text = if (pendingRules.isEmpty()) "Passer cette étape" else "Terminer et accéder au Dashboard 🎉",
-                            containerColor = if (pendingRules.isEmpty()) MaterialTheme.colorScheme.secondary else FinoraBlue
+                            text = "Terminer l'installation 🎉"
                         )
                     }
                 }

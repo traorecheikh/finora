@@ -11,6 +11,7 @@ import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.*
 import com.finora.app.domain.repository.*
 import com.finora.app.domain.usecase.health.ComputeHealthScoreUseCase
+import com.finora.app.domain.usecase.forecast.PredictSalaryUseCase
 import com.finora.app.domain.usecase.insight.GenerateInsightsUseCase
 import com.finora.app.domain.usecase.insight.InsightConfig
 import com.finora.app.domain.usecase.insight.Insight
@@ -31,7 +32,13 @@ import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FlightTakeoff
+import androidx.compose.material.icons.rounded.HomeWork
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.finora.app.ui.theme.FinoraBlue
 import com.finora.app.ui.theme.FinoraGreen
 import com.finora.app.ui.theme.FinoraOrange
@@ -48,6 +55,8 @@ enum class InsightDestination { TRANSACTIONS, BUDGETS, RECURRING_RULES, GOALS, F
 data class AssistantEvent(val destination: InsightDestination)
 data class InsightActionPlan(val buttonLabel: String, val destination: InsightDestination)
 
+data class Pathway(val id: String, val name: String, val target: Long, val icon: androidx.compose.ui.graphics.vector.ImageVector, val result: com.finora.app.core.ai.GoalSimulationResult? = null)
+
 data class AssistantUiState(
     val selectedMode: AssistantMode = AssistantMode.ANALYSE,
     val insights: List<Insight> = emptyList(),
@@ -58,6 +67,7 @@ data class AssistantUiState(
     val simulationResult: SimulationResult? = null,
     val currentNetWorth: Long = 0L,
     val projectedNetWorth30d: Long = 0L,
+    val projectedNetWorth6m: Long = 0L,
     val projectedLowestPoint90d: Long = 0L,
     val netWorthTrend: List<Long> = emptyList(),
     val savingsRate30d: Double = 0.0,
@@ -70,13 +80,22 @@ data class AssistantUiState(
     val netFlow30d: Long = 0L,
     val isNetFlow30dSafe: Boolean = true,
     val burnRateMonthly: Long = 0L,
+    val burnRateDaily: Long = 0L,
     val cashRunwayDays: Int = 0,
     val isRunwayCapped: Boolean = false,
     val stabilityScore: Int = 0,
+    val liquidityRatio: Float = 0f,
+    val diversificationScore: Int = 0,
+    val projection1y: Long = 0L,
+    val projection5yHypothetical: Long = 0L,
+    val projectionSetupBlocked: Boolean = false,
+    val projectionSetupMissingCount: Int = 0,
     val healthScore: HealthScore? = null,
     val goals: List<GoalWithEta> = emptyList(),
+    val pathways: List<Pathway> = emptyList(),
     val chatHistory: List<Message> = emptyList(),
-    val isProcessing: Boolean = false
+    val isProcessing: Boolean = false,
+    val isLoading: Boolean = true
 )
 
 @HiltViewModel
@@ -86,99 +105,87 @@ class AssistantViewModel @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val recurringRuleRepository: RecurringRuleRepository,
     private val goalRepository: GoalRepository,
-    private val simulationRepository: SimulationRepository,
     private val preferenceManager: PreferenceManager,
     private val generateInsightsUseCase: GenerateInsightsUseCase,
     private val computeForecastUseCase: com.finora.app.domain.usecase.forecast.ComputeForecastUseCase,
     private val computeHealthScoreUseCase: ComputeHealthScoreUseCase,
+    private val predictSalaryUseCase: com.finora.app.domain.usecase.forecast.PredictSalaryUseCase,
     private val coreIdentityEngine: CoreIdentityEngine,
     private val geminiService: GeminiService
 ) : ViewModel() {
 
-    private val _chatHistory = MutableStateFlow(listOf(Message("Bonjour ! Je suis ton mentor Finora.", false)))
-    private val _isProcessing = MutableStateFlow(false)
-    private val _aiInsights = MutableStateFlow<List<Insight>>(emptyList())
     private val _selectedMode = MutableStateFlow(AssistantMode.ANALYSE)
-    private val _momentum = MutableStateFlow(1f)
+    private val _chatHistory = MutableStateFlow<List<Message>>(emptyList())
+    private val _isProcessing = MutableStateFlow(false)
     private val _event = MutableSharedFlow<AssistantEvent>()
-    val event: SharedFlow<AssistantEvent> = _event.asSharedFlow()
+    val event = _event.asSharedFlow()
 
-    init {
-        viewModelScope.launch(Dispatchers.Default) {
-            combine(
-                transactionRepository.getAllTransactions().onStart { emit(emptyList()) },
-                recurringRuleRepository.getAllRecurringRules().onStart { emit(emptyList()) },
-                goalRepository.getAllGoals().onStart { emit(emptyList()) }
-            ) { txs, rules, goals ->
-                val fingerprint = "${txs.size}|${txs.sumOf { it.id }}|${rules.size}|${goals.size}"
-                if (!simulationRepository.isCacheValid(fingerprint)) {
-                    val balance = txs.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }
-                    _momentum.value = coreIdentityEngine.getSavingsMomentum()
-                    if (goals.isNotEmpty()) {
-                        simulationRepository.storeResult(coreIdentityEngine.simulateOptimalPath(balance, goals), fingerprint)
-                    }
-                }
-            }.collect()
-        }
-    }
+    // 1. Heavy Calculation Flow (Triggered by data changes, NOT by tab switches)
+    private val calculatedData: Flow<AssistantUiState> = combine(
+        transactionRepository.getAllTransactions().distinctUntilChanged(),
+        budgetRepository.getAllBudgets().distinctUntilChanged(),
+        categoryRepository.getAllCategories().distinctUntilChanged(),
+        recurringRuleRepository.getAllRecurringRules().distinctUntilChanged(),
+        goalRepository.getAllGoals().distinctUntilChanged(),
+        preferenceManager.dismissedInsightExpirations.distinctUntilChanged(),
+        preferenceManager.paydayDay.distinctUntilChanged(),
+        preferenceManager.forecastHorizonDays.distinctUntilChanged(),
+        preferenceManager.forecastConservatism.distinctUntilChanged()
+    ) { array ->
+        val txs = array[0] as List<Transaction>
+        val budgets = array[1] as List<Budget>
+        val cats = array[2] as List<Category>
+        val rules = array[3] as List<RecurringRule>
+        val goals = array[4] as List<Goal>
+        val dismissedExpirations = array[5] as Map<String, Long>
+        val payday = array[6] as Int
+        val horizon = array[7] as Int
+        val conservatism = array[8] as Float
 
-    val uiState: StateFlow<AssistantUiState> = combine(
-        transactionRepository.getAllTransactions().onStart { emit(emptyList()) },
-        budgetRepository.getAllBudgets().onStart { emit(emptyList()) },
-        categoryRepository.getAllCategories().onStart { emit(emptyList()) },
-        recurringRuleRepository.getAllRecurringRules().onStart { emit(emptyList()) },
-        goalRepository.getAllGoals().onStart { emit(emptyList()) },
-        preferenceManager.dismissedInsightKeys.onStart { emit(emptySet()) },
-        _aiInsights, _chatHistory, _isProcessing, _selectedMode, _momentum,
-        simulationRepository.latestResult.onStart { emit(null) },
-        preferenceManager.paydayDay.onStart { emit(1) }
-    ) { args ->
-        val txs = args[0] as List<Transaction>; val budgets = args[1] as List<Budget>; val cats = args[2] as List<Category>
-        val rules = args[3] as List<RecurringRule>; val goals = args[4] as List<Goal>
-        val dismissed = args[5] as Set<String>; val aiIn = args[6] as List<Insight>
-        val chat = args[7] as List<Message>; val proc = args[8] as Boolean; val mode = args[9] as AssistantMode
-        val mom = args[10] as Float; val sim = args[11] as SimulationResult?
-        val payday = (args[12] as Int).coerceIn(1, 28)
-
-        if (txs.isEmpty()) return@combine AssistantUiState(chatHistory = chat, isProcessing = proc, selectedMode = mode)
-
-        val now = LocalDate.now(); val zoneId = ZoneId.systemDefault()
-        val worth = txs.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }
-        val monthStart = now.withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val zoneId = ZoneId.systemDefault()
+        val now = LocalDate.now(zoneId)
         val thirtyDaysAgo = now.minusDays(30).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val ninetyDaysAgo = now.minusDays(90).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val monthStart = now.withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
 
-        val txM = txs.filter { it.occurredAt >= monthStart }
+        val activeDismissed = dismissedExpirations.filter { (_, time) -> (System.currentTimeMillis() - time) < 7 * 24 * 3600 * 1000L }.keys
+
+        val worth = txs.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }
         val tx30 = txs.filter { it.occurredAt >= thirtyDaysAgo }
-        
-        val incM = txM.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
-        val expM = txM.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
         val inc30 = tx30.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
         val exp30 = tx30.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
-
-        val flowM = incM - expM; val flow30 = inc30 - exp30
+        val flow30 = inc30 - exp30
+        
+        val incM = txs.filter { it.occurredAt >= monthStart && it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
+        val expM = txs.filter { it.occurredAt >= monthStart && it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
+        val flowM = incM - expM
+        
         val isSafe = flow30 >= 0L || worth > abs(flow30) * 4
-        
-        val forecast = computeForecastUseCase(worth, txs, rules, 90)
-        val low90 = forecast.points.minOfOrNull { it.projectedBalance } ?: worth
-        val p30 = forecast.points.getOrNull(30)?.projectedBalance ?: worth
 
-        // All goals are WEALTH_PATHWAY — no external monthly reserve needed
-        val paydayStartDate = if (now.dayOfMonth >= payday) now.withDayOfMonth(payday) else now.minusMonths(1).withDayOfMonth(payday)
-        val paydayStartMs = paydayStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val budgetStatuses = budgets.map { b ->
-            val start = if (b.period == BudgetPeriod.WEEKLY) now.minusDays(now.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli() else paydayStartMs
-            val spent = txs.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= start && (b.scope == BudgetScope.GLOBAL || it.categoryId == b.categoryId) }.sumOf { it.amountPositive }
-            BudgetStatus(b, spent)
-        }
-        val overshoot = budgetStatuses.sumOf { (it.spent - it.effectiveLimit).coerceAtLeast(0L) }
+        // Simulations
+        val predictedSalary = predictSalaryUseCase(txs)
+        val projectionSetup = com.finora.app.domain.usecase.forecast.projectionSetupStatus(rules)
+        val projectionBlocked = !projectionSetup.isComplete
+        val forecast = if (!projectionBlocked) {
+            computeForecastUseCase(worth, txs, rules, horizon, conservatism, predictedSalary)
+        } else null
+        val forecast365 = if (!projectionBlocked) {
+            computeForecastUseCase(worth, txs, rules, 365, conservatism, predictedSalary)
+        } else null
+        val low90 = forecast?.points?.minOfOrNull { it.projectedBalance } ?: worth
+        val p30 = forecast?.points?.getOrNull(minOf(30, horizon))?.projectedBalance ?: worth
+        val p180 = forecast365?.points?.getOrNull(180)?.projectedBalance ?: worth
+        val p365 = forecast365?.points?.lastOrNull()?.projectedBalance ?: worth
+        val p5yHyp = if (!projectionBlocked) {
+            com.finora.app.domain.usecase.forecast.computeHypothetical5yProjection(
+                currentBalance = worth,
+                recurringRules = rules,
+                defaultAnnualGrowthPct = 6.0
+            )
+        } else worth
+        val runwayFromForecast = forecast?.points?.indexOfFirst { it.projectedBalance <= 0 } ?: -1
 
-        val confRes = (low90.coerceAtLeast(0L) * 0.1).toLong()
-        val margin = if (worth > 0 && isSafe) (low90 - overshoot - confRes).coerceAtLeast((worth * 0.15).toLong()) else 0L
-        val disp = (worth - confRes).coerceAtLeast(0L)
-
-        val health = computeHealthScoreUseCase(txs, budgetStatuses, 365.0, worth, null)
         val catMap = cats.associateBy { it.id }
-        
         val spendingDist = if (exp30 > 0) {
             tx30.filter { it.type == TransactionType.EXPENSE }.groupBy { it.categoryId }.map { (id, list) ->
                 val amt = list.sumOf { it.amountPositive }
@@ -186,90 +193,235 @@ class AssistantViewModel @Inject constructor(
             }.sortedByDescending { it.amount }.take(5)
         } else emptyList()
 
+        val liqRatio = if (exp30 > 0) (worth.toDouble() / exp30.toDouble()).toFloat() else 10f
+        val divScore = ((spendingDist.size.toFloat() / 5f) * 100f).toInt().coerceIn(0, 100)
+        val analyticalRunway = if (exp30 > 0L) (worth.toDouble() * 30.0 / exp30.toDouble()).toInt().coerceIn(0, 3650) else 3650
+        val runwayDays = if (runwayFromForecast >= 0) runwayFromForecast else analyticalRunway
+        val isRunwayCapped = runwayFromForecast < 0 && analyticalRunway >= 3650
+        val cashRunwayDays = runwayDays
+
+        val safePayday = payday.coerceIn(1, 28)
+        val paydayStartDate = if (now.dayOfMonth >= safePayday) now.withDayOfMonth(safePayday) else now.minusMonths(1).withDayOfMonth(safePayday)
+        val paydayStartMs = paydayStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val budgetStatuses = budgets.map { b ->
+            val start = if (b.period == BudgetPeriod.WEEKLY) now.minusDays(now.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli() else paydayStartMs
+            val spent = txs.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= start && (b.scope == BudgetScope.GLOBAL || it.categoryId == b.categoryId) }.sumOf { it.amountPositive }
+            BudgetStatus(b, spent)
+        }
+        val overshoot = budgetStatuses.sumOf { (it.spent - it.effectiveLimit).coerceAtLeast(0L) }
+        val nextPaydayDate = if (now.dayOfMonth < safePayday) now.withDayOfMonth(safePayday) else now.plusMonths(1).withDayOfMonth(safePayday)
+        val recurringUntilPayday = rules
+            .filter { it.isActive && it.type == TransactionType.EXPENSE }
+            .sumOf { rule ->
+                var nextDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+                var total = 0L
+                var guard = 0
+                while (!nextDate.isAfter(nextPaydayDate) && guard < 120) {
+                    if (!nextDate.isBefore(now)) total += rule.amountPositive
+                    nextDate = rule.cadence.advance(nextDate)
+                    guard++
+                }
+                total
+            }
+        val margin = (worth - exp30 - overshoot - recurringUntilPayday).coerceAtLeast(0L)
+
+        val daysUntilPayday = java.time.temporal.ChronoUnit.DAYS.between(now, nextPaydayDate).coerceAtLeast(1)
+        val buffer = (worth - overshoot - recurringUntilPayday).coerceAtLeast(0L)
+        val rawDailyLimit = if (daysUntilPayday > 0L) (buffer / daysUntilPayday).coerceAtLeast(0L) else 0L
+        val todayMs = now.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val todayExp = txs.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }.sumOf { it.amountPositive }
+        val dailyDisp = (rawDailyLimit - todayExp).coerceAtLeast(0L)
+
+        val health = computeHealthScoreUseCase(
+            recentTransactions = tx30,
+            budgetStatuses = budgetStatuses,
+            runwayDays = runwayDays.toDouble(),
+            currentBalance = worth,
+            liquidityRatio = liqRatio.toDouble(),
+            previousScore = null
+        )
+
         val dailyTrend = (13 downTo 0).map { d ->
             val dt = now.minusDays(d.toLong()); val s = dt.atStartOfDay(zoneId).toInstant().toEpochMilli(); val e = dt.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
             DailySpend(dt.format(DateTimeFormatter.ofPattern("dd/MM")), txs.filter { it.type == TransactionType.EXPENSE && it.occurredAt in s until e }.sumOf { it.amountPositive })
         }
 
-        // Fast O(N) Net Worth Trend
         val trendPoints = LongArray(30)
         val thirtyDaysAgoStart = now.minusDays(29).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val dailyNet = LongArray(30)
         txs.forEach { tx ->
             if (tx.occurredAt >= thirtyDaysAgoStart) {
                 val txDate = Instant.ofEpochMilli(tx.occurredAt).atZone(zoneId).toLocalDate()
-                val daysAgo = java.time.temporal.ChronoUnit.DAYS.between(txDate, now).toInt()
-                if (daysAgo in 0..29) {
-                    dailyNet[29 - daysAgo] += if (tx.type == TransactionType.INCOME) tx.amountPositive else -tx.amountPositive
-                }
+                val daysAgo = ChronoUnit.DAYS.between(txDate, now).toInt()
+                if (daysAgo in 0..29) dailyNet[29 - daysAgo] += if (tx.type == TransactionType.INCOME) tx.amountPositive else -tx.amountPositive
             }
         }
         var currentW = worth
-        for (i in 29 downTo 0) {
-            trendPoints[i] = currentW
-            currentW -= dailyNet[i]
+        for (i in 29 downTo 0) { trendPoints[i] = currentW; currentW -= dailyNet[i] }
+
+        var remainingWorth = worth
+        val goalCompletionMap = goals.sortedBy { it.targetAmount }.associate { g ->
+            val isCompleted = remainingWorth >= g.targetAmount
+            if (isCompleted) remainingWorth -= g.targetAmount
+            g.id to Pair(isCompleted, if (isCompleted) g.targetAmount else remainingWorth.coerceAtLeast(0L))
+        }
+        val goalsWithEta = goals.map { g ->
+            val (isCompleted, allocatedAmount) = goalCompletionMap[g.id] ?: Pair(false, 0L)
+            val effectiveGoal = g.copy(currentAmount = allocatedAmount, isCompleted = isCompleted)
+            if (effectiveGoal.isCompleted) {
+                GoalWithEta(effectiveGoal, 0.0, "Fortune validée ✨", false)
+            } else {
+                val goalSim = coreIdentityEngine.simulateOptimalPath(worth, listOf(effectiveGoal)).goalResults.firstOrNull()
+                val reachDate = goalSim?.estimatedDate
+                val isDelayed = if (g.deadline != null) { 
+                    val dl = Instant.ofEpochMilli(g.deadline).atZone(zoneId).toLocalDate()
+                    dl.isBefore(now) || (reachDate?.isAfter(dl) ?: false) || ((goalSim?.confidenceScore ?: 0f) < 0.7f)
+                } else (goalSim?.confidenceScore ?: 0f) < 0.5f
+                val estimatedMonths = reachDate?.let { rd -> val m = ChronoUnit.MONTHS.between(now, rd); if (m > 0) m.toDouble() else null }
+                GoalWithEta(effectiveGoal, estimatedMonths, goalSim?.estimatedDateLabel ?: "Calcul en cours...", isDelayed)
+            }
         }
 
+        val trendAvg = if (trendPoints.isNotEmpty()) trendPoints.average() else 0.0
+        val anchorFormatter = DateTimeFormatter.ofPattern("dd/MM", java.util.Locale.FRENCH)
+        val computedAnchors = buildList {
+            if (trendPoints.size >= 3) {
+                for (i in 1 until trendPoints.size - 1) {
+                    val prev = trendPoints[i - 1]; val curr = trendPoints[i]; val next = trendPoints[i + 1]
+                    val isPeak = curr.toDouble() > prev.toDouble() && curr.toDouble() > next.toDouble() && curr.toDouble() > trendAvg * 1.05
+                    val isValley = curr.toDouble() < prev.toDouble() && curr.toDouble() < next.toDouble() && curr.toDouble() < trendAvg * 0.95
+                    if (isPeak || isValley) {
+                        val date = now.minusDays((29 - i).toLong())
+                        add(InsightAnchor(i, if (isPeak) "+${(curr - prev).formatFcfa()}" else "-${(prev - curr).formatFcfa()}", if (isPeak) AnchorType.PEAK else AnchorType.VALLEY, if (isPeak) curr - prev else prev - curr, date.format(anchorFormatter)))
+                    }
+                }
+            }
+        }.take(3)
+
+        fun boundedTarget(raw: Long, min: Long, max: Long): Long =
+            raw.coerceIn(min, max)
+
+        val monthlyBurn = exp30 // last 30d spend approximates a month here
+        val libertyTarget = boundedTarget(monthlyBurn * 24, 5_000_000L, 60_000_000L) // ~24 months de dépenses
+        val immoTarget = boundedTarget(monthlyBurn * 12, 8_000_000L, 40_000_000L)      // ~1 an de dépenses
+        val travelTarget = boundedTarget((monthlyBurn / 2).coerceAtLeast(1L), 500_000L, 5_000_000L) // escapade réaliste
+
+        val pathwayPresets = listOf(
+            Pathway("liberte", "Liberté (24m)", libertyTarget, Icons.Rounded.Whatshot),
+            Pathway("immo", "Achat Immo", immoTarget, Icons.Rounded.HomeWork),
+            Pathway("voyage", "Voyage Rêve", travelTarget, Icons.Rounded.FlightTakeoff),
+            Pathway("secours", "Fonds de secours", exp30 * 6, Icons.Rounded.Shield)
+        )
+        val pathwayResults = pathwayPresets.map { p ->
+            val virtualGoal = Goal(id = -1, name = p.name, targetAmount = p.target)
+            val pathSim = coreIdentityEngine.simulateOptimalPath(worth, listOf(virtualGoal))
+            p.copy(result = pathSim.goalResults.firstOrNull())
+        }
+        val computedInsights = (generateInsightsUseCase.invokeSync(txs, catMap, InsightConfig()))
+            .filterNot { it.id in activeDismissed }
+            .take(3)
+
+        FinanceDebugLogger.logCalc(
+            "assistant.compute",
+            linkedMapOf(
+                "txCount" to txs.size,
+                "budgetCount" to budgets.size,
+                "ruleCount" to rules.size,
+                "goalCount" to goals.size,
+                "worth" to worth,
+                "inc30" to inc30,
+                "exp30" to exp30,
+                "flow30" to flow30,
+                "incMonth" to incM,
+                "expMonth" to expM,
+                "flowMonth" to flowM,
+                "salaryPredAmount" to (predictedSalary?.amount ?: 0L),
+                "salaryPredDate" to predictedSalary?.nextDate,
+                "horizon" to horizon,
+                "conservatism" to "%.2f".format(java.util.Locale.US, conservatism),
+                "projected30" to p30,
+                "projected6m" to p180,
+                "projected1y" to p365,
+                "projected5yHyp" to p5yHyp,
+                "projectedLow90" to low90,
+                "projectionBlocked" to projectionBlocked,
+                "projectionMissingCount" to projectionSetup.missingIncomeRuleIds.size,
+                "runwayFromForecast" to runwayFromForecast,
+                "analyticalRunway" to analyticalRunway,
+                "runwayDays" to runwayDays,
+                "runwayCapped" to isRunwayCapped,
+                "payday" to safePayday,
+                "nextPaydayDate" to nextPaydayDate,
+                "daysUntilPayday" to daysUntilPayday,
+                "recurringUntilPayday" to recurringUntilPayday,
+                "overshoot" to overshoot,
+                "buffer" to buffer,
+                "rawDailyLimit" to rawDailyLimit,
+                "todayExpense" to todayExp,
+                "dailyDisposable" to dailyDisp,
+                "monthlyMargin" to margin,
+                "healthScore" to health.value,
+                "liquidityRatio" to "%.4f".format(java.util.Locale.US, liqRatio),
+                "burnRateDaily" to (exp30 / 30L),
+                "insightCount" to computedInsights.size
+            )
+        )
+        FinanceDebugLogger.logForecastPoints(
+            scope = "assistant.forecastH",
+            points = forecast?.points ?: emptyList(),
+            lowestPointDate = forecast?.lowestPointDate,
+            isNegative = forecast?.isNegativeProjected ?: false,
+            divergencePercent = forecast?.divergencePercent ?: 0.0
+        )
+
         AssistantUiState(
-            selectedMode = mode,
-            insights = (generateInsightsUseCase.invokeSync(txs, catMap, InsightConfig()) + aiIn).filterNot { it.id in dismissed }.take(3),
+            insights = computedInsights,
+            anchors = computedAnchors,
             spendingDistribution = spendingDist,
             dailySpendingTrend = dailyTrend,
-            savingsMomentum = mom,
-            simulationResult = sim,
             currentNetWorth = worth,
             projectedNetWorth30d = p30,
+            projectedNetWorth6m = p180,
             projectedLowestPoint90d = low90,
             netWorthTrend = trendPoints.toList(),
-            monthlyDisposableIncome = disp,
-            dailyDisposableIncome = disp / 30L,
+            monthlyDisposableIncome = margin,
+            dailyDisposableIncome = dailyDisp,
             treasuryMargin = margin,
             netFlowMonth = flowM,
             isNetFlowMonthSafe = isSafe,
             savingsRate30d = if (inc30 > 0L) flow30.toDouble() / inc30.toDouble() else 0.0,
+            avgSavingsRate = run { val tx90 = txs.filter { it.occurredAt >= ninetyDaysAgo }; val inc90 = tx90.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }; val flow90 = tx90.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }; if (inc90 > 0L) flow90.toDouble() / inc90.toDouble() else 0.0 },
             burnRateMonthly = exp30,
-            cashRunwayDays = if (exp30 > 0L) (worth.toDouble() / (exp30.toDouble() / 30)).toInt().coerceIn(0, 365) else 365,
+            burnRateDaily = exp30 / 30L,
+            cashRunwayDays = cashRunwayDays,
+            isRunwayCapped = isRunwayCapped,
             stabilityScore = health.value,
+            liquidityRatio = liqRatio,
+            diversificationScore = divScore,
+            projection1y = p365,
+            projection5yHypothetical = p5yHyp,
+            projectionSetupBlocked = projectionBlocked,
+            projectionSetupMissingCount = projectionSetup.missingIncomeRuleIds.size,
             healthScore = health,
-            goals = goals.map { g ->
-                val effectiveGoal = g.copy(currentAmount = worth, isCompleted = worth >= g.targetAmount)
-                if (effectiveGoal.isCompleted) {
-                    GoalWithEta(effectiveGoal, 0.0, "Fortune validée ✨", false)
-                } else {
-                    val goalSim = sim?.goalResults?.find { it.goalId == g.id }
-                    val dateLabel = goalSim?.estimatedDateLabel ?: "Calcul en cours..."
-                    val deadlineDate = g.deadline?.let { dl ->
-                        Instant.ofEpochMilli(dl).atZone(zoneId).toLocalDate()
-                    }
-                    val deadlineLabel = deadlineDate?.let { dl ->
-                        if (dl.isBefore(now)) {
-                            "⚠ Échéance dépassée le ${dl.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))}"
-                        } else {
-                            "Échéance: ${dl.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))}"
-                        }
-                    } ?: ""
-                    val actionableLine = goalSim?.let { gs ->
-                        if (gs.monthlySavingsDelta > 0L) {
-                            "⚠ Trajectoire insuffisante. Augmentez votre épargne de ${gs.monthlySavingsDelta.formatFcfa()}/mois pour tenir l'échéance."
-                        } else if (gs.confidenceScore > 0.7f && deadlineDate != null && !deadlineDate.isBefore(now)) {
-                            "Trajectoire optimale maintenue."
-                        } else null
-                    } ?: ""
-                    val isDelayed = if (g.deadline != null) {
-                        val dl = deadlineDate!!
-                        dl.isBefore(now) ||
-                            (parseSimulatedDate(goalSim?.estimatedDateLabel ?: "")?.isAfter(dl) ?: false) ||
-                            ((goalSim?.confidenceScore ?: 0f) < 0.7f)
-                    } else {
-                        (goalSim?.confidenceScore ?: 0f) < 0.5f
-                    }
-                    GoalWithEta(effectiveGoal, null, listOf(dateLabel, deadlineLabel, actionableLine).filter { it.isNotBlank() }.joinToString("\n"), isDelayed)
-                }
-            },
+            goals = goalsWithEta,
+            pathways = pathwayResults,
+            isLoading = false
+        )
+    }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.Lazily, 1)
+
+    // 2. Final UI Flow (Instant Tab Switching)
+    val uiState: StateFlow<AssistantUiState> = combine(
+        calculatedData,
+        _selectedMode,
+        _chatHistory,
+        _isProcessing
+    ) { data, mode, chat, proc ->
+        data.copy(
+            selectedMode = mode,
             chatHistory = chat,
             isProcessing = proc
         )
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AssistantUiState())
+    }.stateIn(viewModelScope, SharingStarted.Lazily, AssistantUiState(isLoading = true))
 
     fun onModeSelected(m: AssistantMode) { _selectedMode.value = m }
     fun onAnchorClicked(a: InsightAnchor) {
@@ -297,44 +449,13 @@ class AssistantViewModel @Inject constructor(
         }
     }
 
-    private fun parseSimulatedDate(label: String): java.time.LocalDate? {
-        val months = mapOf(
-            "janvier" to 1, "février" to 2, "mars" to 3, "avril" to 4,
-            "mai" to 5, "juin" to 6, "juillet" to 7, "août" to 8,
-            "septembre" to 9, "octobre" to 10, "novembre" to 11, "décembre" to 12
-        )
-        val parts = label.lowercase().trim().split(" ")
-        if (parts.size < 2) return null
-        val month = months[parts[0]] ?: return null
-        val year = parts[1].toIntOrNull() ?: return null
-        return java.time.LocalDate.of(year, month, 1)
-    }
-
     private fun buildFinancialContext(s: AssistantUiState): String = buildString {
         appendLine("PATRIMOINE NET: ${s.currentNetWorth.formatFcfa()}")
-        appendLine("SCORE SANTÉ: ${s.healthScore?.value ?: s.stabilityScore}/100 (tendance: ${s.healthScore?.trend})")
-        appendLine("TAUX D'ÉPARGNE 30J: ${"%.1f".format(s.savingsRate30d * 100)}%")
-        appendLine("FLUX MENSUEL: ${s.netFlowMonth.formatFcfa()}")
-        appendLine("BRÛLURE MENSUELLE: ${s.burnRateMonthly.formatFcfa()}")
-        appendLine("RUNWAY: ${s.cashRunwayDays}j")
+        appendLine("SCORE SANTÉ: ${s.healthScore?.value ?: s.stabilityScore}/100")
         appendLine("MARGE TRÉSORERIE: ${s.treasuryMargin.formatFcfa()}")
         appendLine("DÉPENSABLE/JOUR: ${s.dailyDisposableIncome.formatFcfa()}")
         appendLine("PROJECTION 30J: ${s.projectedNetWorth30d.formatFcfa()}")
-        appendLine("POINT BAS 90J: ${s.projectedLowestPoint90d.formatFcfa()}")
-        if (s.spendingDistribution.isNotEmpty()) {
-            appendLine("TOP CATÉGORIES (30j):")
-            s.spendingDistribution.take(3).forEach { cat ->
-                appendLine("  - ${cat.categoryName}: ${cat.amount.formatFcfa()} (${"%.0f".format(cat.percentage * 100)}%)")
-            }
-        }
-        if (s.insights.isNotEmpty()) {
-            appendLine("ALERTES ACTIVES:")
-            s.insights.forEach { ins -> appendLine("  - [${ins.urgency}] ${ins.title}: ${ins.action}") }
-        }
-        if (s.goals.isNotEmpty()) {
-            appendLine("OBJECTIFS PATRIMOINE:")
-            s.goals.forEach { g -> appendLine("  - ${g.goal.name}: cible ${g.goal.targetAmount.formatFcfa()}, statut \"${g.statusLabel}\"") }
-        }
+        if (s.insights.isNotEmpty()) s.insights.forEach { ins -> appendLine("- ${ins.title}: ${ins.action}") }
     }
 
     fun onApplyInsight(i: Insight) {
@@ -351,7 +472,6 @@ class AssistantViewModel @Inject constructor(
     fun actionLabelFor(i: Insight): String = when {
         i.reasonCode == "NEW_RECURRING_CHARGE_PATTERN" -> "Gérer abonnements"
         i.reasonCode == "SAVINGS_RATE_BELOW_TARGET" || i.reasonCode == "DISCRETIONARY_GROWTH_OVER_INCOME" -> "Voir budgets"
-        i.kind == "positive" -> "Voir transactions"
         else -> "Voir transactions"
     }
 }

@@ -298,10 +298,6 @@ class GenerateInsightsUseCase @Inject constructor(
 
         val result = insights.sortedWith(compareByDescending<Insight> { when (it.urgency.lowercase()) { "critique" -> 4; "élevée" -> 3; "modérée" -> 2; "faible" -> 1; else -> 0 } }.thenByDescending { it.expectedImpact })
         
-        result.forEach { insight ->
-            Log.i("FinoraInsightDebug", "INSIGHT id=${insight.id} urgency=${insight.urgency} reason=${insight.reasonCode} title=${insight.title}")
-        }
-        
         return result
     }
 

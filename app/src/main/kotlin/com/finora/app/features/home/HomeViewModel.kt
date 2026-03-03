@@ -129,6 +129,7 @@ class HomeViewModel @Inject constructor(
 
         val runwayFromForecast = forecastResult.points.indexOfFirst { it.projectedBalance <= 0 }
         val exp30 = tx30.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
+        val liquidityRatio = if (exp30 > 0L) balance.toDouble() / exp30.toDouble() else 10.0
         val analyticalRunway = if (exp30 > 0L) (balance.toDouble() * 30.0 / exp30.toDouble()).toInt().coerceIn(0, 3650) else 3650
         val runwayDays = if (runwayFromForecast >= 0) runwayFromForecast else analyticalRunway
         val isRunwayCapped = runwayFromForecast < 0 && analyticalRunway >= 3650
@@ -172,15 +173,13 @@ class HomeViewModel @Inject constructor(
             }
 
         val buffer = (balance - overshoot - recurringUntilPayday).coerceAtLeast(0L)
-        val dailyNeed = (exp30 / 30L).coerceAtLeast(1L).toDouble()
-        val habitLimit = (dailyNeed * 1.2).toLong().coerceAtLeast(1L)
-        val mathLimit = if (daysUntilPayday > 0) (buffer.toDouble() / daysUntilPayday.toDouble()).toLong() else 0L
-        val rawDailyLimit = if (buffer > 0) minOf(habitLimit, mathLimit).coerceAtLeast(0L) else 0L
+        val rawDailyLimit = if (daysUntilPayday > 0) {
+            (buffer.toDouble() / daysUntilPayday.toDouble()).toLong().coerceAtLeast(0L)
+        } else 0L
         val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val todayExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }.sumOf { it.amountPositive }
         val safeToSpendToday = (rawDailyLimit - todayExpense).coerceAtLeast(0L)
-        // safeToSpend = total discretionary buffer over the remaining period (surplus after pace)
-        val safeToSpend = (buffer - (rawDailyLimit * daysUntilPayday)).coerceAtLeast(0L)
+        val safeToSpend = buffer
 
         val weekStartMs = today.minusDays(today.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val weekTx = transactions.filter { it.occurredAt >= weekStartMs }
@@ -211,6 +210,7 @@ class HomeViewModel @Inject constructor(
             budgetStatuses = budgetStatuses,
             runwayDays = runwayDays.toDouble(),
             currentBalance = balance,
+            liquidityRatio = liquidityRatio,
             previousScore = meta.previousScore
         )
 
@@ -226,6 +226,48 @@ class HomeViewModel @Inject constructor(
         }
         var currentW = balance
         for (i in 29 downTo 0) { trendPoints[i] = currentW; currentW -= dailyNet[i] }
+
+        FinanceDebugLogger.logCalc(
+            "home.compute",
+            linkedMapOf(
+                "txCount" to transactions.size,
+                "budgetCount" to budgets.size,
+                "ruleCount" to recurringRules.size,
+                "goalCount" to goals.size,
+                "balance" to balance,
+                "incMonth" to incM,
+                "expMonth" to expM,
+                "flowMonth" to flowM,
+                "flow30" to flow30,
+                "salaryPredAmount" to (salaryPrediction?.amount ?: 0L),
+                "salaryPredDate" to salaryPrediction?.nextDate,
+                "payday" to payday,
+                "nextPaydayDate" to nextPaydayDate,
+                "daysUntilPayday" to daysUntilPayday,
+                "recurringUntilPayday" to recurringUntilPayday,
+                "overshoot" to overshoot,
+                "buffer" to buffer,
+                "rawDailyLimit" to rawDailyLimit,
+                "todayExpense" to todayExpense,
+                "safeToSpendToday" to safeToSpendToday,
+                "safeToSpendPeriod" to safeToSpend,
+                "runwayFromForecast" to runwayFromForecast,
+                "analyticalRunway" to analyticalRunway,
+                "runwayDays" to runwayDays,
+                "runwayCapped" to isRunwayCapped,
+                "liquidityRatio" to "%.4f".format(java.util.Locale.US, liquidityRatio),
+                "forecastLow90" to low90,
+                "healthScore" to adjustedHealthScore.value,
+                "pendingWave" to meta.pendingWaveCount
+            )
+        )
+        FinanceDebugLogger.logForecastPoints(
+            scope = "home.forecast365",
+            points = forecastResult.points,
+            lowestPointDate = forecastResult.lowestPointDate,
+            isNegative = forecastResult.isNegativeProjected,
+            divergencePercent = forecastResult.divergencePercent
+        )
 
         HomeUiState(
             balance = balance,

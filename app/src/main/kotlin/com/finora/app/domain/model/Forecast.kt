@@ -19,5 +19,14 @@ data class ForecastResult(
     val lowestPointDate: LocalDate?,
     val isNegativeProjected: Boolean,
     val divergenceDetected: Boolean,
-    val divergencePercent: Double
+    val divergencePercent: Double,
+    val suggestions: List<ActionableSuggestion> = emptyList()
+)
+
+data class ActionableSuggestion(
+    val title: String,
+    val ruleLabel: String,
+    val amount: Long,
+    val targetDate: LocalDate,
+    val impactDays: Int
 )

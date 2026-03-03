@@ -35,7 +35,7 @@ import com.finora.app.domain.model.WaveSuggestion
         WaveSuggestion::class,
         HealthScoreHistory::class
     ],
-    version = 10,
+    version = 12,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -351,6 +351,22 @@ abstract class FinoraDatabase : RoomDatabase() {
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL("ALTER TABLE goals ADD COLUMN kind TEXT NOT NULL DEFAULT 'SAVINGS'")
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE goals ADD COLUMN streakCount INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE goals ADD COLUMN lastContributionMonth INTEGER")
+                database.execSQL("ALTER TABLE goals ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE recurring_rules ADD COLUMN echeanceDate INTEGER")
+                database.execSQL("ALTER TABLE recurring_rules ADD COLUMN hypothesisAnnualGrowthRatePct REAL")
+                database.execSQL("ALTER TABLE recurring_rules ADD COLUMN promotionEventsJson TEXT")
             }
         }
     }

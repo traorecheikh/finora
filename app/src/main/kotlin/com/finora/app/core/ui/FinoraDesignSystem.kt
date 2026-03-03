@@ -24,6 +24,79 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.finora.app.ui.theme.FinoraBlue
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.finora.app.ui.theme.FinoraGreen
+import com.finora.app.ui.theme.FinoraOrange
+
+/**
+ * A dual-axis progress ring for Pathways.
+ * Outer ring = Financial progress (balance vs target)
+ * Inner ring = Time progress (time elapsed vs deadline)
+ */
+@Composable
+fun FinoraDualRing(
+    progress: Float,
+    timeProgress: Float?,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 80.dp,
+    strokeWidth: androidx.compose.ui.unit.Dp = 8.dp,
+    progressColor: Color = FinoraBlue,
+    timeColor: Color = FinoraOrange
+) {
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = strokeWidth.toPx()
+            val innerStrokePx = (strokeWidth / 2f).toPx()
+            
+            // Outer Ring Background
+            drawArc(
+                color = progressColor.copy(alpha = 0.1f),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = strokePx, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            )
+            
+            // Outer Ring Progress
+            drawArc(
+                color = progressColor,
+                startAngle = -90f,
+                sweepAngle = progress * 360f,
+                useCenter = false,
+                style = Stroke(width = strokePx, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            )
+            
+            // Inner Ring (Time)
+            if (timeProgress != null) {
+                val padding = strokePx + 4.dp.toPx()
+                val innerSize = this.size.width - (padding * 2)
+                
+                // Inner Background
+                drawArc(
+                    color = timeColor.copy(alpha = 0.1f),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(padding, padding),
+                    size = androidx.compose.ui.geometry.Size(innerSize, innerSize),
+                    style = Stroke(width = innerStrokePx, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                )
+                
+                // Inner Progress
+                drawArc(
+                    color = timeColor,
+                    startAngle = -90f,
+                    sweepAngle = timeProgress * 360f,
+                    useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(padding, padding),
+                    size = androidx.compose.ui.geometry.Size(innerSize, innerSize),
+                    style = Stroke(width = innerStrokePx, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                )
+            }
+        }
+    }
+}
+
 /**
  * A modern, soft input field that replaces the standard Material OutlinedTextField.
  * Features:

@@ -13,4 +13,5 @@ class CategoryRepositoryImpl @Inject constructor(
     override suspend fun getCategoryById(id: Long): Category? = dao.getCategoryById(id)
     override suspend fun insertCategory(category: Category): Long = dao.insertCategory(category)
     override suspend fun deleteCategory(category: Category) = dao.deleteCategory(category)
+    override suspend fun deleteAll() = dao.deleteAllCategories()
 }

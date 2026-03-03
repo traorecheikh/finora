@@ -135,8 +135,8 @@ fun InsightsScreen(
                 )
                 TrendCard(
                     title = "Épargne",
-                    value = "${"%.1f".format(state.savingsRate30d)}%",
-                    subtitle = "Moy. historique: ${"%.1f".format(state.avgSavingsRate)}%",
+                    value = "${"%.1f".format(state.savingsRate30d * 100)}%",
+                    subtitle = "Moy. historique: ${"%.1f".format(state.avgSavingsRate * 100)}%",
                     color = if (state.savingsRate30d >= state.avgSavingsRate) FinoraGreen else FinoraOrange,
                     modifier = Modifier.weight(1f)
                 )
