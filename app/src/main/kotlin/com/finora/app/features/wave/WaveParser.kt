@@ -27,7 +27,7 @@ object WaveParser {
     )
 
     private val MERCHANT_PAYMENT_ALT = Regex(
-        """Vous\s+avez\s+pay[ée]\s+${AMT}\s+[aà]\s+(.+?)(?=\s+(?:le\s+\d{1,2}|Frais:|Nouveau\s+solde:|$))(?:\s+le\s+\d{1,2}.*?(?=\s+(?:Frais:|Nouveau\s+solde:|$)))?\s*(?:Frais:\s*${AMT}\s*)?(?:Nouveau\s+solde:\s*${AMT})?(?:\.)?""",
+        """Vous\s+avez\s+pay[ée]\s+${AMT}\s+[aà]\s+(.+?)(?=\s+(?:le\s+\d{1,2}(?:/|\s+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre))|Frais:|Nouveau\s+solde:|$))(?:\s+le\s+\d{1,2}(?:/|\s+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)).*?(?=\s+(?:Frais:|Nouveau\s+solde:|$)))?\s*(?:Frais:\s*${AMT}\s*)?(?:Nouveau\s+solde:\s*${AMT})?(?:\.)?""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 

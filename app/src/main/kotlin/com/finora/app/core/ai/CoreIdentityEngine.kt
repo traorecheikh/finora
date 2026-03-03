@@ -1,7 +1,6 @@
 package com.finora.app.core.ai
 
 import android.content.Context
-import android.util.Log
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
@@ -35,28 +34,32 @@ class CoreIdentityEngine @Inject constructor(
         val transactions = transactionRepository.getAllTransactions().first()
         val allRules = recurringRuleRepository.getAllRecurringRules().first().filter { it.isActive }
         val incomeRules = allRules.filter { it.type == TransactionType.INCOME }
-        val expenses = transactions.filter { it.type == TransactionType.EXPENSE }
-        
-        val totalMonthlyIncome = incomeRules.sumOf { it.amountPositive }.toDouble().coerceAtLeast(1.0)
+        val expenses = transactions.filter { it.type == TransactionType.EXPENSE && it.source != "initial" }
 
-        // Pre-calculate Smart Burn Rate
-        val historyStart = transactions.minOfOrNull { it.occurredAt } ?: System.currentTimeMillis()
+        // Bug #39 fix: supplement recurring income rules with actual transaction income for users who track income manually
+        val ruleMonthlyIncome = incomeRules.sumOf { it.amountPositive }.toDouble()
+        val txIncomeMonthly = run {
+            val thirtyDaysAgoMs = System.currentTimeMillis() - 30L * 24 * 3600 * 1000L
+            transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }.toDouble()
+        }
+        val totalMonthlyIncome = maxOf(ruleMonthlyIncome, txIncomeMonthly).coerceAtLeast(1.0)
+
+        // Pre-calculate Smart Burn Rate (Bug #40 fix: expenses excludes source="initial")
+        val historyStart = expenses.minOfOrNull { it.occurredAt } ?: System.currentTimeMillis()
         val daysInApp = ((System.currentTimeMillis() - historyStart) / (24 * 3600 * 1000L)).coerceAtLeast(1)
         val actualDailyAvg = expenses.sumOf { it.amountPositive }.toDouble() / daysInApp.toDouble()
-        val priorDailyAvg = (totalMonthlyIncome * 0.35) / 30.0
+        val priorDailyAvg = (totalMonthlyIncome * 0.3) / 30.0
         val weight = (daysInApp.toDouble() / 15.0).coerceIn(0.1, 1.0)
         val smartDailySpend = (actualDailyAvg * weight) + (priorDailyAvg * (1.0 - weight))
 
         val now = LocalDate.now()
         val maxDeadlineDays = goals.mapNotNull { g -> 
             g.deadline?.let { dl -> java.time.temporal.ChronoUnit.DAYS.between(now, Instant.ofEpochMilli(dl).atZone(ZoneId.systemDefault()).toLocalDate()) }
-        }.maxOrNull()?.toInt()?.coerceIn(365, 1825) ?: 365
+        }.maxOrNull()?.toInt()?.coerceIn(365, 3650) ?: 365
 
         val totalSimulations = 100_000
         val batchSize = 10_000
         val numBatches = totalSimulations / batchSize
-
-        val startTime = System.currentTimeMillis()
 
         // 1. Parallelize runs across batches
         val batchResults = (1..numBatches).map {
@@ -76,9 +79,9 @@ class CoreIdentityEngine @Inject constructor(
 
             val goalFormatted = formatGoalAmount(goal.targetAmount)
             val monthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.FRENCH)
-            val dateLabel = estimatedDate?.let { 
+            val dateLabel = estimatedDate?.let {
                 "Atteint vers ${it.format(monthFormatter)} ($goalFormatted)"
-            } ?: "Objectif $goalFormatted distant (> ${maxDeadlineDays / 365} ans)"
+            } ?: "Pathway $goalFormatted hors horizon ${maxDeadlineDays / 365} ans — augmentez votre épargne mensuelle."
 
             // Trajectory Correction logic
             var delta = 0L
@@ -100,12 +103,10 @@ class CoreIdentityEngine @Inject constructor(
                 goalId = goal.id,
                 confidenceScore = confidence,
                 estimatedDateLabel = dateLabel,
-                monthlySavingsDelta = delta
+                monthlySavingsDelta = delta,
+                estimatedDate = estimatedDate
             )
         }
-
-        val endTime = System.currentTimeMillis()
-        Log.i("FinoraDeepDebug", "PERF: 100k multi-goal simulations completed in ${endTime - startTime}ms")
 
         SimulationResult(
             overallRecommendation = if (goalResults.all { it.confidenceScore > 0.8 }) "Trajectoire d'élite confirmée." else "Ajustements stratégiques recommandés.",
@@ -141,24 +142,29 @@ class CoreIdentityEngine @Inject constructor(
             }
         }
 
+        val sortedGoals = goals.sortedBy { it.targetAmount }
         repeat(size) {
             var simBal = startBalance.toDouble()
             val reachedGoals = mutableSetOf<Long>()
             
             for (day in 1..horizonDays) {
                 simBal += incomeByDay[day].toDouble()
-                val noise = (random.nextFloat() - 0.5) * 0.4 // Slightly more variance for long term
+                val noise = when {
+                    random.nextFloat() < 0.05f -> random.nextFloat() * 2.0f  // bug4: rare emergency spike
+                    random.nextBoolean() -> random.nextFloat() * 0.5f
+                    else -> -random.nextFloat() * 0.1f
+                }
                 simBal -= (dailySpend * (1.0 + noise)).coerceAtLeast(0.0)
 
                 if (simBal <= 0) break
 
-                // Check all goals concurrently
-                goals.forEach { goal ->
+                sortedGoals.forEach { goal ->
                     if (!reachedGoals.contains(goal.id) && simBal >= goal.targetAmount) {
                         successCounts[goal.id] = (successCounts[goal.id] ?: 0) + 1
                         val days = reachDaysMap.getOrPut(goal.id) { mutableListOf() }
                         days.add(day)
                         reachedGoals.add(goal.id)
+                        simBal -= goal.targetAmount
                     }
                 }
                 
@@ -187,12 +193,10 @@ class CoreIdentityEngine @Inject constructor(
         val totalMonthlyIncome = incomeRules.sumOf { it.amountPositive }.toDouble().coerceAtLeast(1.0)
         val dailySafeSpend = (totalMonthlyIncome * 0.4) / 30.0
 
-        val recentExpenses = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= System.currentTimeMillis() - (7L * 24 * 3600 * 1000) }
-        val recentDailyAvg = recentExpenses.sumOf { it.amountPositive }.toDouble() / 7.0
+        val recentExpenses = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= System.currentTimeMillis() - (60L * 24 * 3600 * 1000) }
+        val recentDailyAvg = recentExpenses.sumOf { it.amountPositive }.toDouble() / 60.0
 
-        val result = (dailySafeSpend / recentDailyAvg.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
-        Log.i("FinoraDeepDebug", "MOMENTUM: safe=$dailySafeSpend, recent=$recentDailyAvg, result=$result")
-        result
+        (dailySafeSpend / recentDailyAvg.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
     }
 }
 
@@ -200,7 +204,8 @@ data class GoalSimulationResult(
     val goalId: Long,
     val confidenceScore: Float,
     val estimatedDateLabel: String,
-    val monthlySavingsDelta: Long = 0L
+    val monthlySavingsDelta: Long = 0L,
+    val estimatedDate: LocalDate? = null
 )
 
 data class SimulationResult(

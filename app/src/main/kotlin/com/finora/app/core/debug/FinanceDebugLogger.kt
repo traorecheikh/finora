@@ -1,12 +1,15 @@
 package com.finora.app.core.debug
 
 import android.util.Log
+import com.finora.app.domain.model.ForecastPoint
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -14,6 +17,7 @@ object FinanceDebugLogger {
     private const val TAG_HOME = "FinoraHomeDebug"
     private const val TAG_ASSISTANT = "FinoraAssistantDebug"
     private const val TAG_RAW = "FinoraFinanceDebug"
+    private const val TAG_CALC = "FinoraCalcDebug"
     private val dateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
 
     @Volatile
@@ -21,6 +25,8 @@ object FinanceDebugLogger {
 
     @Volatile
     private var lastAssistantSignature: String = ""
+
+    private val lastScopeSignatures = ConcurrentHashMap<String, String>()
 
     fun logHomeSnapshot(
         recurringRules: List<RecurringRule>,
@@ -245,5 +251,52 @@ object FinanceDebugLogger {
         }.joinToString(" ").lowercase(Locale.US)
 
         return salaryKeywords.any { keyword -> fields.contains(keyword) }
+    }
+
+    fun logCalc(
+        scope: String,
+        values: Map<String, Any?>,
+        force: Boolean = false
+    ) {
+        val signature = values.entries.joinToString("|") { "${it.key}=${it.value}" }
+        if (!force && lastScopeSignatures[scope] == signature) return
+        lastScopeSignatures[scope] = signature
+        val payload = values.entries.joinToString(" ") { "${it.key}=${it.value}" }
+        Log.i(TAG_CALC, "$scope $payload")
+    }
+
+    fun logForecastPoints(
+        scope: String,
+        points: List<ForecastPoint>,
+        lowestPointDate: LocalDate?,
+        isNegative: Boolean,
+        divergencePercent: Double
+    ) {
+        if (points.isEmpty()) {
+            logCalc("$scope.points", mapOf("count" to 0))
+            return
+        }
+        val checkpoints = listOf(0, 1, 2, 7, 14, 30, 60, 90, points.lastIndex)
+            .distinct()
+            .filter { it in points.indices }
+            .associate { idx ->
+                "d$idx" to points[idx].projectedBalance
+            }
+        val lowest = points.minByOrNull { it.projectedBalance }
+        logCalc(
+            "$scope.points",
+            linkedMapOf(
+                "count" to points.size,
+                "start" to points.first().projectedBalance,
+                "end" to points.last().projectedBalance,
+                "min" to (lowest?.projectedBalance ?: 0L),
+                "minDate" to (lowestPointDate ?: lowest?.date),
+                "negative" to isNegative,
+                "divergencePct" to "%.2f".format(Locale.US, divergencePercent),
+                "confidenceStart" to points.first().confidence,
+                "confidenceEnd" to points.last().confidence,
+                "checkpoints" to checkpoints
+            )
+        )
     }
 }

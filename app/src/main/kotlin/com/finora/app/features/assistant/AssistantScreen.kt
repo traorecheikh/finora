@@ -33,6 +33,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.activity.compose.BackHandler
 import com.finora.app.core.ai.SimulationResult
 import com.finora.app.core.ui.FinoraMarkdownParser
+import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraTextField
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.domain.usecase.insight.Insight
@@ -113,45 +114,56 @@ fun AssistantScreen(
         }
     ) { paddingValues ->
         Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
-            AnimatedContent(
-                targetState = if (isChatFocused) "CHAT" else state.selectedMode.name,
-                transitionSpec = {
-                    (fadeIn() + scaleIn(initialScale = 0.95f)).togetherWith(fadeOut() + scaleOut(targetScale = 0.95f))
-                },
-                label = "ModeExpansion",
-                modifier = Modifier.fillMaxSize()
-            ) { targetMode ->
-                when (targetMode) {
-                    "CHAT" -> {
-                        Box(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
-                            LazyColumn(
-                                state = chatListState,
-                                modifier = Modifier.fillMaxSize().padding(bottom = 88.dp),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                items(state.chatHistory, key = { it.timestamp }) { ChatBubble(it) }
-                                if (state.isProcessing) item { CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp) }
+            if (state.isLoading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = FinoraBlue, modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Text("Analyse en cours...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else {
+                AnimatedContent(
+                    targetState = if (isChatFocused) "CHAT" else state.selectedMode.name,
+                    transitionSpec = {
+                        (fadeIn(animationSpec = tween(300)) + scaleIn(initialScale = 0.98f)).togetherWith(fadeOut(animationSpec = tween(200)) + scaleOut(targetScale = 0.98f))
+                    },
+                    label = "ModeExpansion",
+                    modifier = Modifier.fillMaxSize()
+                ) { targetMode ->
+                    when (targetMode) {
+                        "CHAT" -> {
+                            Box(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+                                LazyColumn(
+                                    state = chatListState,
+                                    modifier = Modifier.fillMaxSize().padding(bottom = 88.dp),
+                                    contentPadding = PaddingValues(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    items(state.chatHistory, key = { it.timestamp }) { ChatBubble(it) }
+                                    if (state.isProcessing) item { CircularProgressIndicator(Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp) }
+                                }
                             }
                         }
-                    }
-                    AssistantMode.ANALYSE.name -> {
-                        AnalyseModeContent(
-                            state = state,
-                            onChatOpen = { isChatFocused = true },
-                            onApplyInsight = { viewModel.onApplyInsight(it) },
-                            onDismissInsight = { viewModel.onDismissInsight(it) },
-                            actionLabelFor = { viewModel.actionLabelFor(it) }
-                        )
-                    }
-                    AssistantMode.PATRIMOINE.name -> {
-                        PatrimoineModeContent(
-                            state = state,
-                            onAnchorClickAction = { 
-                                viewModel.onAnchorClicked(it)
-                                isChatFocused = true
-                            }
-                        )
+                        AssistantMode.ANALYSE.name -> {
+                            AnalyseModeContent(
+                                state = state,
+                                onChatOpen = { isChatFocused = true },
+                                onApplyInsight = { viewModel.onApplyInsight(it) },
+                                onDismissInsight = { viewModel.onDismissInsight(it) },
+                                actionLabelFor = { viewModel.actionLabelFor(it) }
+                            )
+                        }
+                        AssistantMode.PATRIMOINE.name -> {
+                            PatrimoineModeContent(
+                                state = state,
+                                onConfigureIncomeRules = onNavigateToRecurringRules,
+                                onAnchorClickAction = { 
+                                    viewModel.onAnchorClicked(it)
+                                    isChatFocused = true
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -223,21 +235,28 @@ fun AnalyseModeContent(
             value = state.dailyDisposableIncome.formatFcfa(),
             subtitle = "Budget quotidien sécurisé",
             color = if (state.dailyDisposableIncome >= 0L) FinoraGreen else FinoraRed,
-            explainer = "Ce que tu peux dépenser chaque jour sans compromettre ta trésorerie ni tes buffers."
+            explainer = "Limite quotidienne suggérée pour rester dans vos habitudes de consommation tout en tendant sereinement vers la fin du mois."
+        ),
+        AssistantMetricCardData(
+            title = "Burn rate / jour",
+            value = state.burnRateDaily.formatFcfa(),
+            subtitle = "Dépense moyenne (30j)",
+            color = if (state.burnRateDaily > state.dailyDisposableIncome && state.dailyDisposableIncome > 0L) FinoraOrange else FinoraBlue,
+            explainer = "Moyenne de vos dépenses quotidiennes sur les 30 derniers jours. Sert à estimer votre rythme de consommation actuel."
         ),
         AssistantMetricCardData(
             title = "Performance mensuelle",
             value = state.netFlowMonth.formatFcfa(),
             subtitle = if (state.netFlowMonth < 0 && state.isNetFlowMonthSafe) "Consommation choisie" else "Flux net",
             color = if (state.netFlowMonth >= 0L) FinoraGreen else if (state.isNetFlowMonthSafe) FinoraBlue else FinoraRed,
-            explainer = "Différence entre vos revenus et dépenses réelles sur le mois."
+            explainer = "Différence entre vos revenus et dépenses réelles sur le mois en cours."
         ),
         AssistantMetricCardData(
             title = "Marge de manoeuvre",
             value = state.treasuryMargin.formatFcfa(),
             subtitle = "Liquidité mobilisable",
             color = FinoraBlue,
-            explainer = "Capacité à absorber un imprévu ou un investissement sans compromettre vos objectifs."
+            explainer = "Capacité à absorber un imprévu. Calculée en soustrayant votre niveau habituel de dépenses mensuelles de votre solde actuel, déduction faite des dépassements de budgets."
         )
     )
 
@@ -364,16 +383,12 @@ fun NeuralSimulationSection(result: SimulationResult) {
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A))
     ) {
-        Column(Modifier.padding(20.dp)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Timeline, null, tint = FinoraBlue, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(12.dp))
                 Text("STRATÈGE DE VIE (ALGORITHMIQUE)", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp), color = Color.White.copy(alpha = 0.6f))
             }
-            Spacer(Modifier.height(16.dp))
-            
-            val primaryGoal = result.goalResults.firstOrNull()
-
             Text(
                 text = result.overallRecommendation,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
@@ -384,21 +399,34 @@ fun NeuralSimulationSection(result: SimulationResult) {
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.6f)
             )
-            Spacer(Modifier.height(20.dp))
-
-            if (primaryGoal != null) {
-                Text(
-                    text = primaryGoal.estimatedDateLabel,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = Color.White
-                )
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { primaryGoal.confidenceScore },
-                    modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)),
-                    color = if (primaryGoal.confidenceScore > 0.7f) FinoraGreen else FinoraOrange,
-                    trackColor = Color.White.copy(alpha = 0.1f)
-                )
+            result.goalResults.forEach { goalResult ->
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = goalResult.estimatedDateLabel,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                    LinearProgressIndicator(
+                        progress = { goalResult.confidenceScore },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = if (goalResult.confidenceScore > 0.7f) FinoraGreen else FinoraOrange,
+                        trackColor = Color.White.copy(alpha = 0.1f)
+                    )
+                    if (goalResult.monthlySavingsDelta > 0L) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Warning, null, tint = FinoraOrange, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "Épargnez ${goalResult.monthlySavingsDelta.formatFcfa()} de plus/mois pour atteindre cet objectif à temps.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FinoraOrange
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -488,6 +516,41 @@ fun CategoryDonutChart(distribution: List<CategorySpend>) {
 }
 
 @Composable
+fun ResilienceScoreCard(state: AssistantUiState) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Column {
+                    Text("SCORE DE RÉSILIENCE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${state.stabilityScore}/100", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black), color = FinoraBlue)
+                }
+                Box(Modifier.size(48.dp).clip(CircleShape).background(FinoraBlue.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Security, null, tint = FinoraBlue)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            LinearProgressIndicator(
+                progress = { state.stabilityScore / 100f },
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+                color = FinoraBlue,
+                trackColor = FinoraBlue.copy(alpha = 0.1f)
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Ce score évalue ta capacité à survivre à un choc financier sans changer ton mode de vie.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 fun SectionTitle(text: String) {
     Text(
         text = text,
@@ -500,8 +563,11 @@ fun SectionTitle(text: String) {
 @Composable
 fun PatrimoineModeContent(
     state: AssistantUiState,
+    onConfigureIncomeRules: () -> Unit,
     onAnchorClickAction: (InsightAnchor) -> Unit
 ) {
+    var showLiquidityInfo by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
@@ -509,7 +575,7 @@ fun PatrimoineModeContent(
     ) {
         item {
             Card(
-                Modifier.fillMaxWidth().height(220.dp),
+                Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
@@ -517,21 +583,30 @@ fun PatrimoineModeContent(
                 Column(Modifier.padding(20.dp)) {
                     Text("VALEUR DE TON PATRIMOINE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(state.currentNetWorth.formatFcfa(), style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = if (state.currentNetWorth >= 0L) FinoraGreen else FinoraRed)
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Projection 30 jours", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            state.projectedNetWorth30d.formatFcfa(),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (state.projectedNetWorth30d >= state.currentNetWorth) FinoraGreen else FinoraRed
+                    Spacer(Modifier.height(16.dp))
+                    
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        WealthSmallMetric(
+                            label = "Liquidité",
+                            value = "${"%.1f".format(state.liquidityRatio)}x",
+                            desc = "Mois de dépenses",
+                            color = if (state.liquidityRatio > 3) FinoraGreen else FinoraOrange,
+                            modifier = Modifier.weight(1f),
+                            onClick = { showLiquidityInfo = true }
+                        )
+                        WealthSmallMetric(
+                            label = "Diversité",
+                            value = "${state.diversificationScore}%",
+                            desc = "Sante répartition",
+                            color = if (state.diversificationScore > 60) FinoraBlue else FinoraOrange,
+                            modifier = Modifier.weight(1f)
                         )
                     }
+                    
+                    Spacer(Modifier.height(24.dp))
+                    Text("TENDANCE 30 JOURS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(16.dp))
-                    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                    BoxWithConstraints(Modifier.fillMaxWidth().height(100.dp)) {
                         val width = maxWidth
                         val height = maxHeight
                         val max = state.netWorthTrend.maxOrNull() ?: 0L
@@ -540,16 +615,12 @@ fun PatrimoineModeContent(
 
                         NetWorthSparkline(points = state.netWorthTrend, animationProgress = 1f, modifier = Modifier.fillMaxSize())
                         
-                        // Dynamic "Detective" Bubbles
                         state.anchors.forEach { anchor ->
                             val x = (anchor.dayIndex.toFloat() / (state.netWorthTrend.size - 1).coerceAtLeast(1)) * width.value
                             val y = height.value - ((((state.netWorthTrend[anchor.dayIndex] - min).toDouble() / range).toFloat()) * height.value)
-                            
-                            val bubbleColor = if (anchor.type == AnchorType.PEAK) FinoraGreen else FinoraOrange
-                            
                             InsightBubble(
                                 text = anchor.label,
-                                color = bubbleColor,
+                                color = if (anchor.type == AnchorType.PEAK) FinoraGreen else FinoraOrange,
                                 onClick = { onAnchorClickAction(anchor) },
                                 modifier = Modifier.offset(x = (x - 40).dp, y = (y - 35).dp)
                             )
@@ -560,11 +631,58 @@ fun PatrimoineModeContent(
         }
 
         item {
-            Text("TES AMBITIONS PATRIMONIALES", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SectionTitle("PROJECTIONS ALGORITHMIQUES")
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (state.projectionSetupBlocked) {
+                        Text(
+                            "Projection bloquée: configure l'échéance de ${state.projectionSetupMissingCount} revenu(x) récurrent(s).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FinoraOrange
+                        )
+                        FinoraButton(
+                            onClick = onConfigureIncomeRules,
+                            text = "Configurer mes revenus"
+                        )
+                    } else {
+                        ProjectionRow("Dans 30 jours", state.projectedNetWorth30d, state.currentNetWorth)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        ProjectionRow("Dans 6 mois", state.projectedNetWorth6m, state.currentNetWorth, badge = "Réaliste")
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        ProjectionRow("Dans 1 an", state.projection1y, state.currentNetWorth, badge = "Réaliste")
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        ProjectionRow("Dans 5 ans", state.projection5yHypothetical, state.currentNetWorth, badge = "Hypothétique")
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionTitle("RÉSILIENCE FINANCIÈRE")
+            ResilienceScoreCard(state)
+        }
+
+        item {
+            SectionTitle("TES AMBITIONS PATRIMONIALES")
+        }
+
+        item {
+            PathwaysSection(state.pathways)
         }
 
         items(state.goals) { goalWithEta ->
-            GoalItem(goal = goalWithEta.goal, statusLabel = goalWithEta.statusLabel, isDelayed = goalWithEta.isDelayed, onDelete = {})
+            GoalItem(
+                goal = goalWithEta.goal, 
+                statusLabel = goalWithEta.statusLabel, 
+                isDelayed = goalWithEta.isDelayed, 
+                timeProgress = goalWithEta.timeProgress,
+                onDelete = {}
+            )
         }
 
         item {
@@ -577,7 +695,7 @@ fun PatrimoineModeContent(
                     Icon(Icons.Rounded.AutoAwesome, null, tint = FinoraBlue, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Ton parcours est unique. Finora apprend de chaque mouvement pour éclairer ta route.",
+                        "Ton parcours est unique. Finora apprend de chaque mouvement pour éclairer ta route vers l'indépendance.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -585,7 +703,133 @@ fun PatrimoineModeContent(
             }
         }
     }
+
+    if (showLiquidityInfo) {
+        AlertDialog(
+            onDismissRequest = { showLiquidityInfo = false },
+            confirmButton = {
+                TextButton(onClick = { showLiquidityInfo = false }) { Text("OK") }
+            },
+            title = { Text("Liquidité") },
+            text = {
+                Text(
+                    "La liquidité (x) représente le nombre de mois de dépenses que votre patrimoine actuel peut couvrir. " +
+                        "Exemple: 3.8x = environ 3,8 mois de dépenses. Cette métrique est maintenant incluse dans le score de santé financière."
+                )
+            }
+        )
+    }
 }
+
+@Composable
+fun PathwaysSection(pathways: List<Pathway>) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    androidx.compose.foundation.lazy.LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 8.dp)
+    ) {
+        items(pathways) { pathway ->
+            PathwayCard(pathway) {
+                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            }
+        }
+    }
+}
+
+@Composable
+fun PathwayCard(pathway: Pathway, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .width(160.dp)
+            .clickable { onClick() },
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(FinoraBlue.copy(alpha = 0.1f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(pathway.icon, null, tint = FinoraBlue, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(pathway.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(pathway.target.formatFcfa(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            
+            val result = pathway.result
+            if (result != null) {
+                val color = if (result.confidenceScore > 0.7f) FinoraGreen else if (result.confidenceScore > 0.4f) FinoraOrange else FinoraRed
+                Text(
+                    text = if (result.confidenceScore > 0.7f) "Plutôt réaliste" else if (result.confidenceScore > 0.4f) "Possible avec effort" else "Horizon lointain",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = color
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WealthSmallMetric(
+    label: String,
+    value: String,
+    desc: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val baseModifier = modifier
+        .clip(RoundedCornerShape(16.dp))
+        .background(color.copy(alpha = 0.05f))
+    val clickableModifier = if (onClick != null) baseModifier.clickable(onClick = onClick) else baseModifier
+
+    Column(clickableModifier.padding(12.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = color)
+        Text(desc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+    }
+}
+
+@Composable
+fun ProjectionRow(label: String, projected: Long, current: Long, badge: String? = null) {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Column {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (badge != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (badge == "Hypothétique") FinoraBlue.copy(alpha = 0.12f) else FinoraGreen.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            badge,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (badge == "Hypothétique") FinoraBlue else FinoraGreen
+                        )
+                    }
+                }
+            }
+            Text(projected.formatFcfa(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+        }
+        val diff = projected - current
+        val color = if (diff >= 0) FinoraGreen else FinoraRed
+        Surface(shape = RoundedCornerShape(12.dp), color = color.copy(alpha = 0.1f)) {
+            Text(
+                (if (diff >= 0) "+" else "") + diff.formatFcfa(),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = color
+            )
+        }
+    }
+}
+
 
 @Composable
 fun InsightBubble(

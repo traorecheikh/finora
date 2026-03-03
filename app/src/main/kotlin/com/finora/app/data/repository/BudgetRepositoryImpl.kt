@@ -12,4 +12,5 @@ class BudgetRepositoryImpl @Inject constructor(
     override fun getAllBudgets(): Flow<List<Budget>> = dao.getAllBudgets()
     override suspend fun insertBudget(budget: Budget) = dao.insertBudget(budget)
     override suspend fun deleteBudget(budget: Budget) = dao.deleteBudget(budget)
+    override suspend fun deleteAll() = dao.deleteAllBudgets()
 }

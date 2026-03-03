@@ -124,8 +124,12 @@ fun TransactionsScreen(
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
                         )
+                        val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
                         IconButton(
-                            onClick = { showAddSheet = true },
+                            onClick = { 
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                showAddSheet = true 
+                            },
                             modifier = Modifier
                                 .size(40.dp)
                                 .background(FinoraBlue.copy(alpha = 0.1f), CircleShape)
@@ -370,7 +374,7 @@ fun TransactionCard(
     onEdit: (Transaction) -> Unit,
     onDelete: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
+    val dateFormat = remember { SimpleDateFormat("dd MMM", Locale.FRENCH) }
     val amountColor = if (transaction.type == TransactionType.INCOME) FinoraGreen else FinoraRed
 
     Card(
@@ -670,7 +674,7 @@ fun AddTransactionSheet(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Text(
-                            text = selectedDate.format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy")),
+                            text = selectedDate.format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale.FRENCH)),
                             style = MaterialTheme.typography.bodyLarge
                         )
                     }

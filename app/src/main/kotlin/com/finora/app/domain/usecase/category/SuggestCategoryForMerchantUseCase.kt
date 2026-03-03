@@ -19,13 +19,13 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
     private val learningRepository: MerchantCategoryLearningRepository,
     private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
 ) {
-    suspend operator fun invoke(rawMerchant: String?): CategorySuggestion? {
+    suspend operator fun invoke(rawMerchant: String?, threshold: Float = 0.6f): CategorySuggestion? {
         val normalized = sanitizeMerchantUseCase(rawMerchant).normalizedKey ?: return null
         if (normalized.length < 3) return null
 
         val exact = learningRepository.getCandidatesForMerchant(normalized)
         if (exact.isNotEmpty()) {
-            return buildSuggestion(exact, similarityFactor = 1.0)
+            return buildSuggestion(exact, similarityFactor = 1.0, threshold = threshold)
         }
 
         val recentMerchants = learningRepository.getRecentMerchantUsage(limit = 120)
@@ -60,7 +60,11 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         val topShare = (topCategory.value / weightedEvidence) * 100.0
         val confidence = (topShare * evidenceFactor(observations) * averageSimilarity(recentMerchants)).roundToInt()
             .coerceIn(0, 100)
-        val action = ConfidencePolicy.decide(confidence)
+        val action = when {
+            confidence >= 85 -> SuggestionAction.AUTO_PREFILL
+            confidence >= (threshold * 100).toInt() -> SuggestionAction.ASK_CONFIRMATION
+            else -> SuggestionAction.NO_GUESS
+        }
         if (action == SuggestionAction.NO_GUESS) return null
 
         return CategorySuggestion(
@@ -73,7 +77,8 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
 
     private fun buildSuggestion(
         candidates: List<com.finora.app.domain.model.MerchantCategoryLearning>,
-        similarityFactor: Double
+        similarityFactor: Double,
+        threshold: Float
     ): CategorySuggestion? {
         val weightedEvidence = candidates.sumOf { 
             it.usageCount.toDouble() * computeRecencyFactor(it.lastUsedAt) 
@@ -86,7 +91,11 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         val observations = candidates.sumOf { it.usageCount }
         
         val confidence = (topShare * evidenceFactor(observations) * similarityFactor).roundToInt().coerceIn(0, 100)
-        val action = ConfidencePolicy.decide(confidence)
+        val action = when {
+            confidence >= 85 -> SuggestionAction.AUTO_PREFILL
+            confidence >= (threshold * 100).toInt() -> SuggestionAction.ASK_CONFIRMATION
+            else -> SuggestionAction.NO_GUESS
+        }
         if (action == SuggestionAction.NO_GUESS) return null
         return CategorySuggestion(
             categoryId = top.categoryId,
@@ -98,7 +107,6 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
 
     private fun computeRecencyFactor(lastUsedAt: Long): Double {
         val daysOld = (System.currentTimeMillis() - lastUsedAt) / (24 * 3600 * 1000.0)
-        // Halving weight every 45 days
         return 1.0 / (1.0 + (daysOld / 45.0))
     }
 

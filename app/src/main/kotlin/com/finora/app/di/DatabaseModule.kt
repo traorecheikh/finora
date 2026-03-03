@@ -39,7 +39,8 @@ object DatabaseModule {
                 FinoraDatabase.MIGRATION_8_9,
                 FinoraDatabase.MIGRATION_9_10,
                 FinoraDatabase.MIGRATION_8_10,
-                FinoraDatabase.MIGRATION_10_11
+                FinoraDatabase.MIGRATION_10_11,
+                FinoraDatabase.MIGRATION_11_12
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {

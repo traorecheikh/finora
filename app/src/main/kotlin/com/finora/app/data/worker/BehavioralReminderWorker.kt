@@ -9,12 +9,14 @@ import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.TaskStackBuilder
 import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.finora.app.R
 import com.finora.app.data.local.datastore.PreferenceManager
+import com.finora.app.MainActivity
 import com.finora.app.domain.repository.TransactionRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -58,12 +60,21 @@ class BehavioralReminderWorker @AssistedInject constructor(
 
             ensureChannel()
             if (NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) {
+                val deepLinkIntent = TaskStackBuilder.create(applicationContext).run {
+                    addNextIntentWithParentStack(
+                        android.content.Intent(applicationContext, MainActivity::class.java).apply {
+                            putExtra("deeplink_destination", "transactions")
+                        }
+                    )
+                    getPendingIntent(REQUEST_CODE, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                }
                 val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
                     .setSmallIcon(R.mipmap.ic_launcher)
                     .setContentTitle("Finora Co-pilot")
                     .setContentText(message)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(message))
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setContentIntent(deepLinkIntent)
                     .setAutoCancel(true)
                     .build()
                 NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
@@ -103,5 +114,6 @@ class BehavioralReminderWorker @AssistedInject constructor(
         private const val WEEKLY_LOG_TARGET = 7
         private const val CHANNEL_ID = "finora_behavioral_reminders"
         private const val NOTIFICATION_ID = 4201
+        private const val REQUEST_CODE = 4202
     }
 }

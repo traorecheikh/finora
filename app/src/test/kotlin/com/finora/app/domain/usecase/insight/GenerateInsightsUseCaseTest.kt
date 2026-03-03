@@ -194,8 +194,13 @@ class GenerateInsightsUseCaseTest {
     private fun fakeRepository(): TransactionRepository = object : TransactionRepository {
         override fun getAllTransactions(): Flow<List<Transaction>> = emptyFlow()
         override suspend fun insertTransaction(transaction: Transaction) = Unit
+        override suspend fun insertTransactions(transactions: List<Transaction>) = Unit
         override suspend fun updateTransaction(transaction: Transaction) = Unit
         override suspend fun deleteTransaction(transaction: Transaction) = Unit
+        override suspend fun reassignTransactions(sourceCategoryId: Long, targetCategoryId: Long) = Unit
+        override suspend fun findSimilarTransaction(startMs: Long, endMs: Long, amount: Long, type: com.finora.app.domain.model.TransactionType): Transaction? = null
+        override suspend fun getTransactionsSince(fromEpochMs: Long): List<Transaction> = emptyList()
+        override suspend fun deleteAll() = Unit
     }
 
     private fun fakeCategoryRepository(
@@ -205,5 +210,6 @@ class GenerateInsightsUseCaseTest {
         override suspend fun getCategoryById(id: Long): Category? = categories.firstOrNull { it.id == id }
         override suspend fun insertCategory(category: Category): Long = 0L
         override suspend fun deleteCategory(category: Category) = Unit
+        override suspend fun deleteAll() = Unit
     }
 }

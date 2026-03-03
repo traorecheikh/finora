@@ -21,12 +21,47 @@ class OnboardingViewModel @Inject constructor(
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase
 ) : ViewModel() {
 
-    fun completeOnboarding(initialBalance: Long, recurringRules: List<RecurringRule>, name: String) {
+    fun completeOnboarding(initialBalance: Long, lastSalaryBalance: Long, recurringRules: List<RecurringRule>, name: String, payday: Int) {
         viewModelScope.launch {
             preferenceManager.setLastUnlockEpochMs(System.currentTimeMillis())
             preferenceManager.setUserName(name)
+            preferenceManager.setPaydayDay(payday)
             preferenceManager.setOnboardingCompleted(true)
-            if (initialBalance > 0L) {
+
+            val zoneId = java.time.ZoneId.systemDefault()
+            val now = java.time.LocalDate.now(zoneId)
+            val paydayDate = if (now.dayOfMonth >= payday) now.withDayOfMonth(payday) else now.minusMonths(1).withDayOfMonth(payday)
+            val paydayMs = paydayDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+
+            if (lastSalaryBalance > 0L) {
+                // If last salary is provided, we simulate the 'start' of the month
+                val incomeId = resolveDefaultCategoryIdUseCase("Revenu")
+                transactionRepository.insertTransaction(
+                    Transaction(
+                        occurredAt = paydayMs,
+                        amountPositive = lastSalaryBalance,
+                        type = TransactionType.INCOME,
+                        categoryId = incomeId,
+                        source = "initial",
+                        note = "Reliquat dernier salaire"
+                    )
+                )
+
+                // If initial balance is lower, it means we spent money since payday
+                if (lastSalaryBalance > initialBalance) {
+                    val expenseId = resolveDefaultCategoryIdUseCase("Dépense")
+                    transactionRepository.insertTransaction(
+                        Transaction(
+                            occurredAt = System.currentTimeMillis() - 1000, // Just before now
+                            amountPositive = lastSalaryBalance - initialBalance,
+                            type = TransactionType.EXPENSE,
+                            categoryId = expenseId,
+                            source = "initial",
+                            note = "Dépenses accumulées ce mois (Auto)"
+                        )
+                    )
+                }
+            } else if (initialBalance > 0L) {
                 val defaultCategoryId = resolveDefaultCategoryIdUseCase("Solde Initial")
                 transactionRepository.insertTransaction(
                     Transaction(

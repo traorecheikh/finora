@@ -8,7 +8,15 @@ import androidx.lifecycle.viewModelScope
 import com.finora.app.data.local.datastore.JsonImportSummarySnapshot
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.AnomalySensitivity
+import com.finora.app.domain.model.Budget
+import com.finora.app.domain.model.BudgetPeriod
+import com.finora.app.domain.model.BudgetScope
+import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.Category
+import com.finora.app.domain.model.Goal
+import com.finora.app.domain.model.GoalKind
+import com.finora.app.domain.model.RecurringRule
+import com.finora.app.domain.model.RolloverPolicy
 import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
@@ -38,8 +46,12 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
+    private val budgetRepository: com.finora.app.domain.repository.BudgetRepository,
+    private val recurringRuleRepository: com.finora.app.domain.repository.RecurringRuleRepository,
+    private val goalRepository: com.finora.app.domain.repository.GoalRepository,
     private val preferenceManager: PreferenceManager,
     private val waveSuggestionRepository: WaveSuggestionRepository,
+    private val createSnapshotUseCase: com.finora.app.domain.usecase.backup.CreateSnapshotUseCase,
     private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
     private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
@@ -89,6 +101,27 @@ class SettingsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val insightGhostSubscriptionEnabled: StateFlow<Boolean> = preferenceManager.insightGhostSubscriptionEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val paydayDay: StateFlow<Int> = preferenceManager.paydayDay
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
+
+    val forecastHorizonDays: StateFlow<Int> = preferenceManager.forecastHorizonDays
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 90)
+
+    val forecastConservatism: StateFlow<Float> = preferenceManager.forecastConservatism
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1.0f)
+
+    val hapticFeedbackEnabled: StateFlow<Boolean> = preferenceManager.hapticFeedbackEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val autoCatConfidenceThreshold: StateFlow<Float> = preferenceManager.autoCatConfidenceThreshold
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.6f)
+
+    val lastBackupEpochMs: StateFlow<Long?> = preferenceManager.lastBackupEpochMs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val autoSnapshotEnabled: StateFlow<Boolean> = preferenceManager.autoSnapshotEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val recurringLastFailureMessage: StateFlow<String?> = preferenceManager.recurringLastFailureMessage
@@ -161,6 +194,104 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferenceManager.setInsightGhostSubscriptionEnabled(enabled) }
     }
 
+    fun setPaydayDay(day: Int) {
+        viewModelScope.launch { preferenceManager.setPaydayDay(day) }
+    }
+
+    fun setForecastHorizonDays(days: Int) {
+        viewModelScope.launch { preferenceManager.setForecastHorizonDays(days) }
+    }
+
+    fun setForecastConservatism(value: Float) {
+        viewModelScope.launch { preferenceManager.setForecastConservatism(value) }
+    }
+
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferenceManager.setHapticFeedbackEnabled(enabled) }
+    }
+
+    fun setAutoCatConfidenceThreshold(value: Float) {
+        viewModelScope.launch { preferenceManager.setAutoCatConfidenceThreshold(value) }
+    }
+
+    fun setAutoSnapshotEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferenceManager.setAutoSnapshotEnabled(enabled) }
+    }
+
+    fun createBackup(context: Context) {
+        viewModelScope.launch {
+            createSnapshotUseCase()
+        }
+    }
+
+    fun listBackups(context: Context): List<File> {
+        val backupDir = File(context.filesDir, "backups")
+        return backupDir.listFiles()?.filter { it.extension == "json" }?.sortedByDescending { it.lastModified() } ?: emptyList()
+    }
+
+    fun deleteBackup(file: File) {
+        file.delete()
+    }
+
+    fun restoreBackup(file: File) {
+        viewModelScope.launch {
+            try {
+                val jsonStr = file.readText()
+                val snapshot = json.decodeFromString(com.finora.app.domain.model.FinoraSnapshot.serializer(), jsonStr)
+                
+                // 1. Wipe existing
+                transactionRepository.deleteAll()
+                categoryRepository.deleteAll()
+                budgetRepository.deleteAll()
+                recurringRuleRepository.deleteAll()
+                goalRepository.deleteAll()
+
+                // 2. Insert from snapshot (Categories first because of FKs)
+                snapshot.categories.forEach { categoryRepository.insertCategory(it.toCatEntity()) }
+                snapshot.transactions.forEach { transactionRepository.insertTransaction(it.toTxEntity()) }
+                snapshot.recurringRules.forEach { recurringRuleRepository.insertRecurringRule(it.toRuleEntity()) }
+                snapshot.budgets.forEach { budgetRepository.insertBudget(it.toBudgetEntity()) }
+                snapshot.goals.forEach { goalRepository.insertGoal(it.toGoalEntity()) }
+            } catch (e: Exception) {
+                // Log or handle
+            }
+        }
+    }
+
+    private fun Transaction.toTxSnapshot() = com.finora.app.domain.model.TransactionSnapshot(occurredAt, amountPositive, type, categoryId, merchant, note, source)
+    private fun Category.toCatSnapshot() = com.finora.app.domain.model.CategorySnapshot(id, name, color, icon)
+    private fun RecurringRule.toRuleSnapshot() = com.finora.app.domain.model.RecurringRuleSnapshot(
+        label = label,
+        type = type,
+        amountPositive = amountPositive,
+        cadence = cadence,
+        nextDate = nextDate,
+        echeanceDate = echeanceDate,
+        hypothesisAnnualGrowthRatePct = hypothesisAnnualGrowthRatePct,
+        promotionEventsJson = promotionEventsJson,
+        categoryId = categoryId,
+        isActive = isActive
+    )
+    private fun Budget.toBudgetSnapshot() = com.finora.app.domain.model.BudgetSnapshot(period, scope, categoryId, limitAmount, rolloverPolicy)
+    private fun Goal.toGoalSnapshot() = com.finora.app.domain.model.GoalSnapshot(name, targetAmount, currentAmount, deadline, isCompleted, kind, priority)
+
+    private fun com.finora.app.domain.model.CategorySnapshot.toCatEntity() = Category(id, name, icon, color)
+    private fun com.finora.app.domain.model.TransactionSnapshot.toTxEntity() = Transaction(occurredAt = occurredAt, amountPositive = amountPositive, type = type, categoryId = categoryId, merchant = merchant, note = note, source = source)
+    private fun com.finora.app.domain.model.RecurringRuleSnapshot.toRuleEntity() = RecurringRule(
+        label = label,
+        type = type,
+        amountPositive = amountPositive,
+        cadence = cadence,
+        nextDate = nextDate,
+        echeanceDate = echeanceDate,
+        hypothesisAnnualGrowthRatePct = hypothesisAnnualGrowthRatePct,
+        promotionEventsJson = promotionEventsJson,
+        categoryId = categoryId,
+        isActive = isActive
+    )
+    private fun com.finora.app.domain.model.BudgetSnapshot.toBudgetEntity() = Budget(period = period, scope = scope, categoryId = categoryId, limitAmount = limitAmount, rolloverPolicy = rolloverPolicy)
+    private fun com.finora.app.domain.model.GoalSnapshot.toGoalEntity() = Goal(name = name, targetAmount = targetAmount, currentAmount = currentAmount, deadline = deadline, isCompleted = isCompleted, kind = kind, priority = priority)
+
     suspend fun ignoreAllPendingWaveSuggestions(): Int {
         return waveSuggestionRepository.ignoreAllPending()
     }
@@ -190,7 +321,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     private suspend fun resolveWaveCategory(suggestion: WaveSuggestion): Long {
-        val categorySuggestion = suggestCategoryForMerchantUseCase(suggestion.counterparty)
+        val threshold = autoCatConfidenceThreshold.value
+        val categorySuggestion = suggestCategoryForMerchantUseCase(suggestion.counterparty, threshold)
         if (categorySuggestion != null && categorySuggestion.action == SuggestionAction.AUTO_PREFILL) {
             return categorySuggestion.categoryId
         }

@@ -14,6 +14,7 @@ import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -25,7 +26,8 @@ class WaveInboxViewModel @Inject constructor(
     private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
     private val sanitizeMerchantUseCase: SanitizeMerchantUseCase,
-    private val merchantCategoryLearningRepository: MerchantCategoryLearningRepository
+    private val merchantCategoryLearningRepository: MerchantCategoryLearningRepository,
+    private val preferenceManager: com.finora.app.data.local.datastore.PreferenceManager
 ) : ViewModel() {
 
     val pendingSuggestions: StateFlow<List<WaveSuggestion>> = waveSuggestionRepository.getPending()
@@ -39,7 +41,8 @@ class WaveInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val suggestion = waveSuggestionRepository.getById(suggestionId) ?: return@launch
             
-            val categorySuggestion = suggestCategoryForMerchantUseCase(suggestion.counterparty)
+            val threshold = preferenceManager.autoCatConfidenceThreshold.first()
+            val categorySuggestion = suggestCategoryForMerchantUseCase(suggestion.counterparty, threshold)
             val categoryId = if (categorySuggestion != null && categorySuggestion.action == SuggestionAction.AUTO_PREFILL) {
                 categorySuggestion.categoryId
             } else {
@@ -89,6 +92,14 @@ class WaveInboxViewModel @Inject constructor(
     fun ignoreAll() {
         viewModelScope.launch {
             waveSuggestionRepository.ignoreAllPending()
+        }
+    }
+
+    fun acceptAll() {
+        viewModelScope.launch {
+            pendingSuggestions.value.forEach { suggestion ->
+                accept(suggestion.id)
+            }
         }
     }
 

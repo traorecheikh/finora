@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import android.util.Log
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.usecase.recurring.ProcessRecurringRulesUseCase
+import com.finora.app.ui.navigation.Screen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,7 +19,8 @@ import javax.inject.Inject
 @HiltViewModel
 class RootViewModel @Inject constructor(
     private val preferenceManager: PreferenceManager,
-    private val processRecurringRulesUseCase: ProcessRecurringRulesUseCase
+    private val processRecurringRulesUseCase: ProcessRecurringRulesUseCase,
+    private val createSnapshotUseCase: com.finora.app.domain.usecase.backup.CreateSnapshotUseCase
 ) : ViewModel() {
 
     val isOnboardingCompleted: StateFlow<Boolean?> = preferenceManager.isOnboardingCompleted
@@ -46,6 +48,9 @@ class RootViewModel @Inject constructor(
     private val _waveEditRequestId = MutableStateFlow<Long?>(null)
     val waveEditRequestId: StateFlow<Long?> = _waveEditRequestId.asStateFlow()
 
+    private val _deeplinkTarget = MutableStateFlow<Screen?>(null)
+    val deeplinkTarget: StateFlow<Screen?> = _deeplinkTarget.asStateFlow()
+
     private var backgroundTimestamp: Long? = null
 
     init {
@@ -66,11 +71,26 @@ class RootViewModel @Inject constructor(
             isOnboardingCompleted.collect { completed ->
                 if (completed == true) {
                     refreshLockState()
+                    tryAutoSnapshot()
                 }
             }
         }
         
         refreshLockState()
+    }
+
+    private fun tryAutoSnapshot() {
+        viewModelScope.launch {
+            val enabled = preferenceManager.autoSnapshotEnabled.first()
+            if (!enabled) return@launch
+            
+            val lastBackup = preferenceManager.lastBackupEpochMs.first()
+            val twentyFourHoursMs = 24 * 60 * 60 * 1000L
+            
+            if (lastBackup == null || (System.currentTimeMillis() - lastBackup) > twentyFourHoursMs) {
+                createSnapshotUseCase()
+            }
+        }
     }
 
     fun appEnteredBackground() {
@@ -118,6 +138,14 @@ class RootViewModel @Inject constructor(
 
     fun clearWaveEditRequest() {
         _waveEditRequestId.value = null
+    }
+
+    fun onDeepLink(route: Screen) {
+        _deeplinkTarget.value = route
+    }
+
+    fun clearDeepLink() {
+        _deeplinkTarget.value = null
     }
 
     fun setBottomBarVisible(visible: Boolean) {

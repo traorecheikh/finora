@@ -66,6 +66,7 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
     val requiresAppUnlock by viewModel.requiresAppUnlock.collectAsState()
     val isBottomBarVisible by viewModel.isBottomBarVisible.collectAsState()
     val waveEditRequestId by viewModel.waveEditRequestId.collectAsState()
+    val deeplinkTarget by viewModel.deeplinkTarget.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     if (isOnboardingCompleted == null) {
@@ -90,6 +91,17 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
         waveEditRequestId?.let { id ->
             navController.navigate(Screen.Transactions(waveSuggestionId = id))
             viewModel.clearWaveEditRequest()
+        }
+    }
+
+    LaunchedEffect(deeplinkTarget) {
+        deeplinkTarget?.let { route ->
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            viewModel.clearDeepLink()
         }
     }
 

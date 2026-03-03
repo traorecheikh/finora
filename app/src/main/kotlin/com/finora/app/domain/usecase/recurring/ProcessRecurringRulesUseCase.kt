@@ -1,4 +1,5 @@
 package com.finora.app.domain.usecase.recurring
+import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.repository.RecurringRuleRepository
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import kotlinx.coroutines.withContext
 
@@ -22,17 +24,34 @@ class ProcessRecurringRulesUseCase @Inject constructor(
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
         val fallbackCategoryId = resolveDefaultCategoryIdUseCase()
+        FinanceDebugLogger.logCalc(
+            "recurring.process.start",
+            linkedMapOf(
+                "ruleCount" to rules.size,
+                "activeRuleCount" to rules.count { it.isActive },
+                "today" to today,
+                "fallbackCategoryId" to fallbackCategoryId
+            ),
+            force = true
+        )
 
         rules.filter { it.isActive }.forEach { rule ->
             val categoryId = rule.categoryId ?: fallbackCategoryId
 
             var nextDateInstant = Instant.ofEpochMilli(rule.nextDate)
             var nextDate = nextDateInstant.atZone(zoneId).toLocalDate()
+            val echeanceDate = rule.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
             var updatedRule = rule
             var guard = 0
+            var insertedCount = 0
+            var skippedCount = 0
+            val originalNextDate = nextDate
 
             // Catch up ALL missed occurrences until today
             while (!nextDate.isAfter(today) && guard < 100) {
+                if (rule.type == com.finora.app.domain.model.TransactionType.INCOME && echeanceDate != null && nextDate.isAfter(echeanceDate)) {
+                    break
+                }
                 val startOfDay = nextDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
                 val endOfDay = nextDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1
 
@@ -59,6 +78,9 @@ class ProcessRecurringRulesUseCase @Inject constructor(
                             note = "Auto: ${rule.label}"
                         )
                     )
+                    insertedCount++
+                } else {
+                    skippedCount++
                 }
 
                 // Move to next occurrence
@@ -71,6 +93,24 @@ class ProcessRecurringRulesUseCase @Inject constructor(
             if (updatedRule != rule) {
                 recurringRuleRepository.insertRecurringRule(updatedRule)
             }
+            FinanceDebugLogger.logCalc(
+                "recurring.process.rule",
+                linkedMapOf(
+                    "id" to rule.id,
+                    "label" to rule.label,
+                    "type" to rule.type,
+                    "amount" to rule.amountPositive,
+                    "cadence" to rule.cadence.key,
+                    "categoryId" to categoryId,
+                    "sourceNextDate" to originalNextDate,
+                    "updatedNextDate" to Instant.ofEpochMilli(updatedRule.nextDate).atZone(zoneId).toLocalDate(),
+                    "daysShift" to ChronoUnit.DAYS.between(originalNextDate, Instant.ofEpochMilli(updatedRule.nextDate).atZone(zoneId).toLocalDate()),
+                    "loopGuard" to guard,
+                    "insertedCount" to insertedCount,
+                    "skippedCount" to skippedCount
+                ),
+                force = insertedCount > 0 || skippedCount > 0
+            )
         }
     }
 }

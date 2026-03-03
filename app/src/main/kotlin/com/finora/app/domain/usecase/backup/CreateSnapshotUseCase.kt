@@ -51,7 +51,18 @@ class CreateSnapshotUseCase @Inject constructor(
 
     private fun Transaction.toTxSnapshot() = TransactionSnapshot(occurredAt, amountPositive, type, categoryId, merchant, note, source)
     private fun Category.toCatSnapshot() = CategorySnapshot(id, name, color, icon)
-    private fun RecurringRule.toRuleSnapshot() = RecurringRuleSnapshot(label, type, amountPositive, cadence, nextDate, categoryId, isActive)
+    private fun RecurringRule.toRuleSnapshot() = RecurringRuleSnapshot(
+        label = label,
+        type = type,
+        amountPositive = amountPositive,
+        cadence = cadence,
+        nextDate = nextDate,
+        echeanceDate = echeanceDate,
+        hypothesisAnnualGrowthRatePct = hypothesisAnnualGrowthRatePct,
+        promotionEventsJson = promotionEventsJson,
+        categoryId = categoryId,
+        isActive = isActive
+    )
     private fun Budget.toBudgetSnapshot() = BudgetSnapshot(period, scope, categoryId, limitAmount, rolloverPolicy)
     private fun Goal.toGoalSnapshot() = GoalSnapshot(name, targetAmount, currentAmount, deadline, isCompleted, kind, priority)
 }

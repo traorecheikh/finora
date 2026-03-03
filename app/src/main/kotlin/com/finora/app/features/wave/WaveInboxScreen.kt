@@ -64,6 +64,11 @@ fun WaveInboxScreen(
                     IconButton(onClick = { viewModel.simulateWaveSuggestion() }) {
                         Icon(Icons.Rounded.BugReport, "Simuler Wave", tint = FinoraBlue)
                     }
+                    if (suggestions.size > 1) {
+                        IconButton(onClick = { viewModel.acceptAll() }) {
+                            Icon(Icons.Rounded.Check, "Tout valider", tint = FinoraGreen)
+                        }
+                    }
                     if (suggestions.isNotEmpty()) {
                         IconButton(onClick = { showIgnoreAllDialog = true }) {
                             Icon(Icons.Rounded.DeleteSweep, "Tout ignorer", tint = FinoraRed)

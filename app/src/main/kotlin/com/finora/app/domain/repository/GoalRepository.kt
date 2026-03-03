@@ -7,5 +7,7 @@ interface GoalRepository {
     fun getAllGoals(): Flow<List<Goal>>
     suspend fun insertGoal(goal: Goal)
     suspend fun updateGoal(goal: Goal)
+    suspend fun updateGoalPriority(id: Long, priority: Int)
     suspend fun deleteGoal(goal: Goal)
+    suspend fun deleteAll()
 }

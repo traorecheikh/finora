@@ -1,16 +1,20 @@
 package com.finora.app.domain.usecase.forecast
 
-import com.finora.app.domain.model.Cadence
+import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.domain.model.ConfidenceLevel
 import com.finora.app.domain.model.ForecastPoint
 import com.finora.app.domain.model.ForecastResult
+import com.finora.app.domain.model.PromotionEvent
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.model.promotionEvents
+import com.finora.app.domain.usecase.forecast.SalaryPrediction
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -20,7 +24,9 @@ class ComputeForecastUseCase @Inject constructor() {
         currentBalance: Long,
         recentTransactions: List<Transaction>,
         recurringRules: List<RecurringRule>,
-        horizonDays: Int = 90
+        horizonDays: Int = 90,
+        conservatism: Float = 1.0f,
+        predictedSalary: SalaryPrediction? = null
     ): ForecastResult {
         val effectiveHorizon = horizonDays.coerceAtLeast(1)
         val zoneId = ZoneId.systemDefault()
@@ -30,86 +36,123 @@ class ComputeForecastUseCase @Inject constructor() {
         val recurringNetByDate = mutableMapOf<LocalDate, Long>()
         recurringRules.filter { it.isActive }.forEach { rule ->
             var nextDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+            val echeanceDate = rule.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
             var guard = 0
             
-            // 1. Catch up overdue rule date without injecting historical arrears into today.
-            // Adding all missed payments to "today" inflates forecast, runway and safe-to-spend.
             while (nextDate.isBefore(today) && guard < 1000) {
                 nextDate = rule.cadence.advance(nextDate)
                 guard++
             }
             
-            // 2. Project future payments
             while (!nextDate.isAfter(endHorizon)) {
+                if (rule.type == TransactionType.INCOME && echeanceDate != null && nextDate.isAfter(echeanceDate)) break
                 val signed = if (rule.type == TransactionType.INCOME) rule.amountPositive else -rule.amountPositive
                 recurringNetByDate[nextDate] = (recurringNetByDate[nextDate] ?: 0L) + signed
                 nextDate = rule.cadence.advance(nextDate)
                 guard++
-                if (guard >= 2000) break // Safety break
+                if (guard >= 2000) break
+            }
+        }
+
+        // Project predicted salary only when no explicit recurring income rule already exists.
+        // This avoids counting salary twice (recurring rule + prediction).
+        if (
+            predictedSalary != null &&
+            predictedSalary.amount > 0 &&
+            shouldInjectPredictedSalary(predictedSalary, recurringRules)
+        ) {
+            var nextDate = predictedSalary.nextDate
+            var guard = 0
+            while (!nextDate.isAfter(endHorizon) && guard < 36) { // cap to 3 years
+                recurringNetByDate[nextDate] = (recurringNetByDate[nextDate] ?: 0L) + predictedSalary.amount
+                nextDate = nextDate.plusMonths(1)
+                guard++
             }
         }
 
         val historyWindowDays = 30
         val historyStart = today.minusDays(historyWindowDays.toLong())
-        val historicalNetByDate = recentTransactions
+        val historicalExpenseByDate = recentTransactions
             .asSequence()
             .filter { it.source != "initial" }
+            .filter { it.type == TransactionType.EXPENSE }
             .map { t ->
                 val date = Instant.ofEpochMilli(t.occurredAt).atZone(zoneId).toLocalDate()
-                val signed = if (t.type == TransactionType.INCOME) t.amountPositive else -t.amountPositive
-                date to signed
+                date to t.amountPositive
             }
             .filter { (date, _) -> !date.isBefore(historyStart) && date.isBefore(today) }
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, amounts) -> amounts.sum() }
 
+        val observedDays = recentTransactions
+            .asSequence()
+            .filter { it.source != "initial" }
+            .map { Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).toLocalDate() }
+            .filter { date -> !date.isBefore(historyStart) && date.isBefore(today) }
+            .toSet()
+            .size
+
         val historicalSeries = (1..historyWindowDays).map { daysBack ->
             val date = today.minusDays(daysBack.toLong())
-            date to (historicalNetByDate[date] ?: 0L)
+            date to -(historicalExpenseByDate[date] ?: 0L)
         }
 
-        val observedDays = historicalNetByDate.size
         val coverageRatio = observedDays.toDouble() / historyWindowDays.toDouble()
         
-        // SAWTOOTH BASELINE: Expense-only average burn rate produces realistic payday-driven projection.
-        // median(daily_net) ≈ 0 on sparse data (most days = 0 transactions), giving a flat useless line.
-        // When recurring income exists, income spikes are already scheduled as discrete future events
-        // via recurringNetByDate, so the baseline should capture spending velocity only.
-        val hasRecurringIncome = recurringRules.any { it.isActive && it.type == TransactionType.INCOME }
+        val incomeRules = recurringRules.filter { it.isActive && it.type == TransactionType.INCOME }
+        val ruleMonthlyIncome = incomeRules.sumOf { monthlyAmountForRule(it) }
+        val txIncomeMonthly = run {
+            val thirtyDaysAgoMs = System.currentTimeMillis() - 30L * 24 * 3600 * 1000L
+            recentTransactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }.toDouble()
+        }
+        val txExpenseMonthly = run {
+            val thirtyDaysAgoMs = System.currentTimeMillis() - 30L * 24 * 3600 * 1000L
+            recentTransactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }.toDouble()
+        }
+        val totalMonthlyIncome = maxOf(ruleMonthlyIncome, txIncomeMonthly).coerceAtLeast(1.0)
+        
+        val actualDailyAvg = historicalSeries.sumOf { (_, amt) -> if (amt < 0L) abs(amt).toDouble() else 0.0 } / historyWindowDays.toDouble()
+        val priorDailyAvg = if (txExpenseMonthly > 0.0) {
+            txExpenseMonthly / 30.0
+        } else {
+            (totalMonthlyIncome * 0.35) / 30.0
+        }
+        
+        val weight = (observedDays.toDouble() / 15.0).coerceIn(0.1, 1.0)
+        val smartDailySpend = -((actualDailyAvg * weight) + (priorDailyAvg * (1.0 - weight)))
+
         val weekdayDayCount = (1..historyWindowDays).count { d -> !today.minusDays(d.toLong()).isWeekend() }.coerceAtLeast(1)
         val weekendDayCount = (1..historyWindowDays).count { d -> today.minusDays(d.toLong()).isWeekend() }.coerceAtLeast(1)
         val weekdayBaselineRaw: Double
         val weekendBaselineRaw: Double
-        val overallBaselineRaw: Double
 
-        if (hasRecurringIncome) {
+        if (observedDays >= 5) {
             weekdayBaselineRaw = historicalSeries
                 .filterNot { (date, _) -> date.isWeekend() }
                 .sumOf { (_, amt) -> if (amt < 0L) amt.toDouble() else 0.0 } / weekdayDayCount
             weekendBaselineRaw = historicalSeries
                 .filter { (date, _) -> date.isWeekend() }
                 .sumOf { (_, amt) -> if (amt < 0L) amt.toDouble() else 0.0 } / weekendDayCount
-            overallBaselineRaw = historicalSeries
-                .sumOf { (_, amt) -> if (amt < 0L) amt.toDouble() else 0.0 } / historyWindowDays
         } else {
-            weekdayBaselineRaw = historicalSeries.filterNot { (date, _) -> date.isWeekend() }.map { it.second.toDouble() }.median()
-            weekendBaselineRaw = historicalSeries.filter { (date, _) -> date.isWeekend() }.map { it.second.toDouble() }.median()
-            overallBaselineRaw = historicalSeries.map { it.second.toDouble() }.median()
+            weekdayBaselineRaw = smartDailySpend
+            weekendBaselineRaw = smartDailySpend
         }
 
+        val overallBaselineRaw = (weekdayBaselineRaw + weekendBaselineRaw) / 2.0
         val neutralWeekdayBaseline = if (weekdayBaselineRaw == 0.0) overallBaselineRaw else weekdayBaselineRaw
         val neutralWeekendBaseline = if (weekendBaselineRaw == 0.0) overallBaselineRaw else weekendBaselineRaw
-        val conservativeWeekdayBaseline = conservativeAdjust(neutralWeekdayBaseline, coverageRatio)
-        val conservativeWeekendBaseline = conservativeAdjust(neutralWeekendBaseline, coverageRatio)
+        val conservativeWeekdayBaseline = conservativeAdjust(neutralWeekdayBaseline, coverageRatio, conservatism)
+        val conservativeWeekendBaseline = conservativeAdjust(neutralWeekendBaseline, coverageRatio, conservatism)
 
-        val historyWindowStart = recentTransactions.minOfOrNull { it.occurredAt } ?: System.currentTimeMillis()
+        val historyWindowStartMs = historyStart.atStartOfDay().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val historyWindowStart = recentTransactions.filter { it.occurredAt >= historyWindowStartMs }.minOfOrNull { it.occurredAt } ?: System.currentTimeMillis()
         val historyAgeDays = ((System.currentTimeMillis() - historyWindowStart) / (24 * 3600 * 1000)).toInt()
         val hasActiveRules = recurringRules.any { it.isActive }
 
         val confidence = when {
             observedDays >= 20 && coverageRatio >= 0.65 && historyAgeDays >= 25 -> ConfidenceLevel.HIGH
             observedDays >= 8 && coverageRatio >= 0.25 && historyAgeDays >= 10 -> ConfidenceLevel.MEDIUM
-            observedDays == 0 && hasActiveRules -> ConfidenceLevel.MEDIUM // Rule-based projection with no transaction history yet
+            observedDays <= 3 && hasActiveRules -> ConfidenceLevel.MEDIUM
             else -> ConfidenceLevel.LOW
         }
 
@@ -130,14 +173,10 @@ class ComputeForecastUseCase @Inject constructor() {
                 )
             }
 
-            // Confidence logic: 
-            // 1. If today, it's certain.
-            // 2. If it's a rule-only change, we keep high confidence for that delta.
-            // 3. The random component decays over time.
             val pointConfidence = if (i == 0) ConfidenceLevel.HIGH else when {
-                i <= 14 -> confidence // High trust for first 2 weeks
+                i <= 14 -> confidence
                 i <= 45 -> downgradeConfidence(confidence)
-                else -> ConfidenceLevel.LOW // Distrust after 45 days for random spending
+                else -> ConfidenceLevel.LOW
             }
 
             val point = ForecastPoint(
@@ -148,6 +187,29 @@ class ComputeForecastUseCase @Inject constructor() {
             )
             points.add(point)
             if (lowestPoint == null || runningBalance < lowestPoint.projectedBalance.toDouble()) lowestPoint = point
+        }
+
+        val suggestions = mutableListOf<com.finora.app.domain.model.ActionableSuggestion>()
+        if (lowestPoint != null && lowestPoint.projectedBalance < 0) {
+            val problemDate = lowestPoint.date
+            val relevantRules = recurringRules.filter { it.isActive && it.type == TransactionType.EXPENSE }
+            relevantRules.forEach { rule ->
+                var occurrenceDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+                while (!occurrenceDate.isAfter(problemDate)) {
+                    if (rule.amountPositive > abs(lowestPoint.projectedBalance) * 0.3) {
+                        suggestions.add(
+                            com.finora.app.domain.model.ActionableSuggestion(
+                                title = "Reporter cette dépense",
+                                ruleLabel = rule.label,
+                                amount = rule.amountPositive,
+                                targetDate = occurrenceDate,
+                                impactDays = 3
+                            )
+                        )
+                    }
+                    occurrenceDate = rule.cadence.advance(occurrenceDate)
+                }
+            }
         }
 
         val day30Index = minOf(30, effectiveHorizon)
@@ -178,15 +240,140 @@ class ComputeForecastUseCase @Inject constructor() {
             (delta / normalization) * 100.0
         } else 0.0
 
-        return ForecastResult(
+        val result = ForecastResult(
             points = points,
             lowestPoint = lowestPoint,
             lowestPointDate = lowestPoint?.date,
             isNegativeProjected = (lowestPoint?.projectedBalance ?: 0L) < 0L,
             divergenceDetected = divergencePercent > 15.0,
-            divergencePercent = divergencePercent
+            divergencePercent = divergencePercent,
+            suggestions = suggestions.sortedByDescending { it.amount }.take(2)
         )
+
+        val recurringIncomeCount = recurringRules.count { it.isActive && it.type == TransactionType.INCOME }
+        val recurringExpenseCount = recurringRules.count { it.isActive && it.type == TransactionType.EXPENSE }
+        val recurringIncomeHorizon = recurringNetByDate.values.filter { it > 0L }.sum()
+        val recurringExpenseHorizonAbs = recurringNetByDate.values.filter { it < 0L }.sum().let { kotlin.math.abs(it) }
+        val predictedSalaryInjected = predictedSalary != null &&
+            predictedSalary.amount > 0 &&
+            recurringNetByDate[predictedSalary.nextDate] != null
+        val activeRuleSchedule = recurringRules
+            .filter { it.isActive }
+            .sortedBy { it.nextDate }
+            .joinToString(";") { rule ->
+                val next = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+                "${rule.id}:${rule.type}:${rule.amountPositive}:${rule.cadence.key}:$next"
+            }
+        FinanceDebugLogger.logCalc(
+            "forecast.compute",
+            linkedMapOf(
+                "currentBalance" to currentBalance,
+                "horizonDays" to effectiveHorizon,
+                "txCount" to recentTransactions.size,
+                "ruleCount" to recurringRules.size,
+                "activeIncomeRules" to recurringIncomeCount,
+                "activeExpenseRules" to recurringExpenseCount,
+                "predSalaryAmount" to (predictedSalary?.amount ?: 0L),
+                "predSalaryDate" to predictedSalary?.nextDate,
+                "predSalaryDaysUntil" to predictedSalary?.nextDate?.let { ChronoUnit.DAYS.between(today, it) },
+                "predSalaryInjected" to predictedSalaryInjected,
+                "conservatism" to "%.2f".format(java.util.Locale.US, conservatism),
+                "observedDays30" to observedDays,
+                "coverageRatio" to "%.3f".format(java.util.Locale.US, coverageRatio),
+                "weekdayBaseline" to weekdayBaselineRaw.roundToLong(),
+                "weekendBaseline" to weekendBaselineRaw.roundToLong(),
+                "consWeekdayBaseline" to conservativeWeekdayBaseline.roundToLong(),
+                "consWeekendBaseline" to conservativeWeekendBaseline.roundToLong(),
+                "recIncomeHorizon" to recurringIncomeHorizon,
+                "recExpenseHorizon" to recurringExpenseHorizonAbs,
+                "activeRuleSchedule" to activeRuleSchedule,
+                "lowestPoint" to (lowestPoint?.projectedBalance ?: currentBalance),
+                "lowestDate" to lowestPoint?.date,
+                "isNegative" to result.isNegativeProjected,
+                "suggestions" to result.suggestions.size
+            )
+        )
+        FinanceDebugLogger.logForecastPoints(
+            scope = "forecast.compute",
+            points = points,
+            lowestPointDate = result.lowestPointDate,
+            isNegative = result.isNegativeProjected,
+            divergencePercent = result.divergencePercent
+        )
+        return result
     }
+}
+
+data class ProjectionSetupStatus(
+    val isComplete: Boolean,
+    val missingIncomeRuleIds: List<Long>
+)
+
+fun projectionSetupStatus(recurringRules: List<RecurringRule>): ProjectionSetupStatus {
+    val missing = recurringRules
+        .filter { it.isActive && it.type == TransactionType.INCOME && it.echeanceDate == null }
+        .map { it.id }
+    return ProjectionSetupStatus(
+        isComplete = missing.isEmpty(),
+        missingIncomeRuleIds = missing
+    )
+}
+
+fun computeHypothetical5yProjection(
+    currentBalance: Long,
+    recurringRules: List<RecurringRule>,
+    defaultAnnualGrowthPct: Double = 6.0
+): Long {
+    val zoneId = ZoneId.systemDefault()
+    val today = LocalDate.now(zoneId)
+    val endHorizon = today.plusYears(5)
+    val recurringNetByDate = mutableMapOf<LocalDate, Double>()
+
+    recurringRules.filter { it.isActive && it.type == TransactionType.INCOME }.forEach { rule ->
+        var occurrence = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+        while (occurrence.isBefore(today)) occurrence = rule.cadence.advance(occurrence)
+
+        var amount = rule.amountPositive.toDouble()
+        val events = rule.promotionEvents().sortedBy { it.effectiveDateEpochMs }
+        var eventIdx = 0
+        var growthYearCursor = today.year
+        val growthPct = rule.hypothesisAnnualGrowthRatePct ?: defaultAnnualGrowthPct
+        var guard = 0
+        while (!occurrence.isAfter(endHorizon) && guard < 4000) {
+            while (eventIdx < events.size) {
+                val evDate = Instant.ofEpochMilli(events[eventIdx].effectiveDateEpochMs).atZone(zoneId).toLocalDate()
+                if (evDate.isAfter(occurrence)) break
+                amount *= events[eventIdx].multiplier
+                eventIdx++
+            }
+            while (growthYearCursor < occurrence.year) {
+                amount *= (1.0 + (growthPct / 100.0))
+                growthYearCursor++
+            }
+            recurringNetByDate[occurrence] = (recurringNetByDate[occurrence] ?: 0.0) + amount
+            occurrence = rule.cadence.advance(occurrence)
+            guard++
+        }
+    }
+
+    recurringRules.filter { it.isActive && it.type == TransactionType.EXPENSE }.forEach { rule ->
+        var occurrence = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+        while (occurrence.isBefore(today)) occurrence = rule.cadence.advance(occurrence)
+        var guard = 0
+        while (!occurrence.isAfter(endHorizon) && guard < 4000) {
+            recurringNetByDate[occurrence] = (recurringNetByDate[occurrence] ?: 0.0) - rule.amountPositive.toDouble()
+            occurrence = rule.cadence.advance(occurrence)
+            guard++
+        }
+    }
+
+    var running = currentBalance.toDouble()
+    var cursor = today
+    while (!cursor.isAfter(endHorizon)) {
+        running += recurringNetByDate[cursor] ?: 0.0
+        cursor = cursor.plusDays(1)
+    }
+    return running.roundToLong()
 }
 
 private fun baselineForDate(
@@ -206,10 +393,10 @@ private fun downgradeConfidence(level: ConfidenceLevel): ConfidenceLevel = when 
     ConfidenceLevel.MEDIUM, ConfidenceLevel.LOW -> ConfidenceLevel.LOW
 }
 
-private fun conservativeAdjust(net: Double, coverageRatio: Double): Double {
+private fun conservativeAdjust(net: Double, coverageRatio: Double, userMultiplier: Float = 1.0f): Double {
     val uncertainty = (1.0 - coverageRatio).coerceIn(0.0, 1.0)
-    val positiveDampening = 0.08 + (0.14 * uncertainty)
-    val negativePenalty = 0.04 + (0.12 * uncertainty)
+    val positiveDampening = (0.08 + (0.14 * uncertainty)) / userMultiplier.toDouble().coerceAtLeast(0.1)
+    val negativePenalty = (0.04 + (0.12 * uncertainty)) * userMultiplier.toDouble()
     return if (net >= 0.0) {
         net * (1.0 - positiveDampening)
     } else {
@@ -217,14 +404,33 @@ private fun conservativeAdjust(net: Double, coverageRatio: Double): Double {
     }
 }
 
-private fun List<Double>.averageOrZero(): Double = if (isEmpty()) 0.0 else average()
+private fun monthlyAmountForRule(rule: RecurringRule): Double = when (rule.cadence) {
+    com.finora.app.domain.model.Cadence.DAILY -> rule.amountPositive * 30.0
+    com.finora.app.domain.model.Cadence.WEEKLY -> rule.amountPositive * 4.345
+    com.finora.app.domain.model.Cadence.BIWEEKLY -> rule.amountPositive * 2.1725
+    com.finora.app.domain.model.Cadence.MONTHLY -> rule.amountPositive.toDouble()
+    com.finora.app.domain.model.Cadence.YEARLY -> rule.amountPositive / 12.0
+}
 
-private fun List<Double>.median(): Double {
-    if (isEmpty()) return 0.0
-    val sorted = sorted()
-    return if (size % 2 == 0) {
-        (sorted[size / 2 - 1] + sorted[size / 2]) / 2.0
-    } else {
-        sorted[size / 2]
+private fun shouldInjectPredictedSalary(
+    predictedSalary: SalaryPrediction,
+    recurringRules: List<RecurringRule>
+): Boolean {
+    val zoneId = ZoneId.systemDefault()
+    val recurringIncomeRules = recurringRules.filter { it.isActive && it.type == TransactionType.INCOME }
+    if (recurringIncomeRules.isEmpty()) return true
+
+    // Skip prediction only if an existing recurring income is both:
+    // 1) close in amount and 2) close in next payout date.
+    // This prevents suppressing a legit near-term salary prediction when a stale/misaligned rule exists.
+    val overlappingRuleExists = recurringIncomeRules.any { rule ->
+        val diffRatio = kotlin.math.abs(rule.amountPositive - predictedSalary.amount).toDouble() /
+            maxOf(predictedSalary.amount.toDouble(), 1.0)
+        if (diffRatio > 0.20) return@any false
+
+        val ruleDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+        val dateGap = kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(ruleDate, predictedSalary.nextDate))
+        dateGap <= 7
     }
+    return !overlappingRuleExists
 }
