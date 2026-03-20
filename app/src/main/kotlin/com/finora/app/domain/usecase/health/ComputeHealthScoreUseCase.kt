@@ -99,8 +99,8 @@ class ComputeHealthScoreUseCase @Inject constructor() {
     }
 
     private fun computeSavingsRate(transactions: List<Transaction>): Double {
-        val income  = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
-        val expense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
+        val income  = transactions.filter { it.type == TransactionType.INCOME && it.source != "initial" }.sumOf { it.amountPositive }
+        val expense = transactions.filter { it.type == TransactionType.EXPENSE && it.source != "initial" }.sumOf { it.amountPositive }
         if (income <= 0L) return 0.0
         return ((income - expense).toDouble() / income.toDouble()).coerceIn(0.0, 1.0)
     }
