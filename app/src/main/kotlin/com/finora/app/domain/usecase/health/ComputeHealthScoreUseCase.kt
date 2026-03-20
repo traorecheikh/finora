@@ -2,6 +2,9 @@ package com.finora.app.domain.usecase.health
 
 import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.domain.model.*
+import com.finora.app.domain.usecase.shared.buildExpenseNormalizationProfile
+import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 import kotlin.math.roundToInt
 
@@ -15,10 +18,13 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         liquidityRatio: Double? = null,
         previousScore: Int?,
     ): HealthScore {
-        val monthlyExpenses = recentTransactions
-            .filter { it.type == TransactionType.EXPENSE }
-            .filter { it.occurredAt >= System.currentTimeMillis() - 30L * 24 * 3600 * 1000 }
-            .sumOf { it.amountPositive }
+        val zoneId = ZoneId.systemDefault()
+        val monthlyExpenses = buildExpenseNormalizationProfile(
+            transactions = recentTransactions,
+            today = LocalDate.now(zoneId),
+            zoneId = zoneId,
+            historyWindowDays = 30
+        ).normalizedTotal
             .coerceAtLeast(30_000L) // Lower floor: keeps score fair for frugal users while avoiding divide-by-zero
 
         val savingsRate   = computeSavingsRate(recentTransactions)

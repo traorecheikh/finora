@@ -10,6 +10,7 @@ import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.promotionEvents
 import com.finora.app.domain.usecase.forecast.SalaryPrediction
+import com.finora.app.domain.usecase.shared.buildExpenseNormalizationProfile
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -72,17 +73,12 @@ class ComputeForecastUseCase @Inject constructor() {
 
         val historyWindowDays = 30
         val historyStart = today.minusDays(historyWindowDays.toLong())
-        val historicalExpenseByDate = recentTransactions
-            .asSequence()
-            .filter { it.source != "initial" }
-            .filter { it.type == TransactionType.EXPENSE }
-            .map { t ->
-                val date = Instant.ofEpochMilli(t.occurredAt).atZone(zoneId).toLocalDate()
-                date to t.amountPositive
-            }
-            .filter { (date, _) -> !date.isBefore(historyStart) && date.isBefore(today) }
-            .groupBy({ it.first }, { it.second })
-            .mapValues { (_, amounts) -> amounts.sum() }
+        val expenseProfile = buildExpenseNormalizationProfile(
+            transactions = recentTransactions,
+            today = today,
+            zoneId = zoneId,
+            historyWindowDays = historyWindowDays
+        )
 
         val observedDays = recentTransactions
             .asSequence()
@@ -94,7 +90,7 @@ class ComputeForecastUseCase @Inject constructor() {
 
         val historicalSeries = (1..historyWindowDays).map { daysBack ->
             val date = today.minusDays(daysBack.toLong())
-            date to -(historicalExpenseByDate[date] ?: 0L)
+            date to -(expenseProfile.normalizedDailyTotals[date] ?: 0L)
         }
 
         val coverageRatio = observedDays.toDouble() / historyWindowDays.toDouble()
@@ -106,8 +102,7 @@ class ComputeForecastUseCase @Inject constructor() {
             recentTransactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }.toDouble()
         }
         val txExpenseMonthly = run {
-            val thirtyDaysAgoMs = System.currentTimeMillis() - 30L * 24 * 3600 * 1000L
-            recentTransactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }.toDouble()
+            expenseProfile.normalizedTotal.toDouble()
         }
         val totalMonthlyIncome = maxOf(ruleMonthlyIncome, txIncomeMonthly).coerceAtLeast(1.0)
         
@@ -280,6 +275,9 @@ class ComputeForecastUseCase @Inject constructor() {
                 "conservatism" to "%.2f".format(java.util.Locale.US, conservatism),
                 "observedDays30" to observedDays,
                 "coverageRatio" to "%.3f".format(java.util.Locale.US, coverageRatio),
+                "expenseOutlierDays30" to expenseProfile.outlierDays.size,
+                "expenseOutlierTx30" to expenseProfile.outlierTransactionCount,
+                "normalizedExpense30" to expenseProfile.normalizedTotal,
                 "weekdayBaseline" to weekdayBaselineRaw.roundToLong(),
                 "weekendBaseline" to weekendBaselineRaw.roundToLong(),
                 "consWeekdayBaseline" to conservativeWeekdayBaseline.roundToLong(),
@@ -310,12 +308,9 @@ data class ProjectionSetupStatus(
 )
 
 fun projectionSetupStatus(recurringRules: List<RecurringRule>): ProjectionSetupStatus {
-    val missing = recurringRules
-        .filter { it.isActive && it.type == TransactionType.INCOME && it.echeanceDate == null }
-        .map { it.id }
     return ProjectionSetupStatus(
-        isComplete = missing.isEmpty(),
-        missingIncomeRuleIds = missing
+        isComplete = true,
+        missingIncomeRuleIds = emptyList()
     )
 }
 
