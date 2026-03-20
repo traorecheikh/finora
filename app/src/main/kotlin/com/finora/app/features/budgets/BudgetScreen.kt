@@ -42,6 +42,7 @@ import com.finora.app.ui.theme.FinoraBlue
 import com.finora.app.ui.theme.FinoraGreen
 import com.finora.app.ui.theme.FinoraOrange
 import com.finora.app.ui.theme.FinoraRed
+import kotlin.math.roundToLong
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,9 +52,11 @@ fun BudgetScreen(
     onNavigateToHistory: () -> Unit = {}
 ) {
     val statuses by viewModel.budgetStatuses.collectAsState()
+    val monthlyNetFlow by viewModel.monthlyNetFlow.collectAsState()
     var showAddSheet by remember { mutableStateOf(false) }
     var editingBudget by remember { mutableStateOf<com.finora.app.domain.model.Budget?>(null) }
     var budgetToDelete by remember { mutableStateOf<BudgetStatus?>(null) }
+    var quickPercent by remember { mutableStateOf<Int?>(null) }
 
     val totalBudget = statuses.sumOf { it.budget.limitAmount }
     val totalSpent = statuses.sumOf { it.spent }
@@ -109,6 +112,40 @@ fun BudgetScreen(
                 }
             }
 
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("ALLOCATIONS % DU NET", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "Net du cycle: ${monthlyNetFlow.formatFcfa()}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (monthlyNetFlow >= 0L) FinoraGreen else FinoraRed
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(5, 10, 20).forEach { pct ->
+                                AssistChip(
+                                    onClick = {
+                                        quickPercent = pct
+                                        showAddSheet = true
+                                    },
+                                    label = { Text("$pct%") }
+                                )
+                            }
+                        }
+                        Text(
+                            "Exemple: allouer 5% du net mensuel à une enveloppe.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             if (statuses.isEmpty()) {
                 item {
                     Box(modifier = Modifier.fillParentMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
@@ -131,9 +168,15 @@ fun BudgetScreen(
         val categories by viewModel.categories.collectAsState()
         AddBudgetSheet(
             categories = categories,
-            onDismiss = { showAddSheet = false },
+            netMonthlyFlow = monthlyNetFlow,
+            initialNetPercent = quickPercent,
+            onDismiss = {
+                quickPercent = null
+                showAddSheet = false
+            },
             onConfirm = { period, scope, categoryId, limit, rollover ->
                 viewModel.addBudget(period, scope, categoryId, limit, rollover)
+                quickPercent = null
                 showAddSheet = false
             }
         )
@@ -144,6 +187,7 @@ fun BudgetScreen(
         AddBudgetSheet(
             initialBudget = budget,
             categories = categories,
+            netMonthlyFlow = monthlyNetFlow,
             onDismiss = { editingBudget = null },
             onConfirm = { period, scope, categoryId, limit, rollover ->
                 viewModel.updateBudget(budget.copy(
@@ -296,6 +340,8 @@ fun BudgetStatusCard(status: BudgetStatus, onEdit: () -> Unit, onDelete: () -> U
 fun AddBudgetSheet(
     initialBudget: com.finora.app.domain.model.Budget? = null,
     categories: List<com.finora.app.domain.model.Category>,
+    netMonthlyFlow: Long = 0L,
+    initialNetPercent: Int? = null,
     onDismiss: () -> Unit,
     onConfirm: (BudgetPeriod, BudgetScope, Long?, Long, RolloverPolicy) -> Unit
 ) {
@@ -305,6 +351,15 @@ fun AddBudgetSheet(
     var rolloverPolicy by remember(initialBudget) { mutableStateOf(initialBudget?.rolloverPolicy ?: RolloverPolicy.NONE) }
     var selectedCategoryId by remember(initialBudget) { mutableStateOf(initialBudget?.categoryId) }
     var categoryExpanded by remember { mutableStateOf(false) }
+    var inputMode by remember(initialBudget, initialNetPercent, netMonthlyFlow) {
+        mutableStateOf(
+            if (initialBudget == null && initialNetPercent != null && netMonthlyFlow > 0L) BudgetInputMode.PERCENT_OF_NET
+            else BudgetInputMode.FIXED
+        )
+    }
+    var netPercentText by remember(initialBudget, initialNetPercent) {
+        mutableStateOf(initialNetPercent?.toString() ?: "10")
+    }
 
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
@@ -370,17 +425,66 @@ fun AddBudgetSheet(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            if (netMonthlyFlow > 0L) {
+                Column {
+                    Text("Mode de calcul", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = inputMode == BudgetInputMode.FIXED,
+                            onClick = { inputMode = BudgetInputMode.FIXED },
+                            label = { Text("Montant fixe") }
+                        )
+                        FilterChip(
+                            selected = inputMode == BudgetInputMode.PERCENT_OF_NET,
+                            onClick = { inputMode = BudgetInputMode.PERCENT_OF_NET },
+                            label = { Text("% du net") }
+                        )
+                    }
+                }
+            }
+
+            val parsedPercent = netPercentText.toIntOrNull()?.coerceIn(1, 100)
+            val derivedMonthly = if (parsedPercent != null && netMonthlyFlow > 0L) {
+                ((netMonthlyFlow.toDouble() * parsedPercent.toDouble()) / 100.0).roundToLong()
+            } else null
+            val derivedForPeriod = when {
+                derivedMonthly == null -> null
+                period == BudgetPeriod.MONTHLY -> derivedMonthly
+                else -> (derivedMonthly.toDouble() / 4.345).roundToLong().coerceAtLeast(1L)
+            }
+
+            if (inputMode == BudgetInputMode.PERCENT_OF_NET) {
+                FinoraTextField(
+                    value = netPercentText,
+                    onValueChange = { netPercentText = it },
+                    label = "Pourcentage du net (${netMonthlyFlow.formatFcfa()})",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Enveloppe estimée: ${(derivedForPeriod ?: 0L).formatFcfa()} (${period.display.lowercase()})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             
             Spacer(modifier = Modifier.height(16.dp))
-            
-            val canConfirm = limitAmount.toMoneyAmountOrNull()?.let { it > 0L } == true &&
+
+            val resolvedLimit = if (inputMode == BudgetInputMode.PERCENT_OF_NET) derivedForPeriod else limitAmount.toMoneyAmountOrNull()
+            val canConfirm = resolvedLimit?.let { it > 0L } == true &&
                     (scope != BudgetScope.CATEGORY || selectedCategoryId != null)
             
             FinoraButton(
-                onClick = { limitAmount.toMoneyAmountOrNull()?.let { if (it > 0L) onConfirm(period, scope, selectedCategoryId, it, rolloverPolicy) } },
+                onClick = { resolvedLimit?.let { if (it > 0L) onConfirm(period, scope, selectedCategoryId, it, rolloverPolicy) } },
                 text = if (initialBudget != null) "Mettre à jour" else "Créer le budget",
                 enabled = canConfirm
             )
         }
     }
+}
+
+private enum class BudgetInputMode {
+    FIXED,
+    PERCENT_OF_NET
 }

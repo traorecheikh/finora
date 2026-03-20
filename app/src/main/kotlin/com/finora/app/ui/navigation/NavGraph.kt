@@ -38,9 +38,6 @@ sealed interface Screen {
     @Serializable data object RecurringRules : Screen
     @Serializable data object Categories : Screen
     @Serializable data object Migration : Screen
-    @Serializable data object AnnualReport : Screen
-    @Serializable data object TransactionAnalytics : Screen
-    @Serializable data object Calendar : Screen
     @Serializable data object BudgetHistory : Screen
     @Serializable data class GoalDetail(val goalId: Long) : Screen
     @Serializable data object DataHealth : Screen
@@ -77,10 +74,7 @@ fun FinoraNavHost(
                 onNavigateToGoals = { navController.navigate(Screen.Goals) },
                 onNavigateToAssistant = { prompt -> 
                     navController.navigate(Screen.Assistant(initialPrompt = prompt)) 
-                },
-                onNavigateToAnnualReport = { navController.navigate(Screen.AnnualReport) },
-                onNavigateToAnalytics = { navController.navigate(Screen.TransactionAnalytics) },
-                onNavigateToCalendar = { navController.navigate(Screen.Calendar) }
+                }
             )
         }
         composable<Screen.Transactions> {
@@ -139,8 +133,7 @@ fun FinoraNavHost(
                 onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
                 onNavigateToCategories = { navController.navigate(Screen.Categories) },
                 onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) },
-                onNavigateToDataHealth = { navController.navigate(Screen.DataHealth) },
-                onNavigateToAnnualReport = { navController.navigate(Screen.AnnualReport) }
+                onNavigateToDataHealth = { navController.navigate(Screen.DataHealth) }
             )
         }
         composable<Screen.DataHealth> {
@@ -176,21 +169,6 @@ fun FinoraNavHost(
                         popUpTo(Screen.Migration) { inclusive = true }
                     }
                 }
-            )
-        }
-        composable<Screen.AnnualReport> {
-            com.finora.app.features.insights.AnnualReportScreen(
-                onBack = { navController.navigateUp() }
-            )
-        }
-        composable<Screen.TransactionAnalytics> {
-            com.finora.app.features.insights.TransactionAnalyticsScreen(
-                onBack = { navController.navigateUp() }
-            )
-        }
-        composable<Screen.Calendar> {
-            com.finora.app.features.calendar.CalendarScreen(
-                onNavigateBack = { navController.navigateUp() }
             )
         }
     }

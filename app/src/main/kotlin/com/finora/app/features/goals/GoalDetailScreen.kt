@@ -50,11 +50,11 @@ fun GoalDetailScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             val kindLabel = when (uiState.goalKind) {
-                GoalKind.SAVINGS -> "Épargne"
+                GoalKind.SAVINGS -> "Patrimoine"
                 GoalKind.WEALTH_PATHWAY -> "Patrimoine"
                 GoalKind.DEBT -> "Dette"
             }
-            AssistChip(onClick = {}, label = { Text(kindLabel) })
+            AssistChip(onClick = {}, label = { Text("Objectif $kindLabel") })
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -91,8 +91,37 @@ fun GoalDetailScreen(
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Constance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Rythme récent", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(uiState.streakLabel, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Épargne nette mensuelle", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("${uiState.monthlySurplus.formatFcfa()} / mois", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        uiState.savingsDefinition,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Effort mensuel requis", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (uiState.requiredMonthlyEffort > 0) "${uiState.requiredMonthlyEffort.formatFcfa()} / mois" else "Non requis",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Prochaine action", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(uiState.nextAction, style = MaterialTheme.typography.bodyMedium)
                 }
             }
 

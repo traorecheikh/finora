@@ -41,15 +41,14 @@ fun HomeScreen(
     onNavigateToAddTransaction: () -> Unit = {},
     onNavigateToWaveInbox: () -> Unit = {},
     onNavigateToGoals: () -> Unit = {},
-    onNavigateToAssistant: (String?) -> Unit = {},
-    onNavigateToAnnualReport: () -> Unit = {},
-    onNavigateToAnalytics: () -> Unit = {},
-    onNavigateToCalendar: () -> Unit = {}
+    onNavigateToAssistant: (String?) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
+    var balanceVisible by remember { mutableStateOf(state.isBalanceVisible) }
     val scrollState = rememberLazyListState()
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val headerAlpha by animateFloatAsState(if (scrollState.firstVisibleItemIndex > 0) 0f else 1f, label = "Alpha")
+    LaunchedEffect(state.isBalanceVisible) { balanceVisible = state.isBalanceVisible }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         val weeklyReviewData = state.weeklyReviewData
@@ -91,50 +90,31 @@ fun HomeScreen(
                         balance = state.balance, 
                         trend = state.netWorthTrend, 
                         savingsRate = state.savingsRate,
-                        isVisible = state.isBalanceVisible,
+                        isVisible = balanceVisible,
                         onToggleVisibility = { 
                             if (state.hapticFeedbackEnabled) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            viewModel.toggleBalanceVisibility() 
+                            val next = !balanceVisible
+                            balanceVisible = next
+                            viewModel.setBalanceVisibility(next)
                         }
                     ) 
                 }
 
                 item {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        SafeToSpendCard(state.safeToSpendToday, modifier = Modifier.weight(1f))
-                        MetricCard(
-                            "AUTONOMIE (30j)",
-                            if (state.isRunwayCapped) "${state.runwayDays}+ Jours" else "${state.runwayDays} Jours",
-                            Icons.AutoMirrored.Rounded.TrendingUp,
-                            FinoraOrange,
+                        SafeToSpendCard(
+                            amount = state.safeToSpendToday,
+                            isVisible = balanceVisible,
                             modifier = Modifier.weight(1f)
                         )
-                    }
-                }
-
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        val currentYear = java.time.LocalDate.now().year
-                        SuggestionChip(
-                            onClick = onNavigateToAnnualReport,
-                            label = { Text("Bilan $currentYear") },
-                            icon = { Icon(Icons.Rounded.HistoryEdu, null, Modifier.size(18.dp)) },
-                            colors = SuggestionChipDefaults.suggestionChipColors(labelColor = FinoraBlue)
-                        )
-                        SuggestionChip(
-                            onClick = onNavigateToAnalytics,
-                            label = { Text("Analyses") },
-                            icon = { Icon(Icons.Rounded.BarChart, null, Modifier.size(18.dp)) },
-                            colors = SuggestionChipDefaults.suggestionChipColors(labelColor = FinoraOrange)
-                        )
-                        SuggestionChip(
-                            onClick = onNavigateToCalendar,
-                            label = { Text("Calendrier") },
-                            icon = { Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(18.dp)) },
-                            colors = SuggestionChipDefaults.suggestionChipColors(labelColor = FinoraGreen)
+                        MetricCard(
+                            title = "AUTONOMIE FINANCIÈRE",
+                            value = if (state.isRunwayCapped) "${state.runwayDays}+ jours" else "${state.runwayDays} jours",
+                            Icons.AutoMirrored.Rounded.TrendingUp,
+                            FinoraOrange,
+                            isVisible = balanceVisible,
+                            infoText = "Estimation de vos jours de couverture au rythme actuel, en tenant compte des tendances récentes et des engagements récurrents.",
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -384,7 +364,7 @@ fun BalanceCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(150.dp)
+            .height(182.dp)
     ) {
         // Front face
         Card(
@@ -396,26 +376,78 @@ fun BalanceCard(
             shape = RoundedCornerShape(32.dp),
             colors = CardDefaults.cardColors(containerColor = Color.Transparent)
         ) {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF334155))))) {
-                Column(Modifier.padding(24.dp).fillMaxSize(), verticalArrangement = Arrangement.Center) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(FinoraBlue, Color(0xFF1B6FD9), Color(0xFF47A3FF))
+                        )
+                    )
+            ) {
+                Column(Modifier.padding(20.dp).fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("SOLDE TOTAL", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp), color = Color.White.copy(alpha = 0.5f))
-                        IconButton(onClick = onToggleVisibility, modifier = Modifier.size(24.dp)) {
+                        IconButton(
+                            onClick = onToggleVisibility,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                        ) {
                             Icon(
                                 if (isVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                                 null,
-                                tint = Color.White.copy(alpha = 0.5f),
-                                modifier = Modifier.size(18.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(34.dp)
+                                .height(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFFCFB97C))
+                        ) {
+                            HorizontalDivider(
+                                modifier = Modifier.align(Alignment.Center).fillMaxWidth(),
+                                color = Color(0xFFB09B5C).copy(alpha = 0.7f)
+                            )
+                        }
+                        Text(
+                            "FINORA BANK",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        if (isVisible) balance.formatFcfa() else "••••••",
-                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black),
+                        if (isVisible) "5339 19** **** 01${(balance % 100).toString().padStart(2, '0')}" else "•••• •••• •••• ••••",
+                        style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                    Text(
+                        if (isVisible) balance.formatFcfa() else "•••••••• FCFA",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
                         color = Color.White
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text("Tendance →", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.35f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Finora Mastercard", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.45f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(Color(0xFFFF5F00).copy(alpha = 0.9f)))
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(Color(0xFFEB001B).copy(alpha = 0.9f)))
+                        }
+                    }
                 }
             }
         }
@@ -429,7 +461,7 @@ fun BalanceCard(
             shape = RoundedCornerShape(32.dp),
             colors = CardDefaults.cardColors(containerColor = Color.Transparent)
         ) {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF1E3A5F))))) {
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF124A9A), Color(0xFF0F2F63))))) {
                 Column(Modifier.padding(20.dp).fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                     val trendDelta = if (trend.size >= 2) trend.last() - trend.first() else 0L
                     val trendColor = if (trendDelta >= 0) FinoraGreen else FinoraRed
@@ -514,8 +546,64 @@ fun BudgetStatusStrip(statuses: List<BudgetStatus>) {
         }
     }
 }
-@Composable fun SafeToSpendCard(a: Long, modifier: Modifier = Modifier) { Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(16.dp)) { Text("DÉPENSE SÛRE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(a.formatFcfa(), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = if (a > 0) FinoraGreen else FinoraRed); Text("/ jour", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } } }
-@Composable fun MetricCard(t: String, v: String, i: ImageVector, c: Color, modifier: Modifier = Modifier) { Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(16.dp)) { Icon(i, null, tint = c, modifier = Modifier.size(20.dp)); Spacer(Modifier.height(8.dp)); Text(t, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(v, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } } }
+@Composable
+fun SafeToSpendCard(amount: Long, isVisible: Boolean, modifier: Modifier = Modifier) {
+    Card(
+        modifier,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("DISPONIBLE AUJOURD'HUI", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (isVisible) amount.formatFcfa() else "••••••",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = if (amount > 0) FinoraGreen else FinoraRed
+            )
+            Text("jusqu'à minuit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun MetricCard(
+    title: String,
+    value: String,
+    icon: ImageVector,
+    color: Color,
+    isVisible: Boolean,
+    infoText: String,
+    modifier: Modifier = Modifier
+) {
+    var showInfo by remember { mutableStateOf(false) }
+    Card(
+        modifier,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
+                IconButton(onClick = { showInfo = true }, modifier = Modifier.size(20.dp)) {
+                    Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (isVisible) value else "••••••", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+    }
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("OK") } },
+            title = { Text(title) },
+            text = { Text(infoText) }
+        )
+    }
+}
 @Composable fun TechnicalActionCard(t: String, s: String, i: ImageVector, onClick: () -> Unit) {
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Card(

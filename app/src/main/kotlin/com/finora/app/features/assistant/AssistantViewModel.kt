@@ -11,6 +11,7 @@ import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.*
 import com.finora.app.domain.repository.*
 import com.finora.app.domain.usecase.health.ComputeHealthScoreUseCase
+import com.finora.app.domain.usecase.health.ComputeSpendingCapacityUseCase
 import com.finora.app.domain.usecase.forecast.PredictSalaryUseCase
 import com.finora.app.domain.usecase.insight.GenerateInsightsUseCase
 import com.finora.app.domain.usecase.insight.InsightConfig
@@ -87,9 +88,17 @@ data class AssistantUiState(
     val liquidityRatio: Float = 0f,
     val diversificationScore: Int = 0,
     val projection1y: Long = 0L,
-    val projection5yHypothetical: Long = 0L,
     val projectionSetupBlocked: Boolean = false,
     val projectionSetupMissingCount: Int = 0,
+    val daysUntilPayday: Int = 0,
+    val recurringUntilPayday: Long = 0L,
+    val budgetOvershoot: Long = 0L,
+    val budgetPressureCount: Int = 0,
+    val emergencyFundTarget: Long = 0L,
+    val emergencyFundGap: Long = 0L,
+    val topExpenseCategoryName: String = "N/A",
+    val topExpenseCategoryAmount: Long = 0L,
+    val topExpenseCategoryShare: Int = 0,
     val healthScore: HealthScore? = null,
     val goals: List<GoalWithEta> = emptyList(),
     val pathways: List<Pathway> = emptyList(),
@@ -109,6 +118,7 @@ class AssistantViewModel @Inject constructor(
     private val generateInsightsUseCase: GenerateInsightsUseCase,
     private val computeForecastUseCase: com.finora.app.domain.usecase.forecast.ComputeForecastUseCase,
     private val computeHealthScoreUseCase: ComputeHealthScoreUseCase,
+    private val computeSpendingCapacityUseCase: ComputeSpendingCapacityUseCase,
     private val predictSalaryUseCase: com.finora.app.domain.usecase.forecast.PredictSalaryUseCase,
     private val coreIdentityEngine: CoreIdentityEngine,
     private val geminiService: GeminiService
@@ -176,13 +186,6 @@ class AssistantViewModel @Inject constructor(
         val p30 = forecast?.points?.getOrNull(minOf(30, horizon))?.projectedBalance ?: worth
         val p180 = forecast365?.points?.getOrNull(180)?.projectedBalance ?: worth
         val p365 = forecast365?.points?.lastOrNull()?.projectedBalance ?: worth
-        val p5yHyp = if (!projectionBlocked) {
-            com.finora.app.domain.usecase.forecast.computeHypothetical5yProjection(
-                currentBalance = worth,
-                recurringRules = rules,
-                defaultAnnualGrowthPct = 6.0
-            )
-        } else worth
         val runwayFromForecast = forecast?.points?.indexOfFirst { it.projectedBalance <= 0 } ?: -1
 
         val catMap = cats.associateBy { it.id }
@@ -193,44 +196,36 @@ class AssistantViewModel @Inject constructor(
             }.sortedByDescending { it.amount }.take(5)
         } else emptyList()
 
-        val liqRatio = if (exp30 > 0) (worth.toDouble() / exp30.toDouble()).toFloat() else 10f
+        val spending = computeSpendingCapacityUseCase(
+            currentBalance = worth,
+            transactions = txs,
+            budgets = budgets,
+            recurringRules = rules,
+            payday = payday,
+            now = now
+        )
+        val liqRatio = spending.liquidityRatio.toFloat()
         val divScore = ((spendingDist.size.toFloat() / 5f) * 100f).toInt().coerceIn(0, 100)
-        val analyticalRunway = if (exp30 > 0L) (worth.toDouble() * 30.0 / exp30.toDouble()).toInt().coerceIn(0, 3650) else 3650
+        val analyticalRunway = if (spending.burnRateMonthly > 0L) {
+            (worth.toDouble() * 30.0 / spending.burnRateMonthly.toDouble()).toInt().coerceIn(0, 3650)
+        } else 3650
         val runwayDays = if (runwayFromForecast >= 0) runwayFromForecast else analyticalRunway
         val isRunwayCapped = runwayFromForecast < 0 && analyticalRunway >= 3650
         val cashRunwayDays = runwayDays
 
-        val safePayday = payday.coerceIn(1, 28)
-        val paydayStartDate = if (now.dayOfMonth >= safePayday) now.withDayOfMonth(safePayday) else now.minusMonths(1).withDayOfMonth(safePayday)
-        val paydayStartMs = paydayStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val budgetStatuses = budgets.map { b ->
-            val start = if (b.period == BudgetPeriod.WEEKLY) now.minusDays(now.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli() else paydayStartMs
-            val spent = txs.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= start && (b.scope == BudgetScope.GLOBAL || it.categoryId == b.categoryId) }.sumOf { it.amountPositive }
-            BudgetStatus(b, spent)
-        }
-        val overshoot = budgetStatuses.sumOf { (it.spent - it.effectiveLimit).coerceAtLeast(0L) }
-        val nextPaydayDate = if (now.dayOfMonth < safePayday) now.withDayOfMonth(safePayday) else now.plusMonths(1).withDayOfMonth(safePayday)
-        val recurringUntilPayday = rules
-            .filter { it.isActive && it.type == TransactionType.EXPENSE }
-            .sumOf { rule ->
-                var nextDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
-                var total = 0L
-                var guard = 0
-                while (!nextDate.isAfter(nextPaydayDate) && guard < 120) {
-                    if (!nextDate.isBefore(now)) total += rule.amountPositive
-                    nextDate = rule.cadence.advance(nextDate)
-                    guard++
-                }
-                total
-            }
-        val margin = (worth - exp30 - overshoot - recurringUntilPayday).coerceAtLeast(0L)
-
-        val daysUntilPayday = java.time.temporal.ChronoUnit.DAYS.between(now, nextPaydayDate).coerceAtLeast(1)
-        val buffer = (worth - overshoot - recurringUntilPayday).coerceAtLeast(0L)
-        val rawDailyLimit = if (daysUntilPayday > 0L) (buffer / daysUntilPayday).coerceAtLeast(0L) else 0L
-        val todayMs = now.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val todayExp = txs.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }.sumOf { it.amountPositive }
-        val dailyDisp = (rawDailyLimit - todayExp).coerceAtLeast(0L)
+        val budgetStatuses = spending.budgetStatuses
+        val overshoot = spending.overshoot
+        val nextPaydayDate = spending.nextPaydayDate
+        val recurringUntilPayday = spending.recurringUntilPayday
+        val margin = spending.bufferUntilPayday
+        val daysUntilPayday = spending.daysUntilPayday
+        val rawDailyLimit = spending.dailySafeSpendRaw
+        val todayExp = spending.todayExpense
+        val dailyDisp = spending.dailySafeSpend
+        val budgetPressureCount = budgetStatuses.count { it.isOverBudget }
+        val emergencyFundTarget = (spending.burnRateMonthly * 6L).coerceAtLeast(0L)
+        val emergencyFundGap = (emergencyFundTarget - worth).coerceAtLeast(0L)
+        val topExpenseCategory = spendingDist.firstOrNull()
 
         val health = computeHealthScoreUseCase(
             recentTransactions = tx30,
@@ -342,7 +337,6 @@ class AssistantViewModel @Inject constructor(
                 "projected30" to p30,
                 "projected6m" to p180,
                 "projected1y" to p365,
-                "projected5yHyp" to p5yHyp,
                 "projectedLow90" to low90,
                 "projectionBlocked" to projectionBlocked,
                 "projectionMissingCount" to projectionSetup.missingIncomeRuleIds.size,
@@ -350,12 +344,12 @@ class AssistantViewModel @Inject constructor(
                 "analyticalRunway" to analyticalRunway,
                 "runwayDays" to runwayDays,
                 "runwayCapped" to isRunwayCapped,
-                "payday" to safePayday,
+                "payday" to payday,
                 "nextPaydayDate" to nextPaydayDate,
                 "daysUntilPayday" to daysUntilPayday,
                 "recurringUntilPayday" to recurringUntilPayday,
                 "overshoot" to overshoot,
-                "buffer" to buffer,
+                "buffer" to margin,
                 "rawDailyLimit" to rawDailyLimit,
                 "todayExpense" to todayExp,
                 "dailyDisposable" to dailyDisp,
@@ -391,23 +385,31 @@ class AssistantViewModel @Inject constructor(
             isNetFlowMonthSafe = isSafe,
             savingsRate30d = if (inc30 > 0L) flow30.toDouble() / inc30.toDouble() else 0.0,
             avgSavingsRate = run { val tx90 = txs.filter { it.occurredAt >= ninetyDaysAgo }; val inc90 = tx90.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }; val flow90 = tx90.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }; if (inc90 > 0L) flow90.toDouble() / inc90.toDouble() else 0.0 },
-            burnRateMonthly = exp30,
-            burnRateDaily = exp30 / 30L,
+            burnRateMonthly = spending.burnRateMonthly,
+            burnRateDaily = spending.burnRateDaily,
             cashRunwayDays = cashRunwayDays,
             isRunwayCapped = isRunwayCapped,
             stabilityScore = health.value,
             liquidityRatio = liqRatio,
             diversificationScore = divScore,
             projection1y = p365,
-            projection5yHypothetical = p5yHyp,
             projectionSetupBlocked = projectionBlocked,
             projectionSetupMissingCount = projectionSetup.missingIncomeRuleIds.size,
+            daysUntilPayday = daysUntilPayday.toInt(),
+            recurringUntilPayday = recurringUntilPayday,
+            budgetOvershoot = overshoot,
+            budgetPressureCount = budgetPressureCount,
+            emergencyFundTarget = emergencyFundTarget,
+            emergencyFundGap = emergencyFundGap,
+            topExpenseCategoryName = topExpenseCategory?.categoryName ?: "N/A",
+            topExpenseCategoryAmount = topExpenseCategory?.amount ?: 0L,
+            topExpenseCategoryShare = ((topExpenseCategory?.percentage ?: 0f) * 100f).roundToInt(),
             healthScore = health,
             goals = goalsWithEta,
             pathways = pathwayResults,
             isLoading = false
         )
-    }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.Lazily, 1)
+    }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
 
     // 2. Final UI Flow (Instant Tab Switching)
     val uiState: StateFlow<AssistantUiState> = combine(
@@ -421,7 +423,7 @@ class AssistantViewModel @Inject constructor(
             chatHistory = chat,
             isProcessing = proc
         )
-    }.stateIn(viewModelScope, SharingStarted.Lazily, AssistantUiState(isLoading = true))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AssistantUiState(isLoading = true))
 
     fun onModeSelected(m: AssistantMode) { _selectedMode.value = m }
     fun onAnchorClicked(a: InsightAnchor) {

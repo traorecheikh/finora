@@ -21,14 +21,19 @@ object WaveParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val BALANCE_ONLY = Regex(
+        """Nouveau\s+solde:\s*${AMT}""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val MERCHANT_PAYMENT = Regex(
-        """(?:Paiement réussi!\s*)?Paiement de ${AMT}\s+à\s+(.+?)\s+effectué\.(?:\s*Nouveau solde:\s*${AMT})?(?:\.)?""",
+        """(?:Paiement réussi!\s*)?Paiement de ${AMT}\s+à\s+(.+?)\s+effectué\.*""",
         RegexOption.IGNORE_CASE
     )
 
     private val MERCHANT_PAYMENT_ALT = Regex(
-        """Vous\s+avez\s+pay[ée]\s+${AMT}\s+[aà]\s+(.+?)(?=\s+(?:le\s+\d{1,2}(?:/|\s+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre))|Frais:|Nouveau\s+solde:|$))(?:\s+le\s+\d{1,2}(?:/|\s+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)).*?(?=\s+(?:Frais:|Nouveau\s+solde:|$)))?\s*(?:Frais:\s*${AMT}\s*)?(?:Nouveau\s+solde:\s*${AMT})?(?:\.)?""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        """Vous\s+avez\s+pay[ée]\s+${AMT}\s+[aà]\s+(.+?)(?=\s+(?:le\s+\d|Frais|Nouveau|${'$'}))""",
+        RegexOption.IGNORE_CASE
     )
 
     private val TRANSFER_OUT = Regex(
@@ -77,25 +82,25 @@ object WaveParser {
     private fun parseMerchantPayment(text: String): WaveDraftTransaction? {
         val canonical = MERCHANT_PAYMENT.find(text)
         if (canonical != null) {
-            val balance = canonical.groupValues.getOrNull(3).orEmpty()
+            val balance = BALANCE_ONLY.find(text)?.groupValues?.getOrNull(1)?.let(::cleanAmount)
             return WaveDraftTransaction(
                 type = TransactionType.EXPENSE,
                 amount = cleanAmount(canonical.groupValues[1]),
                 counterparty = canonical.groupValues[2].trim().trimEnd('.', ','),
-                waveBalance = balance.takeIf { it.isNotBlank() }?.let(::cleanAmount),
+                waveBalance = balance,
                 rawText = text
             )
         }
 
         val alt = MERCHANT_PAYMENT_ALT.find(text) ?: return null
-        val fee = alt.groupValues.getOrNull(3).orEmpty()
-        val balance = alt.groupValues.getOrNull(4).orEmpty()
+        val fee = extractFee(text)
+        val balance = BALANCE_ONLY.find(text)?.groupValues?.getOrNull(1)?.let(::cleanAmount)
         return WaveDraftTransaction(
             type = TransactionType.EXPENSE,
             amount = cleanAmount(alt.groupValues[1]),
             counterparty = alt.groupValues[2].trim().trimEnd('.', ','),
-            fee = fee.takeIf { it.isNotBlank() }?.let(::cleanAmount),
-            waveBalance = balance.takeIf { it.isNotBlank() }?.let(::cleanAmount),
+            fee = fee,
+            waveBalance = balance,
             rawText = text
         )
     }

@@ -32,11 +32,8 @@ import com.finora.app.core.ui.FinoraTextField
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.core.util.toMoneyAmountOrNull
 import com.finora.app.domain.model.Cadence
-import com.finora.app.domain.model.PromotionEvent
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.TransactionType
-import com.finora.app.domain.model.promotionEvents
-import com.finora.app.domain.model.toPromotionEventsJson
 import com.finora.app.ui.theme.FinoraBlue
 import com.finora.app.ui.theme.FinoraGreen
 import com.finora.app.ui.theme.FinoraOrange
@@ -57,6 +54,8 @@ fun RecurringRulesScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<RecurringRule?>(null) }
     var ruleToDelete by remember { mutableStateOf<RecurringRule?>(null) }
+    var ruleToToggle by remember { mutableStateOf<RecurringRule?>(null) }
+    var ruleToTrigger by remember { mutableStateOf<RecurringRule?>(null) }
 
     val totalRecurringExpenses = rules.filter { it.type == TransactionType.EXPENSE && it.isActive }.sumOf { it.amountPositive }
     val totalRecurringIncome = rules.filter { it.type == TransactionType.INCOME && it.isActive }.sumOf { it.amountPositive }
@@ -122,10 +121,10 @@ fun RecurringRulesScreen(
                 items(rules, key = { it.id }) { rule ->
                     RecurringRuleItem(
                         rule = rule,
-                        onToggle = { viewModel.toggleRule(rule) },
+                        onToggle = { ruleToToggle = rule },
                         onEdit = { editingRule = rule },
                         onDelete = { ruleToDelete = rule },
-                        onTriggerNow = { viewModel.triggerRuleNow(rule) }
+                        onTriggerNow = { ruleToTrigger = rule }
                     )
                 }
             }
@@ -137,7 +136,7 @@ fun RecurringRulesScreen(
             categories = categories,
             onDismiss = { showAddSheet = false },
             onConfirm = { label, type, amount, cadence, categoryId, echeanceDate, growthPct, promotionEvents ->
-                viewModel.addRule(label, type, amount, cadence, categoryId, echeanceDate, growthPct, promotionEvents)
+                viewModel.addRule(label, type, amount, cadence, categoryId, echeanceDate, null, emptyList())
                 showAddSheet = false
             }
         )
@@ -154,8 +153,8 @@ fun RecurringRulesScreen(
                     cadence = cadence,
                     categoryId = categoryId,
                     echeanceDate = echeanceDate,
-                    hypothesisAnnualGrowthRatePct = growthPct,
-                    promotionEventsJson = promotionEvents.toPromotionEventsJson()
+                    hypothesisAnnualGrowthRatePct = null,
+                    promotionEventsJson = null
                 ))
                 editingRule = null
             }
@@ -183,6 +182,30 @@ fun RecurringRulesScreen(
             dismissButton = {
                 TextButton(onClick = { ruleToDelete = null }) { Text("Annuler") }
             }
+        )
+    }
+
+    ruleToToggle?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { ruleToToggle = null },
+            title = { Text(if (rule.isActive) "Désactiver ce flux ?" else "Activer ce flux ?") },
+            text = { Text("Es-tu sûr(e) de vouloir ${if (rule.isActive) "désactiver" else "activer"} le flux \"${rule.label}\" ?") },
+            confirmButton = {
+                Button(onClick = { viewModel.toggleRule(rule); ruleToToggle = null }) { Text("Confirmer") }
+            },
+            dismissButton = { TextButton(onClick = { ruleToToggle = null }) { Text("Annuler") } }
+        )
+    }
+
+    ruleToTrigger?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { ruleToTrigger = null },
+            title = { Text(if (rule.type == TransactionType.INCOME) "Encaisser maintenant ?" else "Payer maintenant ?") },
+            text = { Text("Es-tu sûr(e) de vouloir forcer l'exécution de \"${rule.label}\" (${rule.amountPositive.formatFcfa()}) maintenant ?") },
+            confirmButton = {
+                Button(onClick = { viewModel.triggerRuleNow(rule); ruleToTrigger = null }) { Text("Confirmer") }
+            },
+            dismissButton = { TextButton(onClick = { ruleToTrigger = null }) { Text("Annuler") } }
         )
     }
 }
@@ -290,7 +313,7 @@ fun AddRecurringRuleSheet(
     initialRule: RecurringRule? = null,
     categories: List<com.finora.app.domain.model.Category>,
     onDismiss: () -> Unit,
-    onConfirm: (String, TransactionType, Long, Cadence, Long?, Long?, Double?, List<PromotionEvent>) -> Unit
+    onConfirm: (String, TransactionType, Long, Cadence, Long?, Long?, Double?, List<com.finora.app.domain.model.PromotionEvent>) -> Unit
 ) {
     var label by remember(initialRule) { mutableStateOf(initialRule?.label ?: "") }
     var type by remember(initialRule) { mutableStateOf(initialRule?.type ?: TransactionType.EXPENSE) }
@@ -301,24 +324,14 @@ fun AddRecurringRuleSheet(
     var categoryExpanded by remember { mutableStateOf(false) }
     var echeanceDateMillis by remember(initialRule) { mutableStateOf(initialRule?.echeanceDate) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var annualGrowthInput by remember(initialRule) {
-        mutableStateOf(
-            initialRule?.hypothesisAnnualGrowthRatePct?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "6"
-        )
-    }
-    var promotionEvents by remember(initialRule) { mutableStateOf(initialRule?.promotionEvents() ?: emptyList()) }
-    var showPromotionDialog by remember { mutableStateOf(false) }
-    var promotionDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-    var promotionMultiplierInput by remember { mutableStateOf("1.2") }
     val scrollState = rememberScrollState()
 
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
         title = if (initialRule != null) "Modifier la Règle" else "Nouvelle Règle"
     ) {
-        val growthPct = annualGrowthInput.toDoubleOrNull()
         val isIncomeSetupValid = if (type == TransactionType.INCOME) {
-            echeanceDateMillis != null && growthPct != null && growthPct >= 0.0
+            echeanceDateMillis != null
         } else true
         val canSubmit = label.isNotBlank() && amount.toMoneyAmountOrNull() != null && isIncomeSetupValid
 
@@ -445,48 +458,6 @@ fun AddRecurringRuleSheet(
                         Text("Échéance: $dateLabel")
                     }
 
-                    FinoraTextField(
-                        value = annualGrowthInput,
-                        onValueChange = { annualGrowthInput = it },
-                        label = "Croissance annuelle hypothétique (%)",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Promotions (hypothétique 5 ans)", style = MaterialTheme.typography.labelMedium)
-                            TextButton(onClick = { showPromotionDialog = true }) { Text("Ajouter") }
-                        }
-                        if (promotionEvents.isEmpty()) {
-                            Text(
-                                "Aucune promotion définie. Exemple: passage stage -> CDD.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            promotionEvents.sortedBy { it.effectiveDateEpochMs }.forEachIndexed { index, event ->
-                                val date = Instant.ofEpochMilli(event.effectiveDateEpochMs).atZone(ZoneId.systemDefault()).toLocalDate()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("$date · x${event.multiplier}", style = MaterialTheme.typography.bodySmall)
-                                    TextButton(onClick = { promotionEvents = promotionEvents.filterIndexed { i, _ -> i != index } }) {
-                                        Text("Supprimer")
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -516,8 +487,8 @@ fun AddRecurringRuleSheet(
                                     cadence,
                                     selectedCategoryId,
                                     if (type == TransactionType.INCOME) echeanceDateMillis else null,
-                                    if (type == TransactionType.INCOME) growthPct else null,
-                                    if (type == TransactionType.INCOME) promotionEvents else emptyList()
+                                    null,
+                                    emptyList()
                                 )
                             }
                         }
@@ -544,37 +515,5 @@ fun AddRecurringRuleSheet(
         ) {
             DatePicker(state = state)
         }
-    }
-
-    if (showPromotionDialog) {
-        val dateState = rememberDatePickerState(initialSelectedDateMillis = promotionDateMillis)
-        AlertDialog(
-            onDismissRequest = { showPromotionDialog = false },
-            title = { Text("Ajouter une promotion") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    DatePicker(state = dateState)
-                    FinoraTextField(
-                        value = promotionMultiplierInput,
-                        onValueChange = { promotionMultiplierInput = it },
-                        label = "Multiplicateur (ex: 2.0 = +100%)",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val mult = promotionMultiplierInput.toDoubleOrNull()
-                    val date = dateState.selectedDateMillis
-                    if (mult != null && mult > 0.0 && date != null) {
-                        promotionEvents = (promotionEvents + PromotionEvent(date, mult)).sortedBy { it.effectiveDateEpochMs }
-                        promotionDateMillis = date
-                    }
-                    showPromotionDialog = false
-                }) { Text("Ajouter") }
-            },
-            dismissButton = { TextButton(onClick = { showPromotionDialog = false }) { Text("Annuler") } }
-        )
     }
 }

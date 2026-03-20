@@ -1,10 +1,17 @@
 package com.finora.app.domain.repository
 
 import com.finora.app.domain.model.Transaction
+import androidx.paging.PagingData
 import kotlinx.coroutines.flow.Flow
 
 interface TransactionRepository {
     fun getAllTransactions(): Flow<List<Transaction>>
+    fun getPagedTransactions(
+        query: String,
+        selectedCategoryId: Long?,
+        range: Pair<Long, Long>?
+    ): Flow<PagingData<Transaction>>
+    suspend fun getTransactionById(id: Long): Transaction?
     suspend fun insertTransaction(transaction: Transaction)
     suspend fun insertTransactions(transactions: List<Transaction>)
     suspend fun updateTransaction(transaction: Transaction)
@@ -17,5 +24,6 @@ interface TransactionRepository {
         type: com.finora.app.domain.model.TransactionType
     ): com.finora.app.domain.model.Transaction?
     suspend fun getTransactionsSince(fromEpochMs: Long): List<Transaction>
+    suspend fun getCurrentBalance(): Long
     suspend fun deleteAll()
 }

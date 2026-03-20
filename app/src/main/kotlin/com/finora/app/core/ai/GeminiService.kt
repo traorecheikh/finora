@@ -52,7 +52,12 @@ class GeminiService @Inject constructor() {
                 chunk.text?.let { emit(it) }
             }
         } catch (e: Exception) {
-            emit("Erreur Finora : ${e.localizedMessage}")
+            val msg = e.localizedMessage ?: "Unknown error"
+            if (msg.contains("API key", ignoreCase = true) || BuildConfig.GEMINI_API_KEY.length < 15 || BuildConfig.GEMINI_API_KEY.contains("REDACTED_KEY_PREFIX")) {
+                emit("Clé API Gemini invalide ou manquante dans local.properties. Veuillez ajouter GEMINI_API_KEY=votre_vraie_clé pour utiliser l'Assistant IA.")
+            } else {
+                emit("Erreur Finora : ${e.localizedMessage}")
+            }
         }
     }
 

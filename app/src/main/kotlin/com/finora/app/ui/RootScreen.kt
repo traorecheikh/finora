@@ -131,9 +131,8 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
                         GlassBottomNavigation(
                             currentDestination = currentDestination,
                             onNavigate = { route ->
-                                // If already on this top-level destination, do nothing (or reset if home)
                                 val isSelected = currentDestination?.hierarchy?.any { it.hasRoute(route::class) } == true
-                                
+                                if (isSelected) return@GlassBottomNavigation
                                 navController.navigate(route) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         saveState = true
