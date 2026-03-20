@@ -5,6 +5,7 @@ import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
@@ -106,6 +107,63 @@ class ComputeForecastUseCaseTest {
         val day2 = result.points[2].projectedBalance
         val jump = day2 - day1
         assertTrue("Expected predicted salary to be injected on near date", jump in 250_000L..550_000L)
+    }
+
+    @Test
+    fun `does not repeat isolated large purchase as everyday baseline`() {
+        val today = LocalDate.now(zoneId)
+        val txs = buildList {
+            for (daysBack in 1..29) {
+                val date = today.minusDays(daysBack.toLong())
+                add(tx(date, 470_000L, TransactionType.INCOME).copy(normalizedMerchant = "salary"))
+                add(tx(date, 5_000L, TransactionType.EXPENSE))
+            }
+            add(tx(today.minusDays(3), 250_000L, TransactionType.EXPENSE))
+        }
+        val salaryRule = RecurringRule(
+            id = 99L,
+            label = "Salaire",
+            type = TransactionType.INCOME,
+            amountPositive = 470_000L,
+            cadence = Cadence.MONTHLY,
+            nextDate = today.plusDays(5).atStartOfDay(zoneId).toInstant().toEpochMilli(),
+            isActive = true
+        )
+
+        val result = useCase(
+            currentBalance = 480_000L,
+            recentTransactions = txs,
+            recurringRules = listOf(salaryRule),
+            horizonDays = 365,
+            conservatism = 1.0f,
+            predictedSalary = null
+        )
+
+        val oneYearProjection = result.points.last().projectedBalance
+        assertTrue(
+            "Expected long-term projection to remain above water after a one-off purchase, was $oneYearProjection",
+            oneYearProjection > 0L
+        )
+    }
+
+    @Test
+    fun `projection setup stays complete for open ended income rules`() {
+        val today = LocalDate.now(zoneId)
+        val recurringIncome = RecurringRule(
+            id = 55L,
+            label = "Salaire",
+            type = TransactionType.INCOME,
+            amountPositive = 300_000L,
+            cadence = Cadence.MONTHLY,
+            nextDate = today.plusDays(3).atStartOfDay(zoneId).toInstant().toEpochMilli(),
+            isActive = true,
+            echeanceDate = null
+        )
+
+        val status = projectionSetupStatus(listOf(recurringIncome))
+
+        assertTrue("Open-ended recurring income should not block projections", status.isComplete)
+        assertFalse("No rule should be flagged as missing setup", status.missingIncomeRuleIds.isNotEmpty())
     }
 
     private fun tx(date: LocalDate, amount: Long, type: TransactionType): Transaction =
