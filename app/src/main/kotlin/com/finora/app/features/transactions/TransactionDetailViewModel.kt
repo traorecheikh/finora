@@ -2,16 +2,22 @@ package com.finora.app.features.transactions
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.Category
+import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionTemplate
 import com.finora.app.domain.repository.CategoryRepository
+import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.TransactionTemplateRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 
 data class TransactionDetailUiState(
@@ -24,7 +30,8 @@ data class TransactionDetailUiState(
 class TransactionDetailViewModel @Inject constructor(
     private val repository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
-    private val templateRepository: TransactionTemplateRepository
+    private val templateRepository: TransactionTemplateRepository,
+    private val recurringRuleRepository: RecurringRuleRepository
 ) : ViewModel() {
 
     private val _events = Channel<String>(Channel.BUFFERED)
@@ -79,6 +86,30 @@ class TransactionDetailViewModel @Inject constructor(
                 )
             )
             _events.send("Modèle \"$name\" enregistré")
+        }
+    }
+
+    fun convertToRecurring() {
+        val tx = _uiState.value.transaction ?: return
+        viewModelScope.launch {
+            val zoneId = ZoneId.systemDefault()
+            val today = LocalDate.now(zoneId)
+            var next = Instant.ofEpochMilli(tx.occurredAt).atZone(zoneId).toLocalDate()
+            while (!next.isAfter(today)) {
+                next = next.plusMonths(1)
+            }
+            recurringRuleRepository.insertRecurringRule(
+                RecurringRule(
+                    label = tx.merchant?.ifBlank { null } ?: _uiState.value.category?.name ?: "Récurrent",
+                    type = tx.type,
+                    amountPositive = tx.amountPositive,
+                    cadence = Cadence.MONTHLY,
+                    nextDate = next.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+                    categoryId = tx.categoryId,
+                    isActive = true
+                )
+            )
+            _events.send("Règle récurrente créée")
         }
     }
 }

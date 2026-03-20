@@ -18,17 +18,14 @@ import com.finora.app.core.util.formatFcfa
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import dagger.Lazy
 
 @AndroidEntryPoint
 class WaveListenerService : NotificationListenerService() {
 
-    @Inject lateinit var waveSuggestionRepository: WaveSuggestionRepository
-
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Inject lateinit var waveSuggestionRepository: Lazy<WaveSuggestionRepository>
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -84,10 +81,11 @@ class WaveListenerService : NotificationListenerService() {
         val parsedDraft = draft
         Log.d(TAG, "Wave parser hit using='${compact(matchedContent)}'")
 
-        serviceScope.launch {
+        CoroutineScope(Dispatchers.IO).launch {
+            val repository = waveSuggestionRepository.get()
             val detectedAt = System.currentTimeMillis()
             val minDetectedAt = detectedAt - DUPLICATE_WINDOW_MS
-            val isDuplicate = waveSuggestionRepository.existsRecentDuplicate(parsedDraft.rawText, minDetectedAt)
+            val isDuplicate = repository.existsRecentDuplicate(parsedDraft.rawText, minDetectedAt)
             if (isDuplicate) {
                 Log.i(TAG, "Skipped duplicate Wave suggestion for content='${compact(parsedDraft.rawText)}'")
                 return@launch
@@ -102,7 +100,7 @@ class WaveListenerService : NotificationListenerService() {
                 rawText = parsedDraft.rawText,
                 detectedAt = detectedAt
             )
-            val suggestionId = waveSuggestionRepository.insert(suggestion)
+            val suggestionId = repository.insert(suggestion)
             Log.i(TAG, "Stored Wave suggestion id=$suggestionId")
             postFinoraNotification(suggestionId, parsedDraft)
         }
@@ -168,11 +166,6 @@ class WaveListenerService : NotificationListenerService() {
                 nm.createNotificationChannel(channel)
             }
         }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        serviceScope.cancel()
     }
 
     companion object {

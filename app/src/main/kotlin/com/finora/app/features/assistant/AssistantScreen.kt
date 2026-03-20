@@ -30,7 +30,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.activity.compose.BackHandler
 import com.finora.app.core.ai.SimulationResult
 import com.finora.app.core.ui.FinoraMarkdownParser
 import com.finora.app.core.ui.FinoraButton
@@ -69,14 +68,13 @@ fun AssistantScreen(
 
     LaunchedEffect(initialPrompt) {
         if (!initialPrompt.isNullOrBlank()) {
-            viewModel.onSendMessage(initialPrompt)
-            isChatFocused = true
+            userMessage = initialPrompt
+            isChatFocused = false
         }
     }
 
-    LaunchedEffect(isChatFocused) { onToggleBottomBar(!isChatFocused) }
+    LaunchedEffect(Unit) { onToggleBottomBar(true) }
     DisposableEffect(Unit) { onDispose { onToggleBottomBar(true) } }
-    BackHandler(enabled = isChatFocused) { isChatFocused = false }
 
     LaunchedEffect(state.chatHistory.size) {
         if (state.chatHistory.isNotEmpty()) chatListState.animateScrollToItem(state.chatHistory.size - 1)
@@ -231,9 +229,9 @@ fun AnalyseModeContent(
 ) {
     val metricCards = listOf(
         AssistantMetricCardData(
-            title = "Dépensable / jour",
+            title = "Disponible aujourd'hui",
             value = state.dailyDisposableIncome.formatFcfa(),
-            subtitle = "Budget quotidien sécurisé",
+            subtitle = "Après budget + récurrents",
             color = if (state.dailyDisposableIncome >= 0L) FinoraGreen else FinoraRed,
             explainer = "Limite quotidienne suggérée pour rester dans vos habitudes de consommation tout en tendant sereinement vers la fin du mois."
         ),
@@ -252,11 +250,25 @@ fun AnalyseModeContent(
             explainer = "Différence entre vos revenus et dépenses réelles sur le mois en cours."
         ),
         AssistantMetricCardData(
-            title = "Marge de manoeuvre",
+            title = "Marge de sécurité",
             value = state.treasuryMargin.formatFcfa(),
-            subtitle = "Liquidité mobilisable",
+            subtitle = "Buffer opérationnel",
             color = FinoraBlue,
             explainer = "Capacité à absorber un imprévu. Calculée en soustrayant votre niveau habituel de dépenses mensuelles de votre solde actuel, déduction faite des dépassements de budgets."
+        ),
+        AssistantMetricCardData(
+            title = "Avant salaire",
+            value = "${state.daysUntilPayday} jours",
+            subtitle = "Charges prévues: ${state.recurringUntilPayday.formatFcfa()}",
+            color = if (state.daysUntilPayday <= 5) FinoraOrange else FinoraBlue,
+            explainer = "Nombre de jours restants avant la prochaine paie et charges récurrentes prévues d'ici là."
+        ),
+        AssistantMetricCardData(
+            title = "Budgets sous tension",
+            value = "${state.budgetPressureCount}",
+            subtitle = "Dépassement total: ${state.budgetOvershoot.formatFcfa()}",
+            color = if (state.budgetPressureCount == 0) FinoraGreen else FinoraRed,
+            explainer = "Nombre d'enveloppes dépassées et montant total d'excès à corriger pour rétablir la trajectoire."
         )
     )
 
@@ -655,8 +667,6 @@ fun PatrimoineModeContent(
                         ProjectionRow("Dans 6 mois", state.projectedNetWorth6m, state.currentNetWorth, badge = "Réaliste")
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                         ProjectionRow("Dans 1 an", state.projection1y, state.currentNetWorth, badge = "Réaliste")
-                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        ProjectionRow("Dans 5 ans", state.projection5yHypothetical, state.currentNetWorth, badge = "Hypothétique")
                     }
                 }
             }
@@ -665,6 +675,11 @@ fun PatrimoineModeContent(
         item {
             SectionTitle("RÉSILIENCE FINANCIÈRE")
             ResilienceScoreCard(state)
+        }
+
+        item {
+            SectionTitle("FONDS DE SÉCURITÉ")
+            EmergencyFundCard(state)
         }
 
         item {
@@ -792,6 +807,46 @@ fun WealthSmallMetric(
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = color)
         Text(desc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+    }
+}
+
+@Composable
+fun EmergencyFundCard(state: AssistantUiState) {
+    val covered = (state.currentNetWorth.coerceAtLeast(0L)).coerceAtMost(state.emergencyFundTarget.coerceAtLeast(1L))
+    val progress = (covered.toDouble() / state.emergencyFundTarget.coerceAtLeast(1L).toDouble()).toFloat().coerceIn(0f, 1f)
+    val color = when {
+        progress >= 1f -> FinoraGreen
+        progress >= 0.6f -> FinoraBlue
+        else -> FinoraOrange
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Objectif 6 mois de dépenses", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = color)
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(8.dp)),
+                color = color,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+            Text(
+                "Cible: ${state.emergencyFundTarget.formatFcfa()} · Écart: ${state.emergencyFundGap.formatFcfa()}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "Principal poste de dépense: ${state.topExpenseCategoryName} (${state.topExpenseCategoryShare}%)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

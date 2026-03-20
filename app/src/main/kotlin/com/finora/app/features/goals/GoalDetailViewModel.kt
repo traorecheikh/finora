@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
@@ -28,7 +29,11 @@ data class GoalDetailUiState(
     val isCompleted: Boolean = false,
     val projectedCompletionLabel: String = "",
     val streakLabel: String = "",
-    val progressFraction: Float = 0f
+    val progressFraction: Float = 0f,
+    val requiredMonthlyEffort: Long = 0L,
+    val nextAction: String = "",
+    val monthlySurplus: Long = 0L,
+    val savingsDefinition: String = ""
 )
 
 @HiltViewModel
@@ -77,11 +82,31 @@ class GoalDetailViewModel @Inject constructor(
                 "Estimé: ${completionDate.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${completionDate.year}"
             }
         }
+        val requiredMonthly = if (!isCompleted) {
+            val deadlineDate = goal.deadline?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
+            if (deadlineDate != null) {
+                val monthsLeft = kotlin.math.max(1L, java.time.temporal.ChronoUnit.MONTHS.between(today, deadlineDate))
+                (remaining2 / monthsLeft).coerceAtLeast(0L)
+            } else 0L
+        } else 0L
 
         val streakLabel = when {
             goal.streakCount == 0 -> "Pas encore de streak"
             goal.streakCount == 1 -> "1 mois consécutif"
             else -> "${goal.streakCount} mois consécutifs 🔥"
+        }
+        val nextAction = when {
+            isCompleted -> "Maintenir ce niveau et lancer le prochain objectif."
+            monthlySurplus <= 0 -> "Réduire les dépenses fixes ou augmenter les revenus ce mois."
+            requiredMonthly > monthlySurplus && goal.kind == GoalKind.DEBT ->
+                "Augmenter le remboursement mensuel d'environ ${(requiredMonthly - monthlySurplus)} FCFA."
+            requiredMonthly > monthlySurplus -> "Augmenter l'épargne mensuelle d'environ ${(requiredMonthly - monthlySurplus)} FCFA."
+            else -> "Conserver la trajectoire actuelle, vous êtes dans les temps."
+        }
+        val savingsDefinition = if (goal.kind == GoalKind.DEBT) {
+            "Ici, l'épargne nette correspond au cash disponible mensuel pouvant servir au remboursement."
+        } else {
+            "Ici, l'épargne nette = revenus mensuels - dépenses mensuelles."
         }
 
         GoalDetailUiState(
@@ -94,7 +119,11 @@ class GoalDetailViewModel @Inject constructor(
             isCompleted = isCompleted,
             projectedCompletionLabel = projectedLabel,
             streakLabel = streakLabel,
-            progressFraction = fraction
+            progressFraction = fraction,
+            requiredMonthlyEffort = requiredMonthly,
+            nextAction = nextAction,
+            monthlySurplus = monthlySurplus,
+            savingsDefinition = savingsDefinition
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GoalDetailUiState())
 }

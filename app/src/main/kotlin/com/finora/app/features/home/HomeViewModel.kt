@@ -11,6 +11,7 @@ import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.repository.*
 import com.finora.app.domain.usecase.forecast.ComputeForecastUseCase
 import com.finora.app.domain.usecase.health.ComputeHealthScoreUseCase
+import com.finora.app.domain.usecase.health.ComputeSpendingCapacityUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
@@ -73,6 +74,7 @@ class HomeViewModel @Inject constructor(
     private val preferenceManager: PreferenceManager,
     private val computeForecastUseCase: ComputeForecastUseCase,
     private val computeHealthScoreUseCase: ComputeHealthScoreUseCase,
+    private val computeSpendingCapacityUseCase: ComputeSpendingCapacityUseCase,
     private val predictSalaryUseCase: com.finora.app.domain.usecase.forecast.PredictSalaryUseCase,
     private val healthScoreHistoryRepository: com.finora.app.domain.repository.HealthScoreHistoryRepository
 ) : ViewModel() {
@@ -128,9 +130,18 @@ class HomeViewModel @Inject constructor(
         val low90 = forecast90Points.minOfOrNull { it.projectedBalance } ?: balance
 
         val runwayFromForecast = forecastResult.points.indexOfFirst { it.projectedBalance <= 0 }
-        val exp30 = tx30.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
-        val liquidityRatio = if (exp30 > 0L) balance.toDouble() / exp30.toDouble() else 10.0
-        val analyticalRunway = if (exp30 > 0L) (balance.toDouble() * 30.0 / exp30.toDouble()).toInt().coerceIn(0, 3650) else 3650
+        val spending = computeSpendingCapacityUseCase(
+            currentBalance = balance,
+            transactions = transactions,
+            budgets = budgets,
+            recurringRules = recurringRules,
+            payday = meta.payday,
+            now = today
+        )
+        val liquidityRatio = spending.liquidityRatio
+        val analyticalRunway = if (spending.burnRateMonthly > 0L) {
+            (balance.toDouble() * 30.0 / spending.burnRateMonthly.toDouble()).toInt().coerceIn(0, 3650)
+        } else 3650
         val runwayDays = if (runwayFromForecast >= 0) runwayFromForecast else analyticalRunway
         val isRunwayCapped = runwayFromForecast < 0 && analyticalRunway >= 3650
 
@@ -141,45 +152,16 @@ class HomeViewModel @Inject constructor(
             it.copy(currentAmount = if (isCompleted) it.targetAmount else remainingForGoals.coerceAtLeast(0L), isCompleted = isCompleted)
         }
 
-        val payday = meta.payday.coerceIn(1, 28)
-        val paydayStartDate = if (today.dayOfMonth >= payday) today.withDayOfMonth(payday) else today.minusMonths(1).withDayOfMonth(payday)
-        val paydayStartMs = paydayStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val budgetStatuses = budgets.map { budget ->
-            val start = when (budget.period) {
-                BudgetPeriod.WEEKLY -> today.minusDays(today.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
-                BudgetPeriod.MONTHLY -> paydayStartMs
-            }
-            val spent = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= start && (budget.scope == BudgetScope.GLOBAL || it.categoryId == budget.categoryId) }.sumOf { it.amountPositive }
-            BudgetStatus(budget, spent)
-        }
-        val overshoot = budgetStatuses.sumOf { (it.spent - it.effectiveLimit).coerceAtLeast(0L) }
-
-        val nextPaydayDate = if (today.dayOfMonth < payday) today.withDayOfMonth(payday) else today.plusMonths(1).withDayOfMonth(payday)
-        val daysUntilPayday = java.time.temporal.ChronoUnit.DAYS.between(today, nextPaydayDate).coerceAtLeast(1)
-
-        // Safe-to-spend: remaining buffer spread across days until payday, bounded by habit spend
-        val recurringUntilPayday = recurringRules
-            .filter { it.isActive && it.type == TransactionType.EXPENSE }
-            .sumOf { rule ->
-                var nextDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
-                var total = 0L
-                var guard = 0
-                while (!nextDate.isAfter(nextPaydayDate) && guard < 120) {
-                    if (!nextDate.isBefore(today)) total += rule.amountPositive
-                    nextDate = rule.cadence.advance(nextDate)
-                    guard++
-                }
-                total
-            }
-
-        val buffer = (balance - overshoot - recurringUntilPayday).coerceAtLeast(0L)
-        val rawDailyLimit = if (daysUntilPayday > 0) {
-            (buffer.toDouble() / daysUntilPayday.toDouble()).toLong().coerceAtLeast(0L)
-        } else 0L
+        val budgetStatuses = spending.budgetStatuses
+        val overshoot = spending.overshoot
+        val nextPaydayDate = spending.nextPaydayDate
+        val daysUntilPayday = spending.daysUntilPayday
+        val recurringUntilPayday = spending.recurringUntilPayday
+        val rawDailyLimit = spending.dailySafeSpendRaw
+        val todayExpense = spending.todayExpense
+        val safeToSpendToday = spending.dailySafeSpend
+        val safeToSpend = spending.bufferUntilPayday
         val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val todayExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }.sumOf { it.amountPositive }
-        val safeToSpendToday = (rawDailyLimit - todayExpense).coerceAtLeast(0L)
-        val safeToSpend = buffer
 
         val weekStartMs = today.minusDays(today.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val weekTx = transactions.filter { it.occurredAt >= weekStartMs }
@@ -241,12 +223,12 @@ class HomeViewModel @Inject constructor(
                 "flow30" to flow30,
                 "salaryPredAmount" to (salaryPrediction?.amount ?: 0L),
                 "salaryPredDate" to salaryPrediction?.nextDate,
-                "payday" to payday,
+                "payday" to meta.payday,
                 "nextPaydayDate" to nextPaydayDate,
                 "daysUntilPayday" to daysUntilPayday,
                 "recurringUntilPayday" to recurringUntilPayday,
                 "overshoot" to overshoot,
-                "buffer" to buffer,
+                "buffer" to safeToSpend,
                 "rawDailyLimit" to rawDailyLimit,
                 "todayExpense" to todayExpense,
                 "safeToSpendToday" to safeToSpendToday,
@@ -299,14 +281,14 @@ class HomeViewModel @Inject constructor(
             weeklyReviewData = weeklyReviewData,
             budgetStatuses = budgetStatuses
         )
-    }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.Lazily, 1)
+    }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
 
     val uiState: StateFlow<HomeUiState> = combine(
         computedState,
         healthScoreHistoryRepository.getAllHistory().distinctUntilChanged()
     ) { state, history ->
         state.copy(healthScoreHistory = history.take(30).reversed())
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Lazily, HomeUiState())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
     init {
         viewModelScope.launch {
@@ -327,6 +309,12 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             val current = preferenceManager.isBalanceVisible.first()
             preferenceManager.setBalanceVisible(!current)
+        }
+    }
+
+    fun setBalanceVisibility(visible: Boolean) {
+        viewModelScope.launch {
+            preferenceManager.setBalanceVisible(visible)
         }
     }
 

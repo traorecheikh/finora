@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.HealthAndSafety
-import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Science
@@ -78,8 +77,7 @@ fun SettingsScreen(
     onNavigateToRecurringRules: () -> Unit = {},
     onNavigateToCategories: () -> Unit = {},
     onNavigateToWaveInbox: () -> Unit = {},
-    onNavigateToDataHealth: () -> Unit = {},
-    onNavigateToAnnualReport: () -> Unit = {}
+    onNavigateToDataHealth: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -181,7 +179,6 @@ fun SettingsScreen(
             item {
                 SettingsGroup(title = "Données et application") {
                     SettingsTile(icon = Icons.Rounded.HealthAndSafety, title = "Santé des données", subtitle = "Catégories, sauvegardes, workers", iconColor = FinoraGreen, onClick = onNavigateToDataHealth)
-                    SettingsTile(icon = Icons.Rounded.HistoryEdu, title = "Rapport annuel", subtitle = "Résumé complet de l'année", iconColor = FinoraBlue, onClick = onNavigateToAnnualReport)
                     SettingsTile(icon = Icons.Rounded.Shield, title = "Coffre-fort", subtitle = "Sauvegardes et restauration", iconColor = FinoraBlue, onClick = { showVaultSheet = true })
                     SettingsTile(icon = Icons.Rounded.Science, title = "Laboratoire", subtitle = "Réglages avancés", iconColor = FinoraOrange, onClick = { showLabSheet = true })
                     SettingsTile(icon = Icons.Rounded.Upload, title = "Exporter CSV", subtitle = "$transactionCount transactions prêtes", iconColor = MaterialTheme.colorScheme.primary, enabled = transactionCount > 0, onClick = { showExportConfirmSheet = true })

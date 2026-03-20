@@ -213,6 +213,19 @@ fun TransactionDetailScreen(
                         Text("Modèle")
                     }
                 }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { viewModel.convertToRecurring() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.History, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Convertir en récurrent")
+                }
                 
                 Spacer(modifier = Modifier.height(40.dp))
             }

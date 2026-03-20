@@ -45,6 +45,8 @@ fun GoalsScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val goals = state.goals
+    val wealthGoals = goals.filter { it.goal.kind != GoalKind.DEBT }
+    val debtGoals = goals.filter { it.goal.kind == GoalKind.DEBT }
     var showAddSheet by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -96,6 +98,29 @@ fun GoalsScreen(
                 }
             }
 
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("ÉPARGNE NETTE MENSUELLE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            state.monthlySurplus.formatAmount() + " FCFA",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (state.monthlySurplus >= 0L) FinoraGreen else FinoraRed
+                        )
+                        Text(
+                            "Revenus du mois - dépenses du mois. C'est la capacité réelle à financer vos objectifs.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             if (goals.isEmpty()) {
                 item {
                     Box(modifier = Modifier.fillParentMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
@@ -103,7 +128,48 @@ fun GoalsScreen(
                     }
                 }
             } else {
-            items(goals, key = { it.goal.id }) { goalWithEta ->
+                item {
+                    Text(
+                        text = "Patrimoine (${wealthGoals.size})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (wealthGoals.isEmpty()) {
+                    item {
+                        Text(
+                            "Aucun objectif patrimoine.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else items(wealthGoals, key = { it.goal.id }) { goalWithEta ->
+                    GoalItem(
+                        goal = goalWithEta.goal,
+                        statusLabel = goalWithEta.statusLabel,
+                        isDelayed = goalWithEta.isDelayed,
+                        timeProgress = goalWithEta.timeProgress,
+                        onDelete = { viewModel.deleteGoal(goalWithEta.goal) },
+                        onClick = { onNavigateToDetail(goalWithEta.goal.id) }
+                    )
+                }
+
+                item {
+                    Text(
+                        text = "Dettes (${debtGoals.size})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (debtGoals.isEmpty()) {
+                    item {
+                        Text(
+                            "Aucun objectif dette.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else items(debtGoals, key = { it.goal.id }) { goalWithEta ->
                     GoalItem(
                         goal = goalWithEta.goal,
                         statusLabel = goalWithEta.statusLabel,
@@ -160,6 +226,12 @@ fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: 
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(text = goal.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    Spacer(Modifier.width(8.dp))
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(if (goal.kind == GoalKind.DEBT) "Dette" else "Patrimoine") },
+                        enabled = false
+                    )
                     if (goal.isCompleted) {
                         Spacer(Modifier.width(8.dp))
                         Icon(Icons.Rounded.Star, null, tint = FinoraGreen, modifier = Modifier.size(16.dp))
@@ -176,7 +248,7 @@ fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: 
                 
                 Spacer(modifier = Modifier.height(8.dp))
                 
-                val progressLabel = if (goal.kind == GoalKind.DEBT) "Remboursé" else "Épargné"
+                val progressLabel = if (goal.kind == GoalKind.DEBT) "Remboursé" else "Construit"
                 Text(
                     text = "${(progress * 100).toInt()}% · $progressLabel: ${goal.currentAmount.formatAmount()} / ${goal.targetAmount.formatAmount()} FCFA",
                     style = MaterialTheme.typography.labelSmall,
@@ -213,7 +285,6 @@ fun AddGoalSheet(onDismiss: () -> Unit, onConfirm: (String, Long, Long?, GoalKin
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
-                    GoalKind.SAVINGS to "Épargne",
                     GoalKind.WEALTH_PATHWAY to "Patrimoine",
                     GoalKind.DEBT to "Dette"
                 ).forEach { (kind, label) ->

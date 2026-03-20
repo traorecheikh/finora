@@ -95,6 +95,32 @@ class BudgetViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val monthlyNetFlow: StateFlow<Long> = combine(
+        transactionRepository.getAllTransactions(),
+        preferenceManager.paydayDay
+    ) { transactions, payday ->
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.now(zoneId)
+        val cycleStart = run {
+            val currentMonthPayday = if (payday <= today.lengthOfMonth()) {
+                today.withDayOfMonth(payday)
+            } else {
+                today.withDayOfMonth(today.lengthOfMonth())
+            }
+            if (today.isBefore(currentMonthPayday)) currentMonthPayday.minusMonths(1) else currentMonthPayday
+        }.atStartOfDay(zoneId).toInstant().toEpochMilli()
+
+        val income = transactions
+            .filter { it.occurredAt >= cycleStart }
+            .filter { it.type == TransactionType.INCOME }
+            .sumOf { it.amountPositive }
+        val expense = transactions
+            .filter { it.occurredAt >= cycleStart }
+            .filter { it.type == TransactionType.EXPENSE }
+            .sumOf { it.amountPositive }
+        income - expense
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
     fun addBudget(period: BudgetPeriod, scope: BudgetScope, categoryId: Long?, limitAmount: Long, rolloverPolicy: RolloverPolicy) {
         viewModelScope.launch {
             budgetRepository.insertBudget(

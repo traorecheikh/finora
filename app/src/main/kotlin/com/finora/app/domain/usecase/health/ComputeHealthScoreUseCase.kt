@@ -46,7 +46,7 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         val components = listOf(
             HealthScoreComponent("savings_rate",  savingsRate,  0.32, "Taux d'épargne"),
             HealthScoreComponent("budget_health", budgetHealth, 0.24, "Discipline budgétaire"),
-            HealthScoreComponent("runway",        runwayHealth, 0.30, "Autonomie (Runway)"),
+            HealthScoreComponent("runway",        runwayHealth, 0.30, "Autonomie financière"),
             HealthScoreComponent("liquidity",     liquidityHealth, 0.14, "Liquidité (mois de dépenses)"),
         )
 

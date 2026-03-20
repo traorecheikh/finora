@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__serena__check_onboarding_performed",
+      "mcp__serena__list_dir",
+      "mcp__serena__activate_project",
+      "mcp__serena__list_memories",
+      "mcp__serena__replace_symbol_body",
+      "Bash(./gradlew assembleDebug:*)",
+      "mcp__plugin_context7_context7__resolve-library-id",
+      "mcp__plugin_context7_context7__query-docs",
+      "Bash(sort grep -rh \"^import com.finora.app\" /home/cheikh/Playgroung/Finance/app/src/main/kotlin --include=\"*.kt\")",
+      "Bash(comm:*)",
+      "Bash(xargs cat:*)",
+      "Bash(adb devices:*)",
+      "Bash(adb:*)",
+      "Bash(./gradlew installDebug:*)",
+      "Bash(gradle --version:*)",
+      "Bash(GRADLE_BIN=\"/home/cheikh/.gradle/wrapper/dists/gradle-8.14-all/c2qonpi39x1mddn7hk5gh9iqj/gradle-8.14/bin/gradle\":*)",
+      "Bash($GRADLE_BIN -p /home/cheikh/Playgroung/Finance wrapper --gradle-version 8.14)",
+      "Bash(chmod:*)",
+      "Bash(/home/cheikh/.gradle/wrapper/dists/gradle-8.14-all/c2qonpi39x1mddn7hk5gh9iqj/gradle-8.14/bin/gradle -p /home/cheikh/Playgroung/Finance wrapper --gradle-version 8.14)",
+      "mcp__serena__onboarding",
+      "mcp__serena__get_symbols_overview",
+      "mcp__serena__write_memory",
+      "Bash(synapse-cli:*)",
+      "Bash(cd /home/cheikh/Playgroung/Finance /home/cheikh/Playgroung/Synapse/synapse-cli agents)",
+      "mcp__serena__read_memory",
+      "mcp__serena__find_symbol",
+      "Bash(git:*)",
+      "Bash(tail:*)",
+      "Bash(grep:*)",
+      "Bash(./mach gradle:*)",
+      "Bash(./gradlew :app:compileDebugKotlin:*)",
+      "Bash(./gradlew :app:testDebugUnitTest:*)",
+      "Bash(./gradlew :app:compileDebugUnitTestKotlin:*)"
+    ]
+  },
+  "enableAllProjectMcpServers": true,
+  "enabledMcpjsonServers": [
+    "synapse"
+  ]
+}

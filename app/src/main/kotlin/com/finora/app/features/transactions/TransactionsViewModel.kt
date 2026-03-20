@@ -2,6 +2,8 @@ package com.finora.app.features.transactions
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.SuggestionAction
@@ -21,8 +23,8 @@ import com.finora.app.domain.usecase.transaction.DetectDuplicatesUseCase
 import com.finora.app.domain.usecase.transaction.DuplicateMatch
 import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
-import com.finora.app.core.util.formatFcfa
 import com.finora.app.core.util.toMoneyAmountOrNull
 import kotlinx.coroutines.flow.map
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -58,6 +61,7 @@ sealed class TransactionEvent {
 }
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class TransactionsViewModel @Inject constructor(
     private val repository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
@@ -80,41 +84,33 @@ class TransactionsViewModel @Inject constructor(
     private val _dateRange = MutableStateFlow<Pair<Long, Long>?>(null)
     val dateRange: StateFlow<Pair<Long, Long>?> = _dateRange.asStateFlow()
 
-    val transactions: StateFlow<List<Transaction>> = combine(
-        repository.getAllTransactions(),
+    private data class TransactionFilter(
+        val query: String,
+        val selectedCategoryId: Long?,
+        val range: Pair<Long, Long>?
+    )
+
+    private val filters: StateFlow<TransactionFilter> = combine(
         _searchQuery,
         _selectedCategoryId,
-        _dateRange,
-        categoryRepository.getAllCategories()
-    ) { all, query, selectedCatId, range, allCategories ->
-        var filtered = all
-        
-        if (query.isNotBlank()) {
-            val categoriesMap = allCategories.associateBy { it.id }
-            filtered = filtered.filter { t ->
-                val categoryName = categoriesMap[t.categoryId]?.name.orEmpty()
-                (t.merchant?.contains(query, ignoreCase = true) == true) ||
-                (t.note?.contains(query, ignoreCase = true) == true) ||
-                (categoryName.contains(query, ignoreCase = true)) ||
-                (t.amountPositive.formatFcfa().contains(query, ignoreCase = true)) ||
-                (query.replace(Regex("[^0-9]"), "").let { n -> n.isNotEmpty() && t.amountPositive.toString().contains(n) })
-            }
-        }
+        _dateRange
+    ) { query, selectedCategoryId, range ->
+        TransactionFilter(
+            query = query,
+            selectedCategoryId = selectedCategoryId,
+            range = range
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TransactionFilter("", null, null))
 
-        if (selectedCatId != null) {
-            filtered = filtered.filter { it.categoryId == selectedCatId }
+    val transactions: kotlinx.coroutines.flow.Flow<PagingData<Transaction>> = filters
+        .flatMapLatest { filter ->
+            repository.getPagedTransactions(
+                query = filter.query,
+                selectedCategoryId = filter.selectedCategoryId,
+                range = filter.range
+            )
         }
-
-        if (range != null) {
-            filtered = filtered.filter { it.occurredAt in range.first..range.second }
-        }
-
-        filtered
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+        .cachedIn(viewModelScope)
 
     val categories: StateFlow<Map<Long, Category>> = categoryRepository.getAllCategories()
         .map { list -> list.associateBy { it.id } }
@@ -141,9 +137,6 @@ class TransactionsViewModel @Inject constructor(
     private val _event = MutableSharedFlow<TransactionEvent>()
     val event: SharedFlow<TransactionEvent> = _event
 
-    private val _hasLoadedTransactions = MutableStateFlow(false)
-    val hasLoadedTransactions: StateFlow<Boolean> = _hasLoadedTransactions.asStateFlow()
-
     private val _categorySuggestion = MutableStateFlow<CategorySuggestion?>(null)
     val categorySuggestion: StateFlow<CategorySuggestion?> = _categorySuggestion.asStateFlow()
     private var merchantSuggestionJob: Job? = null
@@ -153,13 +146,6 @@ class TransactionsViewModel @Inject constructor(
 
     private val _waveSuggestionDraft = MutableStateFlow<WaveSuggestion?>(null)
     val waveSuggestionDraft: StateFlow<WaveSuggestion?> = _waveSuggestionDraft.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            repository.getAllTransactions().first()
-            _hasLoadedTransactions.value = true
-        }
-    }
 
     fun loadWaveSuggestion(id: Long) {
         viewModelScope.launch {
@@ -181,6 +167,8 @@ class TransactionsViewModel @Inject constructor(
     fun selectCategory(id: Long?) { _selectedCategoryId.value = id }
 
     fun setDateRange(range: Pair<Long, Long>?) { _dateRange.value = range }
+
+    suspend fun getTransactionById(id: Long): Transaction? = repository.getTransactionById(id)
 
     fun addTransaction(
         amount: Long,
@@ -235,10 +223,7 @@ class TransactionsViewModel @Inject constructor(
                 return@launch
             }
 
-            val allTxsForBalance = repository.getTransactionsSince(0L)
-            val currentBalance = allTxsForBalance.sumOf { tx ->
-                if (tx.type == TransactionType.INCOME) tx.amountPositive else -tx.amountPositive
-            }
+            val currentBalance = repository.getCurrentBalance()
             val projectedBalance = currentBalance + if (newTransaction.type == TransactionType.INCOME) {
                 newTransaction.amountPositive
             } else {

@@ -8,7 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,6 +18,7 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import com.finora.app.core.ui.CategoryIcon
 import com.finora.app.core.ui.FinoraBottomSheet
 import com.finora.app.core.ui.FinoraButton
@@ -44,6 +47,10 @@ import com.finora.app.ui.theme.FinoraGreen
 import com.finora.app.ui.theme.FinoraRed
 import java.text.SimpleDateFormat
 import java.util.*
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,7 +61,7 @@ fun TransactionsScreen(
     viewModel: TransactionsViewModel = hiltViewModel(),
     onNavigateToDetail: (Long) -> Unit = {}
 ) {
-    val transactions by viewModel.transactions.collectAsState()
+    val transactions = viewModel.transactions.collectAsLazyPagingItems()
     val categories by viewModel.categories.collectAsState()
     val templates by viewModel.templates.collectAsState()
     val categorySuggestion by viewModel.categorySuggestion.collectAsState()
@@ -62,18 +69,19 @@ fun TransactionsScreen(
     val selectedCategoryId by viewModel.selectedCategoryId.collectAsState()
     val dateRange by viewModel.dateRange.collectAsState()
     val waveSuggestionDraft by viewModel.waveSuggestionDraft.collectAsState()
-    val hasLoadedTransactions by viewModel.hasLoadedTransactions.collectAsState()
     var showAddSheet by remember { mutableStateOf(false) }
     var showBulkSheet by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<Transaction?>(null) }
+    var consumedRouteTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var duplicatePending by remember { mutableStateOf<Triple<Transaction, DuplicateMatch, Pair<Long?, Long?>>?>(null) }
     var balanceRiskPending by remember { mutableStateOf<Triple<Transaction, Long, Pair<Long?, Long?>>?>(null) }
     var transactionToDelete by remember { mutableStateOf<Transaction?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(transactionId, transactions) {
-        if (transactionId != null && transactions.isNotEmpty()) {
-            editingTransaction = transactions.find { it.id == transactionId }
+    LaunchedEffect(transactionId) {
+        if (transactionId != null && consumedRouteTransactionId != transactionId) {
+            editingTransaction = viewModel.getTransactionById(transactionId)
+            consumedRouteTransactionId = transactionId
         }
     }
 
@@ -208,13 +216,13 @@ fun TransactionsScreen(
                 }
             }
 
-            if (!hasLoadedTransactions) {
+            if (transactions.loadState.refresh is LoadState.Loading) {
                 item(key = "loading") {
                     Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = FinoraBlue)
                     }
                 }
-            } else if (transactions.isEmpty()) {
+            } else if (transactions.loadState.refresh is LoadState.NotLoading && transactions.itemCount == 0) {
                 item(key = "empty") {
                     Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -227,7 +235,11 @@ fun TransactionsScreen(
                 }
             } else {
                 item(key = "tx_spacer_top") { Spacer(modifier = Modifier.height(8.dp)) }
-                items(transactions, key = { it.id }) { transaction ->
+                items(
+                    count = transactions.itemCount,
+                    key = transactions.itemKey { it.id }
+                ) { index ->
+                    val transaction = transactions[index] ?: return@items
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         TransactionCard(
                             transaction = transaction,
@@ -235,6 +247,18 @@ fun TransactionsScreen(
                             onEdit = { onNavigateToDetail(it.id) },
                             onDelete = { transactionToDelete = transaction }
                         )
+                    }
+                }
+                if (transactions.loadState.append is LoadState.Loading) {
+                    item(key = "paging_append_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = FinoraBlue)
+                        }
                     }
                 }
             }
@@ -374,7 +398,7 @@ fun TransactionCard(
     onEdit: (Transaction) -> Unit,
     onDelete: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("dd MMM", Locale.FRENCH) }
+    val dateFormat = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.FRENCH) }
     val amountColor = if (transaction.type == TransactionType.INCOME) FinoraGreen else FinoraRed
 
     Card(
@@ -467,11 +491,22 @@ fun AddTransactionSheet(
     var selectedDate by remember(initialTransaction, waveSuggestionDraft) {
         mutableStateOf(
             if (initialTransaction != null)
-                java.time.Instant.ofEpochMilli(initialTransaction.occurredAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                Instant.ofEpochMilli(initialTransaction.occurredAt).atZone(ZoneId.systemDefault()).toLocalDate()
             else if (waveSuggestionDraft != null)
-                java.time.Instant.ofEpochMilli(waveSuggestionDraft.detectedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                Instant.ofEpochMilli(waveSuggestionDraft.detectedAt).atZone(ZoneId.systemDefault()).toLocalDate()
             else java.time.LocalDate.now()
         )
+    }
+    val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    val initialTime = remember(initialTransaction, waveSuggestionDraft) {
+        when {
+            initialTransaction != null -> Instant.ofEpochMilli(initialTransaction.occurredAt).atZone(ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0)
+            waveSuggestionDraft != null -> Instant.ofEpochMilli(waveSuggestionDraft.detectedAt).atZone(ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0)
+            else -> LocalTime.now().withSecond(0).withNano(0)
+        }
+    }
+    var selectedTimeText by remember(initialTransaction, waveSuggestionDraft) {
+        mutableStateOf(initialTime.format(timeFormatter))
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var templateName by remember { mutableStateOf("") }
@@ -689,6 +724,15 @@ fun AddTransactionSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            FinoraTextField(
+                value = selectedTimeText,
+                onValueChange = { selectedTimeText = it },
+                label = "Heure (HH:mm)",
+                placeholder = "09:30",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                modifier = Modifier.fillMaxWidth()
+            )
+
             val amountValue = amount.toMoneyAmountOrNull()
             if (initialTransaction == null && onSaveTemplate != null) {
                 FinoraTextField(
@@ -726,9 +770,18 @@ fun AddTransactionSheet(
             Spacer(modifier = Modifier.height(8.dp))
 
             val isValidAmount = amountValue != null && amountValue > 0L
+            val parsedTime = runCatching { LocalTime.parse(selectedTimeText, timeFormatter) }.getOrNull()
             if (!isValidAmount && amount.isNotEmpty()) {
                 Text(
                     text = "Montant invalide ou manquant",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            }
+            if (parsedTime == null) {
+                Text(
+                    text = "Heure invalide (HH:mm)",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -739,13 +792,14 @@ fun AddTransactionSheet(
                 onClick = {
                     amountValue?.let { a ->
                         if (a > 0L) {
-                            val ms = selectedDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                            val chosenTime = parsedTime ?: return@let
+                            val ms = selectedDate.atTime(chosenTime).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                             onAdd(a, type, selectedCategory?.id, merchant.ifBlank { null }, note.ifBlank { null }, ms)
                         }
                     }
                 },
                 text = if (initialTransaction != null) "Modifier" else "Ajouter",
-                enabled = isValidAmount
+                enabled = isValidAmount && parsedTime != null
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -754,14 +808,14 @@ fun AddTransactionSheet(
     if (showDatePicker) {
         key(showDatePicker, selectedDate) {
             val datePickerState = rememberDatePickerState(
-                initialSelectedDateMillis = selectedDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                initialSelectedDateMillis = selectedDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
             )
             DatePickerDialog(
                 onDismissRequest = { showDatePicker = false },
                 confirmButton = {
                     TextButton(onClick = {
                         datePickerState.selectedDateMillis?.let { ms ->
-                            selectedDate = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                            selectedDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
                         }
                         showDatePicker = false
                     }) { Text("OK") }
