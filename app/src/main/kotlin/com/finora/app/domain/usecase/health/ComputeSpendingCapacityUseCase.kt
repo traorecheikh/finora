@@ -6,6 +6,7 @@ import com.finora.app.domain.model.BudgetStatus
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -88,11 +89,14 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
             .sumOf { it.amountPositive }
         val dailySafeSpend = (dailySafeSpendRaw - todayExpense).coerceAtLeast(0L)
 
-        val thirtyDaysAgoMs = now.minusDays(30).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val exp30 = transactions
-            .asSequence()
-            .filter { it.type == TransactionType.EXPENSE && it.occurredAt >= thirtyDaysAgoMs }
-            .sumOf { it.amountPositive }
+        val expenseProfile = buildExpenseWindowProfile(
+            transactions = transactions,
+            now = now,
+            zoneId = zoneId,
+            windowDays = 30,
+            includeToday = true
+        )
+        val exp30 = expenseProfile.adjustedTotal
 
         val burnRateDaily = exp30 / 30L
         val burnRateMonthly = exp30
