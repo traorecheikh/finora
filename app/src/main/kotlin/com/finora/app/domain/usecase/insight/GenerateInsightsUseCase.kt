@@ -75,8 +75,8 @@ class GenerateInsightsUseCase @Inject constructor(
         val expenseAll = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
         val currentBalance = incomeAll - expenseAll
 
-        val income30 = recent.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
-        val expense30 = recent.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
+        val income30 = recent.filter { it.type == TransactionType.INCOME && it.source != "initial" }.sumOf { it.amountPositive }
+        val expense30 = recent.filter { it.type == TransactionType.EXPENSE && it.source != "initial" }.sumOf { it.amountPositive }
 
         // Rule 1: Negative balance
         if (currentBalance < 0L) {

@@ -100,8 +100,8 @@ class ComputeForecastUseCase @Inject constructor() {
         val incomeRules = recurringRules.filter { it.isActive && it.type == TransactionType.INCOME }
         val ruleMonthlyIncome = incomeRules.sumOf { monthlyAmountForRule(it) }
         val txIncomeMonthly = run {
-            val thirtyDaysAgoMs = System.currentTimeMillis() - 30L * 24 * 3600 * 1000L
-            recentTransactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }.toDouble()
+            val thirtyDaysAgoMs = today.minusDays(30).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            recentTransactions.filter { it.type == TransactionType.INCOME && it.source != "initial" && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }.toDouble()
         }
         val txExpenseMonthly = run {
             expenseProfile.adjustedTotal.toDouble()
