@@ -50,8 +50,8 @@ class DebtsViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    fun getSuggestedPlans(amount: Long, deadlineDate: Long?, dailySafeSpend: Long): List<ReimbursementPlan> =
-        suggestReimbursement(amount, deadlineDate, dailySafeSpend)
+    fun getSuggestedPlans(amount: Long, deadlineDate: Long?, dailySafeSpend: Long, startDate: LocalDate? = null): List<ReimbursementPlan> =
+        suggestReimbursement(amount, deadlineDate, dailySafeSpend, startDate)
 
     fun addDebt(
         label: String,
