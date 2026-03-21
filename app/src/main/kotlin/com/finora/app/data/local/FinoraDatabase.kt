@@ -7,6 +7,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.finora.app.data.local.dao.BudgetDao
 import com.finora.app.data.local.dao.CategoryDao
+import com.finora.app.data.local.dao.DebtDao
 import com.finora.app.data.local.dao.GoalDao
 import com.finora.app.data.local.dao.MerchantCategoryLearningDao
 import com.finora.app.data.local.dao.RecurringRuleDao
@@ -15,6 +16,7 @@ import com.finora.app.data.local.dao.TransactionTemplateDao
 import com.finora.app.data.local.dao.WaveSuggestionDao
 import com.finora.app.domain.model.Budget
 import com.finora.app.domain.model.Category
+import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.Goal
 import com.finora.app.domain.model.HealthScoreHistory
 import com.finora.app.domain.model.MerchantCategoryLearning
@@ -33,9 +35,10 @@ import com.finora.app.domain.model.WaveSuggestion
         TransactionTemplate::class,
         MerchantCategoryLearning::class,
         WaveSuggestion::class,
-        HealthScoreHistory::class
+        HealthScoreHistory::class,
+        Debt::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -49,6 +52,7 @@ abstract class FinoraDatabase : RoomDatabase() {
     abstract fun merchantCategoryLearningDao(): MerchantCategoryLearningDao
     abstract fun waveSuggestionDao(): WaveSuggestionDao
     abstract fun healthScoreHistoryDao(): com.finora.app.data.local.dao.HealthScoreHistoryDao
+    abstract fun debtDao(): DebtDao
 
     fun runMaintenance() {
         val db = openHelper.writableDatabase
@@ -367,6 +371,28 @@ abstract class FinoraDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE recurring_rules ADD COLUMN echeanceDate INTEGER")
                 database.execSQL("ALTER TABLE recurring_rules ADD COLUMN hypothesisAnnualGrowthRatePct REAL")
                 database.execSQL("ALTER TABLE recurring_rules ADD COLUMN promotionEventsJson TEXT")
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""
+                    CREATE TABLE IF NOT EXISTS debts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        label TEXT NOT NULL,
+                        counterparty TEXT NOT NULL,
+                        direction TEXT NOT NULL,
+                        originalAmount INTEGER NOT NULL,
+                        remainingAmount INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        deadlineDate INTEGER,
+                        notes TEXT,
+                        isCompleted INTEGER NOT NULL DEFAULT 0,
+                        recurringRuleId INTEGER,
+                        categoryId INTEGER
+                    )
+                """.trimIndent())
+                database.execSQL("ALTER TABLE recurring_rules ADD COLUMN debtId INTEGER")
             }
         }
     }

@@ -14,6 +14,7 @@ import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -48,10 +49,14 @@ class RecurringRulesViewModel @Inject constructor(
         categoryId: Long? = null,
         echeanceDate: Long? = null,
         hypothesisAnnualGrowthRatePct: Double? = null,
-        promotionEvents: List<PromotionEvent> = emptyList()
-    ) {
-        viewModelScope.launch {
-            val nextDate = LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        promotionEvents: List<PromotionEvent> = emptyList(),
+        startDate: LocalDate? = null,
+        debtId: Long? = null
+    ): kotlinx.coroutines.Deferred<Long> {
+        val zoneId = ZoneId.systemDefault()
+        val resolvedDate = startDate ?: LocalDate.now(zoneId)
+        val nextDate = resolvedDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val deferred = viewModelScope.async {
             FinanceDebugLogger.logCalc(
                 "recurring.vm.addRule",
                 linkedMapOf(
@@ -60,14 +65,15 @@ class RecurringRulesViewModel @Inject constructor(
                     "amount" to amount,
                     "cadence" to cadence.key,
                     "categoryId" to categoryId,
-                    "nextDate" to Instant.ofEpochMilli(nextDate).atZone(ZoneId.systemDefault()).toLocalDate(),
-                    "echeanceDate" to echeanceDate?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() },
+                    "nextDate" to Instant.ofEpochMilli(nextDate).atZone(zoneId).toLocalDate(),
+                    "echeanceDate" to echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() },
                     "growthPct" to hypothesisAnnualGrowthRatePct,
-                    "promotionCount" to promotionEvents.size
+                    "promotionCount" to promotionEvents.size,
+                    "debtId" to debtId
                 ),
                 force = true
             )
-            repository.insertRecurringRule(
+            repository.insertRecurringRuleAndGetId(
                 RecurringRule(
                     label = label,
                     type = type,
@@ -78,10 +84,12 @@ class RecurringRulesViewModel @Inject constructor(
                     hypothesisAnnualGrowthRatePct = hypothesisAnnualGrowthRatePct,
                     promotionEventsJson = promotionEvents.toPromotionEventsJson(),
                     categoryId = categoryId,
-                    isActive = true
+                    isActive = true,
+                    debtId = debtId
                 )
             )
         }
+        return deferred
     }
 
     fun toggleRule(rule: RecurringRule) {

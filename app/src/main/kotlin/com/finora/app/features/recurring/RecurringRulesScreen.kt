@@ -135,8 +135,8 @@ fun RecurringRulesScreen(
         AddRecurringRuleSheet(
             categories = categories,
             onDismiss = { showAddSheet = false },
-            onConfirm = { label, type, amount, cadence, categoryId, echeanceDate, growthPct, promotionEvents ->
-                viewModel.addRule(label, type, amount, cadence, categoryId, echeanceDate, null, emptyList())
+            onConfirm = { label, type, amount, cadence, categoryId, echeanceDate, growthPct, promotionEvents, startDate ->
+                viewModel.addRule(label, type, amount, cadence, categoryId, echeanceDate, null, emptyList(), startDate, null)
                 showAddSheet = false
             }
         )
@@ -147,7 +147,7 @@ fun RecurringRulesScreen(
             initialRule = rule,
             categories = categories,
             onDismiss = { editingRule = null },
-            onConfirm = { label, type, amount, cadence, categoryId, echeanceDate, growthPct, promotionEvents ->
+            onConfirm = { label, type, amount, cadence, categoryId, echeanceDate, growthPct, promotionEvents, startDate ->
                 viewModel.updateRule(rule.copy(
                     label = label, type = type, amountPositive = amount,
                     cadence = cadence,
@@ -313,7 +313,7 @@ fun AddRecurringRuleSheet(
     initialRule: RecurringRule? = null,
     categories: List<com.finora.app.domain.model.Category>,
     onDismiss: () -> Unit,
-    onConfirm: (String, TransactionType, Long, Cadence, Long?, Long?, Double?, List<com.finora.app.domain.model.PromotionEvent>) -> Unit
+    onConfirm: (String, TransactionType, Long, Cadence, Long?, Long?, Double?, List<com.finora.app.domain.model.PromotionEvent>, LocalDate?) -> Unit
 ) {
     var label by remember(initialRule) { mutableStateOf(initialRule?.label ?: "") }
     var type by remember(initialRule) { mutableStateOf(initialRule?.type ?: TransactionType.EXPENSE) }
@@ -324,6 +324,8 @@ fun AddRecurringRuleSheet(
     var categoryExpanded by remember { mutableStateOf(false) }
     var echeanceDateMillis by remember(initialRule) { mutableStateOf(initialRule?.echeanceDate) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var startDateMillis by remember { mutableStateOf<Long?>(null) }
+    var showStartDatePicker by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
     FinoraBottomSheet(
@@ -457,7 +459,18 @@ fun AddRecurringRuleSheet(
                     ) {
                         Text("Échéance: $dateLabel")
                     }
+                }
 
+                if (type == TransactionType.EXPENSE) {
+                    val startLabel = startDateMillis?.let {
+                        Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+                    } ?: "Aujourd'hui"
+                    OutlinedButton(
+                        onClick = { showStartDatePicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Premier versement: $startLabel")
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -480,6 +493,11 @@ fun AddRecurringRuleSheet(
                     onClick = {
                         amount.toMoneyAmountOrNull()?.let {
                             if (it > 0L && label.isNotBlank() && isIncomeSetupValid) {
+                                val startDate = if (type == TransactionType.EXPENSE) {
+                                    startDateMillis?.let { ms ->
+                                        java.time.Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+                                    }
+                                } else null
                                 onConfirm(
                                     label,
                                     type,
@@ -488,7 +506,8 @@ fun AddRecurringRuleSheet(
                                     selectedCategoryId,
                                     if (type == TransactionType.INCOME) echeanceDateMillis else null,
                                     null,
-                                    emptyList()
+                                    emptyList(),
+                                    startDate
                                 )
                             }
                         }
@@ -512,6 +531,22 @@ fun AddRecurringRuleSheet(
                 }) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Annuler") } }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+
+    if (showStartDatePicker) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = startDateMillis ?: System.currentTimeMillis())
+        DatePickerDialog(
+            onDismissRequest = { showStartDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    startDateMillis = state.selectedDateMillis
+                    showStartDatePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { showStartDatePicker = false }) { Text("Annuler") } }
         ) {
             DatePicker(state = state)
         }

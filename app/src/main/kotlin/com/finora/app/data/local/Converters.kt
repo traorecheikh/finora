@@ -4,6 +4,7 @@ import androidx.room.TypeConverter
 import com.finora.app.domain.model.BudgetPeriod
 import com.finora.app.domain.model.BudgetScope
 import com.finora.app.domain.model.Cadence
+import com.finora.app.domain.model.DebtDirection
 import com.finora.app.domain.model.GoalKind
 import com.finora.app.domain.model.RolloverPolicy
 import com.finora.app.domain.model.TransactionType
@@ -28,6 +29,9 @@ class Converters {
 
     @TypeConverter fun fromGoalKind(v: GoalKind): String = v.name
     @TypeConverter fun toGoalKind(v: String): GoalKind = GoalKind.valueOf(v)
+
+    @TypeConverter fun fromDebtDirection(v: DebtDirection): String = v.name
+    @TypeConverter fun toDebtDirection(v: String): DebtDirection = DebtDirection.valueOf(v)
 
     @TypeConverter
     fun fromMap(value: Map<String, String>?): String? = value?.let { Json.encodeToString(it) }

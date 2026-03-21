@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.finora.app.data.local.FinoraDatabase
 import com.finora.app.data.local.dao.BudgetDao
 import com.finora.app.data.local.dao.CategoryDao
+import com.finora.app.data.local.dao.DebtDao
 import com.finora.app.data.local.dao.GoalDao
 import com.finora.app.data.local.dao.MerchantCategoryLearningDao
 import com.finora.app.data.local.dao.RecurringRuleDao
@@ -40,7 +41,8 @@ object DatabaseModule {
                 FinoraDatabase.MIGRATION_9_10,
                 FinoraDatabase.MIGRATION_8_10,
                 FinoraDatabase.MIGRATION_10_11,
-                FinoraDatabase.MIGRATION_11_12
+                FinoraDatabase.MIGRATION_11_12,
+                FinoraDatabase.MIGRATION_12_13
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -122,4 +124,7 @@ object DatabaseModule {
         dao: com.finora.app.data.local.dao.HealthScoreHistoryDao
     ): com.finora.app.domain.repository.HealthScoreHistoryRepository =
         com.finora.app.data.repository.HealthScoreHistoryRepositoryImpl(dao)
+
+    @Provides @Singleton
+    fun provideDebtDao(db: FinoraDatabase): DebtDao = db.debtDao()
 }

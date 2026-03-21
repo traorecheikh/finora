@@ -41,7 +41,8 @@ fun HomeScreen(
     onNavigateToAddTransaction: () -> Unit = {},
     onNavigateToWaveInbox: () -> Unit = {},
     onNavigateToGoals: () -> Unit = {},
-    onNavigateToAssistant: (String?) -> Unit = {}
+    onNavigateToAssistant: (String?) -> Unit = {},
+    onNavigateToDebts: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     var balanceVisible by remember { mutableStateOf(state.isBalanceVisible) }

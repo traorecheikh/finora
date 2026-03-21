@@ -17,7 +17,8 @@ data class RecurringRule(
     val hypothesisAnnualGrowthRatePct: Double? = null,
     val promotionEventsJson: String? = null,
     val categoryId: Long? = null,
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    val debtId: Long? = null
 )
 
 data class PromotionEvent(
