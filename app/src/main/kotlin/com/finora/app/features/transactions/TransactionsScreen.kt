@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.collectLatest
 fun TransactionsScreen(
     waveSuggestionId: Long? = null,
     transactionId: Long? = null,
+    categoryId: Long? = null,
     viewModel: TransactionsViewModel = hiltViewModel(),
     onNavigateToDetail: (Long) -> Unit = {}
 ) {
@@ -77,6 +78,10 @@ fun TransactionsScreen(
     var balanceRiskPending by remember { mutableStateOf<Triple<Transaction, Long, Pair<Long?, Long?>>?>(null) }
     var transactionToDelete by remember { mutableStateOf<Transaction?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(categoryId) {
+        if (categoryId != null) viewModel.selectCategory(categoryId)
+    }
 
     LaunchedEffect(transactionId) {
         if (transactionId != null && consumedRouteTransactionId != transactionId) {
