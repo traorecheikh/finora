@@ -44,6 +44,7 @@ sealed interface Screen {
     @Serializable data object BudgetHistory : Screen
     @Serializable data class GoalDetail(val goalId: Long) : Screen
     @Serializable data object DataHealth : Screen
+    @Serializable data object Insights : Screen
     @Serializable data object Debts : Screen
     @Serializable data class DebtDetail(val debtId: Long) : Screen
 }
@@ -80,7 +81,8 @@ fun FinoraNavHost(
                 onNavigateToAssistant = { prompt ->
                     navController.navigate(Screen.Assistant(initialPrompt = prompt))
                 },
-                onNavigateToDebts = { navController.navigate(Screen.Debts) }
+                onNavigateToDebts = { navController.navigate(Screen.Debts) },
+                onNavigateToInsights = { navController.navigate(Screen.Insights) }
             )
         }
         composable<Screen.Transactions> {
@@ -147,6 +149,15 @@ fun FinoraNavHost(
         composable<Screen.DataHealth> {
             com.finora.app.features.settings.DataHealthScreen(
                 onNavigateBack = { navController.navigateUp() }
+            )
+        }
+        composable<Screen.Insights> {
+            com.finora.app.features.insights.InsightsScreen(
+                onNavigateToTransactions = { navController.navigate(Screen.Transactions()) },
+                onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
+                onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
+                onNavigateToGoals = { navController.navigate(Screen.Goals) },
+                onNavigateToForecast = { navController.navigate(Screen.Forecast) }
             )
         }
         composable<Screen.Forecast> {

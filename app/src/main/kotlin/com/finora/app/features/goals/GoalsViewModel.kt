@@ -113,15 +113,10 @@ class GoalsViewModel @Inject constructor(
 
                 val timeProgress = goal.deadline?.let { dlMs ->
                     val deadline = Instant.ofEpochMilli(dlMs).atZone(zoneId).toLocalDate()
-                    // We don't have a 'createdAt' field, so we assume a 12-month standard window for time progress visualization if it's far
-                    // or calculate relative to 'today' if it's soon. 
-                    // Better: If deadline is set, timeProgress = (now - start) / (deadline - start)
-                    // Since we lack 'start', let's use a heuristic: 
-                    // if deadline is in 6 months, and we are 1 month in, it's 1/6.
-                    // For now, let's just use: (Remaining Time / Total Estimated Time) inverted
-                    val totalDays = ChronoUnit.DAYS.between(today.minusMonths(1), deadline).toDouble().coerceAtLeast(1.0)
-                    val remainingDays = ChronoUnit.DAYS.between(today, deadline).toDouble().coerceAtLeast(0.0)
-                    (1.0 - (remainingDays / totalDays)).toFloat().coerceIn(0f, 1f)
+                    val created = if (goal.createdAt > 0L) Instant.ofEpochMilli(goal.createdAt).atZone(zoneId).toLocalDate() else today.minusMonths(1)
+                    val total = ChronoUnit.DAYS.between(created, deadline).toDouble().coerceAtLeast(1.0)
+                    val elapsed = ChronoUnit.DAYS.between(created, today).toDouble().coerceAtLeast(0.0)
+                    (elapsed / total).toFloat().coerceIn(0f, 1f)
                 }
 
                 GoalWithEta(

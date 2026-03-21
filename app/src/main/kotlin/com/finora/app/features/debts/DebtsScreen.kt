@@ -70,7 +70,7 @@ fun DebtsScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Dettes & Créances", fontWeight = FontWeight.Bold) },
+                title = { Text("Mes Engagements", fontWeight = FontWeight.Black) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
@@ -84,30 +84,31 @@ fun DebtsScreen(
                 onClick = { showAddSheet = true },
                 containerColor = FinoraBlue,
                 contentColor = Color.White,
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(20.dp),
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Ajouter une dette")
+                Icon(Icons.Rounded.Add, contentDescription = "Nouvel engagement", modifier = Modifier.size(28.dp))
             }
         }
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(paddingValues),
-            contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 100.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     SummaryChip(
-                        label = "Je dois",
+                        label = "À REMBOURSER",
                         amount = totalIOwe,
                         color = FinoraRed,
                         modifier = Modifier.weight(1f)
                     )
                     SummaryChip(
-                        label = "On me doit",
+                        label = "À RÉCUPÉRER",
                         amount = totalOwedToMe,
                         color = FinoraGreen,
                         modifier = Modifier.weight(1f)
@@ -118,31 +119,37 @@ fun DebtsScreen(
             if (debts.isEmpty()) {
                 item {
                     Column(
-                        modifier = Modifier.fillParentMaxWidth().padding(vertical = 48.dp),
+                        modifier = Modifier.fillParentMaxWidth().padding(vertical = 64.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.AttachMoney,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.size(64.dp)
+                        Box(
+                            modifier = Modifier.size(80.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.AttachMoney,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
+                        Text(
+                            "Aucun engagement actif",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black)
                         )
                         Text(
-                            "Aucune dette enregistrée",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                        Text(
-                            "Ajoutez une dette pour suivre vos remboursements",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "Gardez une vision claire de ce que vous devez et de ce qu'on vous doit.",
+                            style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 32.dp)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         FinoraButton(
                             onClick = { showAddSheet = true },
-                            text = "Ajouter une dette",
-                            modifier = Modifier.width(240.dp)
+                            text = "Lancer un engagement",
+                            modifier = Modifier.width(260.dp)
                         )
                     }
                 }
@@ -150,9 +157,9 @@ fun DebtsScreen(
                 if (iOweDebts.isNotEmpty()) {
                     item {
                         Text(
-                            "CE QUE JE DOIS",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "MES DETTES",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp, fontWeight = FontWeight.Black),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                         )
                     }
                     items(iOweDebts, key = { it.id }) { debt ->
@@ -167,10 +174,11 @@ fun DebtsScreen(
 
                 if (theyOweDebts.isNotEmpty()) {
                     item {
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            "CE QU'ON ME DOIT",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "MES CRÉANCES",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp, fontWeight = FontWeight.Black),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                         )
                     }
                     items(theyOweDebts, key = { it.id }) { debt ->
@@ -185,10 +193,11 @@ fun DebtsScreen(
 
                 if (completedDebts.isNotEmpty()) {
                     item {
+                        Spacer(Modifier.height(16.dp))
                         Text(
-                            "SOLDÉES",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "HISTORIQUE (SOLDÉES)",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp, fontWeight = FontWeight.Black),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                         )
                     }
                     items(completedDebts, key = { it.id }) { debt ->
@@ -228,17 +237,17 @@ private fun SummaryChip(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(0.dp),
         border = BorderStroke(1.dp, color.copy(alpha = 0.15f))
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.Black), color = color.copy(alpha = 0.6f))
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 amount.formatFcfa(),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
                 color = color
             )
         }
@@ -258,26 +267,26 @@ private fun DebtCard(
 
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(0.dp),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.12f))
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(20.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        debt.counterparty,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        debt.counterparty.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.Black),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                     )
                     Text(
                         debt.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black)
                     )
                 }
 
@@ -286,75 +295,86 @@ private fun DebtCard(
                         progress = metrics.progressFraction,
                         timeProgress = debt.deadlineDate?.let {
                             val deadline = Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
-                            val totalDays = ChronoUnit.DAYS.between(
-                                Instant.ofEpochMilli(debt.createdAt).atZone(zoneId).toLocalDate(),
-                                deadline
-                            ).toDouble().coerceAtLeast(1.0)
-                            val elapsed = ChronoUnit.DAYS.between(
-                                Instant.ofEpochMilli(debt.createdAt).atZone(zoneId).toLocalDate(),
-                                today
-                            ).toDouble().coerceAtLeast(0.0)
-                            (elapsed / totalDays).toFloat().coerceIn(0f, 1f)
+                            val created = Instant.ofEpochMilli(debt.createdAt).atZone(zoneId).toLocalDate()
+                            val total = ChronoUnit.DAYS.between(created, deadline).toDouble().coerceAtLeast(1.0)
+                            val elapsed = ChronoUnit.DAYS.between(created, today).toDouble().coerceAtLeast(0.0)
+                            (elapsed / total).toFloat().coerceIn(0f, 1f)
                         },
                         progressColor = accentColor,
-                        size = 52.dp,
-                        strokeWidth = 5.dp
+                        size = 56.dp,
+                        strokeWidth = 6.dp
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            LinearProgressIndicator(
-                progress = { metrics?.progressFraction ?: 0f },
-                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                color = accentColor,
-                trackColor = accentColor.copy(alpha = 0.12f)
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Bottom
             ) {
-                Text(
-                    "${debt.remainingAmount.formatFcfa()} restants",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = accentColor
-                )
+                Column {
+                    Text(
+                        "RESTANT",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.Black),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    )
+                    Text(
+                        debt.remainingAmount.formatFcfa(),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
+                        color = accentColor
+                    )
+                }
 
-                if (!hasPlan) {
-                    Badge(
-                        containerColor = FinoraOrange.copy(alpha = 0.12f),
-                        contentColor = FinoraOrange
+                if (!hasPlan && !debt.isCompleted) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(FinoraOrange.copy(alpha = 0.1f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            "Aucun plan • Configurer",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            "PAS DE PLAN",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                            color = FinoraOrange
                         )
                     }
-                } else {
+                } else if (hasPlan && !debt.isCompleted) {
                     metrics?.nextPaymentDate?.let { nextDate ->
                         val daysUntil = ChronoUnit.DAYS.between(today, nextDate)
                         val label = when {
-                            daysUntil < 0 -> "En retard"
-                            daysUntil == 0L -> "Aujourd'hui"
-                            daysUntil == 1L -> "Demain"
-                            else -> "dans $daysUntil j"
+                            daysUntil < 0 -> "RETARD"
+                            daysUntil == 0L -> "AUJOURD'HUI"
+                            daysUntil == 1L -> "DEMAIN"
+                            else -> "DANS $daysUntil J"
                         }
-                        Badge(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        ) {
+                        val color = if (daysUntil < 0) FinoraRed else MaterialTheme.colorScheme.onSurfaceVariant
+                        Column(horizontalAlignment = Alignment.End) {
                             Text(
-                                "Prochain: ${metrics.nextPaymentAmount.formatFcfa()} $label",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                label,
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp, fontWeight = FontWeight.Black),
+                                color = color.copy(alpha = 0.6f)
+                            )
+                            Text(
+                                metrics.nextPaymentAmount.formatFcfa(),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
+                                color = color
                             )
                         }
+                    }
+                } else if (debt.isCompleted) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(FinoraGreen.copy(alpha = 0.1f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            "TERMINÉ ✨",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                            color = FinoraGreen
+                        )
                     }
                 }
             }
@@ -396,11 +416,11 @@ fun AddDebtSheet(
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
         title = when (step) {
-            1 -> "Nouvelle dette (1/5)"
-            2 -> "Montant & objet (2/5)"
-            3 -> "Date limite (3/5)"
-            4 -> "Plan de remboursement (4/5)"
-            else -> "Premier versement (5/5)"
+            1 -> "Le Partenaire (1/5)"
+            2 -> "L'Enjeu (2/5)"
+            3 -> "L'Échéance (3/5)"
+            4 -> "Stratégie de Libération (4/5)"
+            else -> "Premier Pas (5/5)"
         }
     ) {
         Column(
@@ -409,17 +429,24 @@ fun AddDebtSheet(
                 .fillMaxHeight(0.92f)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 (1..5).forEach { dot ->
+                    val isPast = dot < step
+                    val isCurrent = dot == step
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
-                            .size(if (dot == step) 10.dp else 7.dp)
-                            .clip(RoundedCornerShape(50.dp))
-                            .background(if (dot == step) FinoraBlue else MaterialTheme.colorScheme.surfaceVariant)
+                            .height(6.dp)
+                            .width(if (isCurrent) 24.dp else 12.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(
+                                if (isCurrent) FinoraBlue 
+                                else if (isPast) FinoraBlue.copy(alpha = 0.3f) 
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
                     )
                 }
             }
@@ -429,73 +456,54 @@ fun AddDebtSheet(
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
                     .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 when (step) {
                     1 -> {
                         Text(
-                            "Dans quel sens va la dette ?",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Commençons par le sens de cet engagement.",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
                         )
                         DirectionCard(
                             label = "Je dois de l'argent",
-                            subtitle = "À quelqu'un d'autre",
+                            subtitle = "C'est une dette que je vais rembourser",
                             selected = direction == DebtDirection.I_OWE,
                             onClick = { direction = DebtDirection.I_OWE }
                         )
                         DirectionCard(
                             label = "On me doit de l'argent",
-                            subtitle = "Quelqu'un me doit",
+                            subtitle = "C'est une créance que je vais récupérer",
                             selected = direction == DebtDirection.THEY_OWE,
                             onClick = { direction = DebtDirection.THEY_OWE }
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         FinoraTextField(
                             value = counterparty,
                             onValueChange = { counterparty = it },
-                            label = if (direction == DebtDirection.I_OWE) "À qui devez-vous ?" else "Qui vous doit ?",
+                            label = if (direction == DebtDirection.I_OWE) "À qui devez-vous cet argent ?" else "Qui est votre débiteur ?",
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
 
                     2 -> {
                         Text(
-                            "Quel montant ?",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Quel est le montant et l'objet de cet accord ?",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
                         )
                         FinoraTextField(
                             value = amountStr,
                             onValueChange = { amountStr = it },
-                            label = "Montant (FCFA)",
+                            label = "Montant total (FCFA)",
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth()
                         )
                         FinoraTextField(
                             value = label,
                             onValueChange = { label = it },
-                            label = "Pour quoi ? (ex: Prêt MacBook)",
+                            label = "Objet (ex: Prêt amical, Facture, Loyer...)",
                             modifier = Modifier.fillMaxWidth()
                         )
-                        TextButton(
-                            onClick = { showNotes = !showNotes },
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Text(
-                                if (showNotes) "Masquer les notes" else "Ajouter une note (facultatif)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        AnimatedVisibility(visible = showNotes) {
-                            FinoraTextField(
-                                value = notes,
-                                onValueChange = { notes = it },
-                                label = "Note (facultatif)",
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                        
                         val selectedName = categories.find { it.id == selectedCategoryId }?.name ?: "Choisir une catégorie..."
                         ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = it }) {
                             Box(modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)) {
@@ -521,22 +529,21 @@ fun AddDebtSheet(
 
                     3 -> {
                         Text(
-                            "Y a-t-il une date limite ?",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Y a-t-il une échéance finale ?",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
                         )
                         DeadlineOptionCard(
-                            label = "Non, je rembourse à mon rythme",
-                            subtitle = "Nous suggérerons un plan sur 12 mois",
+                            label = "Pas de date fixe",
+                            subtitle = "Liberté totale de remboursement",
                             selected = !hasDeadline,
                             onClick = { hasDeadline = false; deadlineMillis = null }
                         )
                         DeadlineOptionCard(
-                            label = "Oui, avant une date précise",
+                            label = "Une date limite précise",
                             subtitle = deadlineMillis?.let {
                                 Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
                                     .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-                            } ?: "Choisir une date",
+                            } ?: "Cliquer pour définir la date",
                             selected = hasDeadline,
                             onClick = { hasDeadline = true; showDeadlinePicker = true }
                         )
@@ -550,9 +557,8 @@ fun AddDebtSheet(
                             }
                         }
                         Text(
-                            "Choisissez votre rythme",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Quelle est votre stratégie de libération ?",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
                         )
                         plans.forEach { plan ->
                             PlanCard(
@@ -566,7 +572,7 @@ fun AddDebtSheet(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 noPlan = true; selectedPlan = null
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             elevation = CardDefaults.cardElevation(0.dp),
                             border = BorderStroke(
@@ -575,93 +581,59 @@ fun AddDebtSheet(
                             )
                         ) {
                             Text(
-                                "Sans plan de remboursement",
-                                modifier = Modifier.padding(16.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                "Remboursement ponctuel (pas de plan récurrent)",
+                                modifier = Modifier.padding(20.dp),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (noPlan) FinoraBlue else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-
-                        if (!noPlan && selectedPlan == null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                "Plan personnalisé",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FinoraTextField(
-                                value = customAmountStr,
-                                onValueChange = { customAmountStr = it },
-                                label = "Montant par période (FCFA)",
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            ExposedDropdownMenuBox(expanded = customCadenceExpanded, onExpandedChange = { customCadenceExpanded = it }) {
-                                Box(modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)) {
-                                    FinoraTextField(
-                                        value = customCadence.display,
-                                        onValueChange = {},
-                                        readOnly = true,
-                                        label = "Fréquence",
-                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = customCadenceExpanded) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                                ExposedDropdownMenu(expanded = customCadenceExpanded, onDismissRequest = { customCadenceExpanded = false }) {
-                                    Cadence.entries.forEach { c ->
-                                        DropdownMenuItem(text = { Text(c.display) }, onClick = { customCadence = c; customCadenceExpanded = false })
-                                    }
-                                }
-                            }
                         }
                     }
 
                     5 -> {
                         Text(
-                            "Premier versement",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Scellons cet engagement.",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
                         )
                         Text(
-                            "Quand souhaitez-vous effectuer le premier remboursement ?",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "À quelle date souhaitez-vous effectuer le premier versement ?",
+                            style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         val startLabel = startDateMillis?.let {
                             Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
                                 .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
                         } ?: "Aujourd'hui"
-                        OutlinedButton(
-                            onClick = { showStartDatePicker = true },
-                            modifier = Modifier.fillMaxWidth()
+                        
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable { showStartDatePicker = true },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
                         ) {
-                            Text("Premier versement : $startLabel")
+                            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.AttachMoney, null, tint = FinoraBlue)
+                                Spacer(Modifier.width(16.dp))
+                                Text(startLabel, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold))
+                            }
                         }
-                        val effectivePlan = selectedPlan ?: customAmountStr.toMoneyAmountOrNull()?.let { amt ->
-                            ReimbursementPlan(
-                                cadence = customCadence,
-                                amountPerPeriod = amt,
-                                totalPeriods = 0,
-                                estimatedMonths = 0.0,
-                                monthlyImpact = amt,
-                                isAffordable = true,
-                                tag = "Personnalisé"
-                            )
-                        }
+
+                        val effectivePlan = selectedPlan
                         if (effectivePlan != null) {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = FinoraBlue.copy(alpha = 0.06f)),
-                                elevation = CardDefaults.cardElevation(0.dp),
-                                border = BorderStroke(1.dp, FinoraBlue.copy(alpha = 0.12f))
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = FinoraBlue.copy(alpha = 0.05f)),
+                                border = BorderStroke(1.dp, FinoraBlue.copy(alpha = 0.1f))
                             ) {
-                                Text(
-                                    "Votre plan : ${effectivePlan.amountPerPeriod.formatFcfa()} ${effectivePlan.cadence.display.lowercase()} à partir du $startLabel",
-                                    modifier = Modifier.padding(14.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = FinoraBlue
-                                )
+                                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Add, null, tint = FinoraBlue, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        "Plan : ${effectivePlan.amountPerPeriod.formatFcfa()} ${effectivePlan.cadence.display.lowercase()} jusqu'à extinction.",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = FinoraBlue
+                                    )
+                                }
                             }
                         }
                     }
@@ -765,22 +737,22 @@ private fun DirectionCard(
     onClick: () -> Unit
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().height(80.dp).clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().height(90.dp).clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) FinoraBlue.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(0.dp),
         border = BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
+            if (selected) 2.dp else 1.dp,
             if (selected) FinoraBlue else MaterialTheme.colorScheme.surfaceVariant
         )
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+            Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Black))
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -795,18 +767,18 @@ private fun DeadlineOptionCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) FinoraBlue.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(0.dp),
         border = BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
+            if (selected) 2.dp else 1.dp,
             if (selected) FinoraBlue else MaterialTheme.colorScheme.surfaceVariant
         )
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Black))
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -820,50 +792,56 @@ private fun PlanCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) FinoraBlue.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(0.dp),
         border = BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
+            if (selected) 2.dp else 1.dp,
             if (selected) FinoraBlue else MaterialTheme.colorScheme.surfaceVariant
         )
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Badge(
-                        containerColor = FinoraPurple.copy(alpha = 0.12f),
-                        contentColor = FinoraPurple
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(FinoraPurple.copy(alpha = 0.1f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text(plan.tag, modifier = Modifier.padding(horizontal = 4.dp))
+                        Text(plan.tag, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black), color = FinoraPurple)
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     if (!plan.isAffordable) {
-                        Badge(
-                            containerColor = FinoraRed.copy(alpha = 0.12f),
-                            contentColor = FinoraRed
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(FinoraRed.copy(alpha = 0.1f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text("Budget tendu", modifier = Modifier.padding(horizontal = 4.dp))
+                            Text("BUDGET TENDU", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black), color = FinoraRed)
                         }
                     } else {
-                        Badge(
-                            containerColor = FinoraGreen.copy(alpha = 0.12f),
-                            contentColor = FinoraGreen
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(FinoraGreen.copy(alpha = 0.1f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text("Abordable", modifier = Modifier.padding(horizontal = 4.dp))
+                            Text("ABORDABLE", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black), color = FinoraGreen)
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    "${plan.amountPerPeriod.formatFcfa()}/${plan.cadence.display.lowercase()}",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                    "${plan.amountPerPeriod.formatFcfa()} / ${plan.cadence.display.lowercase()}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
                 )
                 Text(
                     "Soldé en ~${"%.0f".format(plan.estimatedMonths)} mois · Impact: ${plan.monthlyImpact.formatFcfa()}/mois",

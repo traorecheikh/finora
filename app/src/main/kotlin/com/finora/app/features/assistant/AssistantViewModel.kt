@@ -121,6 +121,8 @@ class AssistantViewModel @Inject constructor(
     private val computeSpendingCapacityUseCase: ComputeSpendingCapacityUseCase,
     private val predictSalaryUseCase: com.finora.app.domain.usecase.forecast.PredictSalaryUseCase,
     private val coreIdentityEngine: CoreIdentityEngine,
+    private val debtRepository: com.finora.app.domain.repository.DebtRepository,
+    private val simulationRepository: com.finora.app.domain.repository.SimulationRepository,
     private val geminiService: GeminiService
 ) : ViewModel() {
 
@@ -260,15 +262,29 @@ class AssistantViewModel @Inject constructor(
             if (isCompleted) remainingWorth -= g.targetAmount
             g.id to Pair(isCompleted, if (isCompleted) g.targetAmount else remainingWorth.coerceAtLeast(0L))
         }
+        val nonCompletedGoals = goals.mapNotNull { g ->
+            val (isCompleted, allocatedAmount) = goalCompletionMap[g.id] ?: Pair(false, 0L)
+            if (isCompleted) null else g.copy(currentAmount = allocatedAmount, isCompleted = false)
+        }
+        val bulkSimResult = if (nonCompletedGoals.isNotEmpty()) {
+            val fingerprint = "${worth}_${nonCompletedGoals.map { it.id }.sorted().joinToString(",")}"
+            if (simulationRepository.isCacheValid(fingerprint)) {
+                simulationRepository.latestResult.value
+            } else {
+                val result = coreIdentityEngine.simulateOptimalPath(worth, nonCompletedGoals)
+                simulationRepository.storeResult(result, fingerprint)
+                result
+            }
+        } else null
         val goalsWithEta = goals.map { g ->
             val (isCompleted, allocatedAmount) = goalCompletionMap[g.id] ?: Pair(false, 0L)
             val effectiveGoal = g.copy(currentAmount = allocatedAmount, isCompleted = isCompleted)
             if (effectiveGoal.isCompleted) {
                 GoalWithEta(effectiveGoal, 0.0, "Fortune validée ✨", false)
             } else {
-                val goalSim = coreIdentityEngine.simulateOptimalPath(worth, listOf(effectiveGoal)).goalResults.firstOrNull()
+                val goalSim = bulkSimResult?.goalResults?.find { it.goalId == g.id }
                 val reachDate = goalSim?.estimatedDate
-                val isDelayed = if (g.deadline != null) { 
+                val isDelayed = if (g.deadline != null) {
                     val dl = Instant.ofEpochMilli(g.deadline).atZone(zoneId).toLocalDate()
                     dl.isBefore(now) || (reachDate?.isAfter(dl) ?: false) || ((goalSim?.confidenceScore ?: 0f) < 0.7f)
                 } else (goalSim?.confidenceScore ?: 0f) < 0.5f
@@ -312,7 +328,8 @@ class AssistantViewModel @Inject constructor(
             val pathSim = coreIdentityEngine.simulateOptimalPath(worth, listOf(virtualGoal))
             p.copy(result = pathSim.goalResults.firstOrNull())
         }
-        val computedInsights = (generateInsightsUseCase.invokeSync(txs, catMap, InsightConfig()))
+        val activeDebts = debtRepository.getAllDebts().first()
+        val computedInsights = (generateInsightsUseCase.invokeSync(txs, catMap, InsightConfig(), debts = activeDebts))
             .filterNot { it.id in activeDismissed }
             .take(3)
 
