@@ -348,6 +348,7 @@ private fun StatChip(label: String, value: String, color: Color, modifier: Modif
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManualPaymentSheet(
     onDismiss: () -> Unit,

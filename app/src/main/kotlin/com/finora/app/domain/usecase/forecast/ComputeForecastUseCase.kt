@@ -407,6 +407,7 @@ private fun monthlyAmountForRule(rule: RecurringRule): Double = when (rule.caden
     com.finora.app.domain.model.Cadence.DAILY -> rule.amountPositive * 30.0
     com.finora.app.domain.model.Cadence.WEEKLY -> rule.amountPositive * 4.345
     com.finora.app.domain.model.Cadence.BIWEEKLY -> rule.amountPositive * 2.1725
+    com.finora.app.domain.model.Cadence.BIMONTHLY -> rule.amountPositive / 2.0
     com.finora.app.domain.model.Cadence.MONTHLY -> rule.amountPositive.toDouble()
     com.finora.app.domain.model.Cadence.YEARLY -> rule.amountPositive / 12.0
 }
