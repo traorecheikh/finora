@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
@@ -41,7 +42,8 @@ import com.finora.app.ui.theme.FinoraRed
 @Composable
 fun GoalsScreen(
     viewModel: GoalsViewModel = hiltViewModel(),
-    onNavigateToDetail: (Long) -> Unit = {}
+    onNavigateToDetail: (Long) -> Unit = {},
+    onNavigateToDebts: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val goals = state.goals
@@ -155,29 +157,30 @@ fun GoalsScreen(
                 }
 
                 item {
-                    Text(
-                        text = "Dettes (${debtGoals.size})",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (debtGoals.isEmpty()) {
-                    item {
-                        Text(
-                            "Aucun objectif dette.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onNavigateToDebts() },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, FinoraRed.copy(alpha = 0.20f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Box(
+                                Modifier.size(44.dp).clip(CircleShape).background(FinoraRed.copy(alpha = 0.10f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.AccountBalanceWallet, null, tint = FinoraRed)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("DETTES & CRÉANCES", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Gérer vos remboursements", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.TrendingUp, null, tint = FinoraRed.copy(alpha = 0.5f))
+                        }
                     }
-                } else items(debtGoals, key = { it.goal.id }) { goalWithEta ->
-                    GoalItem(
-                        goal = goalWithEta.goal,
-                        statusLabel = goalWithEta.statusLabel,
-                        isDelayed = goalWithEta.isDelayed,
-                        timeProgress = goalWithEta.timeProgress,
-                        onDelete = { viewModel.deleteGoal(goalWithEta.goal) },
-                        onClick = { onNavigateToDetail(goalWithEta.goal.id) }
-                    )
                 }
             }
         }
