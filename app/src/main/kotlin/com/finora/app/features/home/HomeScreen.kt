@@ -152,6 +152,11 @@ fun HomeScreen(
                     }
                 }
 
+                // 5b. Debts shortcut
+                item {
+                    SectionHeader("DETTES & CRÉANCES", "Gérer", onNavigateToDebts)
+                }
+
                 // 6. Detailed Health Score (RE-ADDED FULL DEPTH)
                 val healthScore = state.healthScore
                 if (healthScore != null) {

@@ -124,7 +124,8 @@ fun FinoraNavHost(
         }
         composable<Screen.Goals> {
             GoalsScreen(
-                onNavigateToDetail = { goalId -> navController.navigate(Screen.GoalDetail(goalId)) }
+                onNavigateToDetail = { goalId -> navController.navigate(Screen.GoalDetail(goalId)) },
+                onNavigateToDebts = { navController.navigate(Screen.Debts) }
             )
         }
         composable<Screen.GoalDetail> {
