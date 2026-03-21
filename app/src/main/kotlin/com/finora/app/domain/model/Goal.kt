@@ -20,5 +20,6 @@ data class Goal(
     val kind: GoalKind = GoalKind.WEALTH_PATHWAY,
     val streakCount: Int = 0,
     val lastContributionMonth: Long? = null,
-    val priority: Int = 0
+    val priority: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
 )

@@ -113,6 +113,10 @@ class DebtsViewModel @Inject constructor(
     fun markCompleted(debt: Debt) {
         viewModelScope.launch {
             debtRepository.updateProgress(debt.id, 0L, true)
+            debt.recurringRuleId?.let { rId ->
+                val rule = allRules.value.firstOrNull { it.id == rId }
+                rule?.let { recurringRuleRepository.insertRecurringRule(it.copy(isActive = false)) }
+            }
         }
     }
 

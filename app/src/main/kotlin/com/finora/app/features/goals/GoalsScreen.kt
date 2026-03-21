@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
@@ -156,6 +157,27 @@ fun GoalsScreen(
                     )
                 }
 
+                if (debtGoals.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Engagements (${debtGoals.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    items(debtGoals, key = { it.goal.id }) { goalWithEta ->
+                        GoalItem(
+                            goal = goalWithEta.goal,
+                            statusLabel = goalWithEta.statusLabel,
+                            isDelayed = goalWithEta.isDelayed,
+                            timeProgress = goalWithEta.timeProgress,
+                            accentColor = FinoraRed,
+                            onDelete = { viewModel.deleteGoal(goalWithEta.goal) },
+                            onClick = { onNavigateToDetail(goalWithEta.goal.id) }
+                        )
+                    }
+                }
+
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onNavigateToDebts() },
@@ -175,10 +197,10 @@ fun GoalsScreen(
                                 Icon(Icons.Rounded.AccountBalanceWallet, null, tint = FinoraRed)
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("DETTES & CRÉANCES", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Gérer vos remboursements", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                Text("MES ENGAGEMENTS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Maîtriser vos remboursements", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                             }
-                            Icon(Icons.AutoMirrored.Rounded.TrendingUp, null, tint = FinoraRed.copy(alpha = 0.5f))
+                            Icon(Icons.Rounded.ChevronRight, null, tint = FinoraRed.copy(alpha = 0.5f))
                         }
                     }
                 }
@@ -198,7 +220,15 @@ fun GoalsScreen(
 }
 
 @Composable
-fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: Float?, onDelete: () -> Unit, onClick: () -> Unit = {}) {
+fun GoalItem(
+    goal: Goal,
+    statusLabel: String,
+    isDelayed: Boolean,
+    timeProgress: Float?,
+    accentColor: Color = FinoraBlue,
+    onDelete: () -> Unit,
+    onClick: () -> Unit = {}
+) {
     val progress = if (goal.targetAmount > 0L) {
         (goal.currentAmount.toDouble() / goal.targetAmount.toDouble()).toFloat().coerceIn(0f, 1f)
     } else {
@@ -221,7 +251,7 @@ fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: 
                 timeProgress = timeProgress,
                 size = 64.dp,
                 strokeWidth = 6.dp,
-                progressColor = if (goal.isCompleted) FinoraGreen else FinoraBlue
+                progressColor = if (goal.isCompleted) FinoraGreen else accentColor
             )
             
             Spacer(modifier = Modifier.width(20.dp))
@@ -246,7 +276,7 @@ fun GoalItem(goal: Goal, statusLabel: String, isDelayed: Boolean, timeProgress: 
                 Text(
                     text = if (goal.isCompleted) "FÉLICITATIONS ! Objectif atteint. ✨" else statusLabel, 
                     style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp, fontWeight = if (goal.isCompleted) FontWeight.Black else FontWeight.Normal), 
-                    color = if (goal.isCompleted) FinoraGreen else if (isDelayed) FinoraRed else FinoraBlue
+                    color = if (goal.isCompleted) FinoraGreen else if (isDelayed) FinoraRed else accentColor
                 )
                 
                 Spacer(modifier = Modifier.height(8.dp))

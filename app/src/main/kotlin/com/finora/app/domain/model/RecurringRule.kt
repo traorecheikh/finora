@@ -21,6 +21,25 @@ data class RecurringRule(
     val debtId: Long? = null
 )
 
+fun RecurringRule.calculateNextOccurrence(from: java.time.LocalDate): java.time.LocalDate? {
+    if (!isActive) return null
+    val zoneId = java.time.ZoneId.systemDefault()
+    var current = java.time.Instant.ofEpochMilli(nextDate).atZone(zoneId).toLocalDate()
+    
+    if (!current.isBefore(from)) return current
+    
+    while (current.isBefore(from)) {
+        current = cadence.advance(current)
+    }
+    
+    echeanceDate?.let {
+        val echeance = java.time.Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
+        if (current.isAfter(echeance)) return null
+    }
+    
+    return current
+}
+
 data class PromotionEvent(
     val effectiveDateEpochMs: Long,
     val multiplier: Double

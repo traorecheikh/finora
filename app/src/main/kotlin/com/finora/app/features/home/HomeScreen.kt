@@ -42,7 +42,8 @@ fun HomeScreen(
     onNavigateToWaveInbox: () -> Unit = {},
     onNavigateToGoals: () -> Unit = {},
     onNavigateToAssistant: (String?) -> Unit = {},
-    onNavigateToDebts: () -> Unit = {}
+    onNavigateToDebts: () -> Unit = {},
+    onNavigateToInsights: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     var balanceVisible by remember { mutableStateOf(state.isBalanceVisible) }
@@ -185,9 +186,7 @@ fun HomeScreen(
                         SectionHeader(
                             title = "SANTÉ FINANCIÈRE",
                             actionLabel = "Rapport",
-                            onAction = {
-                                onNavigateToAssistant("Analyse mon score de stabilité financière de ${healthScore.value}/100 et donne-moi un rapport détaillé.")
-                            }
+                            onAction = { onNavigateToInsights() }
                         )
                         HealthScoreSection(healthScore, state.healthScoreHistory)
                     }
