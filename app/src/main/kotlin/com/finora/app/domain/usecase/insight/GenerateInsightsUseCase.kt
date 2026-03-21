@@ -3,6 +3,8 @@ package com.finora.app.domain.usecase.insight
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.domain.model.AnomalySensitivity
 import com.finora.app.domain.model.Category
+import com.finora.app.domain.model.Debt
+import com.finora.app.domain.model.DebtDirection
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.CategoryRepository
@@ -56,7 +58,8 @@ class GenerateInsightsUseCase @Inject constructor(
     fun invokeSync(
         transactions: List<Transaction>,
         categoriesById: Map<Long, Category> = emptyMap(),
-        config: InsightConfig = InsightConfig()
+        config: InsightConfig = InsightConfig(),
+        debts: List<Debt> = emptyList()
     ): List<Insight> {
         val insights = mutableListOf<Insight>()
         val now = Instant.now()
@@ -296,8 +299,59 @@ class GenerateInsightsUseCase @Inject constructor(
             }
         }
 
+        val nowMs = now.toEpochMilli()
+        val nowLocalDate = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate()
+
+        val activeIOweDebts = debts.filter { it.direction == DebtDirection.I_OWE && !it.isCompleted }
+        val noPlanDebts = activeIOweDebts.filter { it.recurringRuleId == null }
+        if (noPlanDebts.isNotEmpty()) {
+            insights += Insight(
+                id = "debt_no_plan",
+                kind = "tip",
+                title = "Dette sans plan de remboursement",
+                action = "${noPlanDebts.size} dette${if (noPlanDebts.size > 1) "s" else ""} n'ont pas de plan. Configurez un remboursement pour éviter les oublis.",
+                expectedImpact = noPlanDebts.sumOf { it.remainingAmount },
+                confidence = 0.9,
+                urgency = "moyenne",
+                reasonCode = "DEBT_NO_PLAN"
+            )
+        }
+
+        val almostDoneDebts = debts.filter { !it.isCompleted && it.remainingAmount <= (it.originalAmount * 0.10).toLong() }
+        almostDoneDebts.forEach { debt ->
+            insights += Insight(
+                id = "debt_almost_done_${debt.id}",
+                kind = "win",
+                title = "Dette presque soldée",
+                action = "Il ne reste que ${debt.remainingAmount.formatFcfa()} à rembourser à ${debt.counterparty}. Vous y êtes presque !",
+                expectedImpact = debt.remainingAmount,
+                confidence = 1.0,
+                urgency = "positive",
+                reasonCode = "DEBT_ALMOST_DONE"
+            )
+        }
+
+        val overdueCreditorDebts = debts.filter {
+            it.direction == DebtDirection.THEY_OWE &&
+                !it.isCompleted &&
+                it.deadlineDate != null &&
+                it.deadlineDate < nowMs
+        }
+        overdueCreditorDebts.forEach { debt ->
+            insights += Insight(
+                id = "creditor_overdue_${debt.id}",
+                kind = "alert",
+                title = "Créance en retard",
+                action = "${debt.counterparty} devait vous rembourser ${debt.remainingAmount.formatFcfa()}. La date limite est dépassée.",
+                expectedImpact = debt.remainingAmount,
+                confidence = 1.0,
+                urgency = "élevée",
+                reasonCode = "CREDITOR_OVERDUE"
+            )
+        }
+
         val result = insights.sortedWith(compareByDescending<Insight> { when (it.urgency.lowercase()) { "critique" -> 4; "élevée" -> 3; "modérée" -> 2; "faible" -> 1; else -> 0 } }.thenByDescending { it.expectedImpact })
-        
+
         return result
     }
 

@@ -15,6 +15,9 @@ interface RecurringRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRule(rule: RecurringRule)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRuleAndGetId(rule: RecurringRule): Long
+
     @Delete
     suspend fun deleteRule(rule: RecurringRule)
 

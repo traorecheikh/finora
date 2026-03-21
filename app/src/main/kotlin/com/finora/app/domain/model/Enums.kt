@@ -6,6 +6,7 @@ enum class Cadence(val key: String, val display: String) {
     DAILY("daily", "Quotidien"),
     WEEKLY("weekly", "Hebdomadaire"),
     BIWEEKLY("biweekly", "Bi-hebdomadaire"),
+    BIMONTHLY("bimonthly", "Tous les 2 mois"),
     MONTHLY("monthly", "Mensuel"),
     YEARLY("yearly", "Annuel");
 
@@ -13,6 +14,7 @@ enum class Cadence(val key: String, val display: String) {
         DAILY -> date.plusDays(1)
         WEEKLY -> date.plusWeeks(1)
         BIWEEKLY -> date.plusWeeks(2)
+        BIMONTHLY -> date.plusMonths(2)
         MONTHLY -> date.plusMonths(1)
         YEARLY -> date.plusYears(1)
     }

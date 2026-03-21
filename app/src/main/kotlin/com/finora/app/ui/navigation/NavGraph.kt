@@ -8,6 +8,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.finora.app.features.budgets.BudgetScreen
 import com.finora.app.features.categories.CategoriesScreen
+import com.finora.app.features.debts.DebtDetailScreen
+import com.finora.app.features.debts.DebtsScreen
 import com.finora.app.features.forecast.ForecastScreen
 import com.finora.app.features.goals.GoalsScreen
 import com.finora.app.features.home.HomeScreen
@@ -41,6 +43,8 @@ sealed interface Screen {
     @Serializable data object BudgetHistory : Screen
     @Serializable data class GoalDetail(val goalId: Long) : Screen
     @Serializable data object DataHealth : Screen
+    @Serializable data object Debts : Screen
+    @Serializable data class DebtDetail(val debtId: Long) : Screen
 }
 
 @Composable
@@ -72,9 +76,10 @@ fun FinoraNavHost(
                 onNavigateToAddTransaction = { navController.navigate(Screen.Transactions()) },
                 onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) },
                 onNavigateToGoals = { navController.navigate(Screen.Goals) },
-                onNavigateToAssistant = { prompt -> 
-                    navController.navigate(Screen.Assistant(initialPrompt = prompt)) 
-                }
+                onNavigateToAssistant = { prompt ->
+                    navController.navigate(Screen.Assistant(initialPrompt = prompt))
+                },
+                onNavigateToDebts = { navController.navigate(Screen.Debts) }
             )
         }
         composable<Screen.Transactions> {
@@ -169,6 +174,17 @@ fun FinoraNavHost(
                         popUpTo(Screen.Migration) { inclusive = true }
                     }
                 }
+            )
+        }
+        composable<Screen.Debts> {
+            DebtsScreen(
+                onNavigateBack = { navController.navigateUp() },
+                onNavigateToDetail = { debtId -> navController.navigate(Screen.DebtDetail(debtId)) }
+            )
+        }
+        composable<Screen.DebtDetail> {
+            DebtDetailScreen(
+                onNavigateBack = { navController.navigateUp() }
             )
         }
     }

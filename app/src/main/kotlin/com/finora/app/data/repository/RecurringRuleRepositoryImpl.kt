@@ -34,6 +34,8 @@ class RecurringRuleRepositoryImpl @Inject constructor(
             )
         )
     }
+    override suspend fun insertRecurringRuleAndGetId(rule: RecurringRule): Long = dao.insertRuleAndGetId(rule)
+
     override suspend fun insertRecurringRule(rule: RecurringRule) {
         FinanceDebugLogger.logCalc(
             "recurring.repo.insert",
