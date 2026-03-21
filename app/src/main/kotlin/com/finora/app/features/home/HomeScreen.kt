@@ -154,10 +154,31 @@ fun HomeScreen(
 
                 // 5b. Debts shortcut
                 item {
-                    SectionHeader("DETTES & CRÉANCES", "Gérer", onNavigateToDebts)
+                    SectionHeader("MES ENGAGEMENTS", "Gérer", onNavigateToDebts)
+                    DebtSummaryCard(
+                        totalIOwe = state.totalIOwe,
+                        totalOwedToMe = state.totalOwedToMe,
+                        progress = state.overallDebtProgress,
+                        nextPaymentDate = state.nextDebtPaymentDate,
+                        nextPaymentAmount = state.nextDebtPaymentAmount,
+                        isVisible = balanceVisible,
+                        onClick = onNavigateToDebts
+                    )
                 }
 
-                // 6. Detailed Health Score (RE-ADDED FULL DEPTH)
+                // 6. Intelligent Alerts
+                if (state.insights.isNotEmpty()) {
+                    item {
+                        SectionHeader("ALERTES INTELLIGENTES")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            state.insights.take(3).forEach { insight ->
+                                InsightCard(insight) { onNavigateToAssistant(insight.action) }
+                            }
+                        }
+                    }
+                }
+
+                // 7. Detailed Health Score (RE-ADDED FULL DEPTH)
                 val healthScore = state.healthScore
                 if (healthScore != null) {
                     item {
@@ -178,6 +199,98 @@ fun HomeScreen(
                 
                 item { Spacer(Modifier.height(40.dp)) }
             }
+        }
+    }
+}
+
+@Composable
+private fun InsightCard(insight: com.finora.app.domain.usecase.insight.Insight, onClick: () -> Unit) {
+    val (accentColor, bgColor) = when (insight.urgency.lowercase()) {
+        "critique" -> FinoraRed to FinoraRed.copy(alpha = 0.06f)
+        "élevée" -> FinoraOrange to FinoraOrange.copy(alpha = 0.06f)
+        "positive", "aucune" -> FinoraGreen to FinoraGreen.copy(alpha = 0.06f)
+        else -> FinoraBlue to FinoraBlue.copy(alpha = 0.06f)
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = bgColor),
+        elevation = CardDefaults.cardElevation(0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.15f))
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(8.dp).clip(CircleShape).background(accentColor)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(insight.title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                Text(insight.action, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+fun DebtSummaryCard(
+    totalIOwe: Long,
+    totalOwedToMe: Long,
+    progress: Float,
+    nextPaymentDate: java.time.LocalDate?,
+    nextPaymentAmount: Long,
+    isVisible: Boolean,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Row(modifier = Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.finora.app.core.ui.FinoraDualRing(
+                progress = progress,
+                timeProgress = null,
+                size = 70.dp,
+                strokeWidth = 7.dp,
+                progressColor = if (totalIOwe > totalOwedToMe) FinoraRed else FinoraGreen
+            )
+            
+            Spacer(modifier = Modifier.width(20.dp))
+            
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("À REMBOURSER", style = MaterialTheme.typography.labelSmall, color = FinoraRed)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isVisible) totalIOwe.formatFcfa() else "••••••", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("À RÉCUPÉRER", style = MaterialTheme.typography.labelSmall, color = FinoraGreen)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isVisible) totalOwedToMe.formatFcfa() else "••••••", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                }
+                
+                if (nextPaymentDate != null && totalIOwe > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    val daysUntil = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), nextPaymentDate)
+                    val dateLabel = when {
+                        daysUntil < 0 -> "En retard"
+                        daysUntil == 0L -> "Aujourd'hui"
+                        daysUntil == 1L -> "Demain"
+                        else -> "le ${nextPaymentDate.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM"))}"
+                    }
+                    Text(
+                        "Prochain : ${if (isVisible) nextPaymentAmount.formatFcfa() else "•••"} $dateLabel",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            
+            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
         }
     }
 }

@@ -28,7 +28,8 @@ sealed interface Screen {
     @Serializable data object Home : Screen
     @Serializable data class Transactions(
         val waveSuggestionId: Long? = null,
-        val transactionId: Long? = null
+        val transactionId: Long? = null,
+        val categoryId: Long? = null
     ) : Screen
     @Serializable data class TransactionDetail(val transactionId: Long) : Screen
     @Serializable data object WaveInbox : Screen
@@ -87,6 +88,7 @@ fun FinoraNavHost(
             TransactionsScreen(
                 waveSuggestionId = transactionsRoute.waveSuggestionId,
                 transactionId = transactionsRoute.transactionId,
+                categoryId = transactionsRoute.categoryId,
                 onNavigateToDetail = { id ->
                     navController.navigate(Screen.TransactionDetail(transactionId = id))
                 }

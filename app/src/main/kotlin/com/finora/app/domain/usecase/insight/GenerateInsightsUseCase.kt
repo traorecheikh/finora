@@ -8,6 +8,7 @@ import com.finora.app.domain.model.DebtDirection
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.CategoryRepository
+import com.finora.app.domain.repository.DebtRepository
 import com.finora.app.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -40,17 +41,20 @@ data class InsightConfig(
 
 class GenerateInsightsUseCase @Inject constructor(
     private val transactionRepository: TransactionRepository,
-    private val categoryRepository: CategoryRepository
+    private val categoryRepository: CategoryRepository,
+    private val debtRepository: DebtRepository
 ) {
     operator fun invoke(): Flow<List<Insight>> {
         return combine(
             transactionRepository.getAllTransactions(),
-            categoryRepository.getAllCategories()
-        ) { transactions, categories ->
+            categoryRepository.getAllCategories(),
+            debtRepository.getAllDebts()
+        ) { transactions, categories, debts ->
             invokeSync(
                 transactions = transactions,
                 categoriesById = categories.associateBy { it.id },
-                config = InsightConfig()
+                config = InsightConfig(),
+                debts = debts
             )
         }
     }
