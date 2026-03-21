@@ -21,14 +21,16 @@ class SuggestDebtReimbursementUseCase @Inject constructor() {
         debtAmount: Long,
         deadlineDate: Long?,
         dailySafeSpend: Long,
+        startDate: LocalDate? = null,
         now: LocalDate = LocalDate.now()
     ): List<ReimbursementPlan> {
+        val effectiveStart = startDate ?: now
         val plans = mutableListOf<ReimbursementPlan>()
 
         if (deadlineDate != null) {
             val deadline = java.time.Instant.ofEpochMilli(deadlineDate)
                 .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-            val totalDays = ChronoUnit.DAYS.between(now, deadline).coerceAtLeast(1)
+            val totalDays = ChronoUnit.DAYS.between(effectiveStart, deadline).coerceAtLeast(1)
             val totalWeeks = (totalDays / 7.0).coerceAtLeast(1.0)
             val totalBimonths = (totalDays / 60.0).coerceAtLeast(1.0)
             val totalMonths = (totalDays / 30.0).coerceAtLeast(1.0)

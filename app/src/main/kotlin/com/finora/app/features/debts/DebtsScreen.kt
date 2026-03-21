@@ -31,6 +31,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.FinoraBottomSheet
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraDualRing
+import com.finora.app.core.ui.FinoraIconButton
 import com.finora.app.core.ui.FinoraTextField
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.core.util.toMoneyAmountOrNull
@@ -72,9 +73,13 @@ fun DebtsScreen(
             TopAppBar(
                 title = { Text("Mes Engagements", fontWeight = FontWeight.Black) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                    }
+                    FinoraIconButton(
+                        onClick = onNavigateBack,
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Retour",
+                        modifier = Modifier.padding(start = 8.dp),
+                        containerColor = Color.Transparent
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
@@ -217,8 +222,8 @@ fun DebtsScreen(
         AddDebtSheet(
             categories = categories,
             onDismiss = { showAddSheet = false },
-            onGetPlans = { amount, deadline, safeSpend ->
-                viewModel.getSuggestedPlans(amount, deadline, safeSpend)
+            onGetPlans = { amount, deadline, safeSpend, startDate ->
+                viewModel.getSuggestedPlans(amount, deadline, safeSpend, startDate)
             },
             onConfirm = { label, counterparty, direction, amount, deadline, notes, plan, startDate, categoryId ->
                 viewModel.addDebt(label, counterparty, direction, amount, deadline, notes, plan, startDate, categoryId)
@@ -387,7 +392,7 @@ private fun DebtCard(
 fun AddDebtSheet(
     categories: List<Category>,
     onDismiss: () -> Unit,
-    onGetPlans: (Long, Long?, Long) -> List<ReimbursementPlan>,
+    onGetPlans: (Long, Long?, Long, LocalDate?) -> List<ReimbursementPlan>,
     onConfirm: (String, String, DebtDirection, Long, Long?, String?, ReimbursementPlan?, LocalDate?, Long?) -> Unit
 ) {
     var step by remember { mutableStateOf(1) }
@@ -419,8 +424,8 @@ fun AddDebtSheet(
             1 -> "Le Partenaire (1/5)"
             2 -> "L'Enjeu (2/5)"
             3 -> "L'Échéance (3/5)"
-            4 -> "Stratégie de Libération (4/5)"
-            else -> "Premier Pas (5/5)"
+            4 -> "Premier Versement (4/5)"
+            else -> "Stratégie de Libération (5/5)"
         }
     ) {
         Column(
@@ -550,11 +555,45 @@ fun AddDebtSheet(
                     }
 
                     4 -> {
-                        val amount = amountStr.toMoneyAmountOrNull() ?: 0L
-                        LaunchedEffect(step) {
-                            if (plans.isEmpty()) {
-                                plans = onGetPlans(amount, deadlineMillis, 5000L)
+                        Text(
+                            "À partir de quand commencez-vous à rembourser ?",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
+                        )
+                        Text(
+                            "Cette date détermine la fenêtre de remboursement et les formules proposées.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val startLabel = startDateMillis?.let {
+                            Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
+                                .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                        } ?: "Aujourd'hui"
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable { showStartDatePicker = true },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, if (startDateMillis != null) FinoraBlue.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.AttachMoney, null, tint = FinoraBlue)
+                                Spacer(Modifier.width(16.dp))
+                                Column {
+                                    Text(startLabel, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold))
+                                    if (startDateMillis == null) {
+                                        Text("Cliquer pour choisir une date", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
                             }
+                        }
+                    }
+
+                    5 -> {
+                        val amount = amountStr.toMoneyAmountOrNull() ?: 0L
+                        val startDateLocal = startDateMillis?.let {
+                            Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
+                        }
+                        LaunchedEffect(step) {
+                            plans = onGetPlans(amount, deadlineMillis, 5000L, startDateLocal)
                         }
                         Text(
                             "Quelle est votre stratégie de libération ?",
@@ -587,35 +626,6 @@ fun AddDebtSheet(
                                 color = if (noPlan) FinoraBlue else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-
-                    5 -> {
-                        Text(
-                            "Scellons cet engagement.",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
-                        )
-                        Text(
-                            "À quelle date souhaitez-vous effectuer le premier versement ?",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        val startLabel = startDateMillis?.let {
-                            Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
-                                .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-                        } ?: "Aujourd'hui"
-                        
-                        Card(
-                            modifier = Modifier.fillMaxWidth().clickable { showStartDatePicker = true },
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.AttachMoney, null, tint = FinoraBlue)
-                                Spacer(Modifier.width(16.dp))
-                                Text(startLabel, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold))
-                            }
-                        }
 
                         val effectivePlan = selectedPlan
                         if (effectivePlan != null) {
@@ -647,27 +657,34 @@ fun AddDebtSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (step > 1) {
-                    OutlinedButton(
+                    FinoraButton(
                         onClick = { step-- },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Retour") }
+                        text = "Retour",
+                        modifier = Modifier.weight(1f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 } else {
-                    OutlinedButton(
+                    FinoraButton(
                         onClick = onDismiss,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Annuler") }
+                        text = "Annuler",
+                        modifier = Modifier.weight(1f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 }
 
                 val canAdvance = when (step) {
                     1 -> counterparty.isNotBlank()
                     2 -> amountStr.toMoneyAmountOrNull() != null && label.isNotBlank()
                     3 -> !hasDeadline || deadlineMillis != null
-                    4 -> noPlan || selectedPlan != null || (customAmountStr.toMoneyAmountOrNull() != null)
+                    4 -> true
+                    5 -> noPlan || selectedPlan != null || (customAmountStr.toMoneyAmountOrNull() != null)
                     else -> true
                 }
                 FinoraButton(
                     onClick = {
-                        if (step < 5 && !(step == 4 && noPlan)) {
+                        if (step < 5) {
                             step++
                         } else {
                             val amount = amountStr.toMoneyAmountOrNull() ?: return@FinoraButton
@@ -692,7 +709,7 @@ fun AddDebtSheet(
                             onConfirm(label, counterparty, direction, amount, deadlineMillis, notes, effectivePlan, startDate, selectedCategoryId)
                         }
                     },
-                    text = if (step == 5 || (step == 4 && noPlan)) "Créer la dette" else "Suivant →",
+                    text = if (step == 5) "Créer la dette" else "Suivant →",
                     enabled = canAdvance,
                     modifier = Modifier.weight(1.4f)
                 )
@@ -702,30 +719,61 @@ fun AddDebtSheet(
 
     if (showDeadlinePicker) {
         val state = rememberDatePickerState(initialSelectedDateMillis = deadlineMillis ?: System.currentTimeMillis())
-        DatePickerDialog(
+        FinoraBottomSheet(
             onDismissRequest = { showDeadlinePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    deadlineMillis = state.selectedDateMillis
-                    showDeadlinePicker = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { showDeadlinePicker = false }) { Text("Annuler") } }
-        ) { DatePicker(state = state) }
+            title = "Choisir l'échéance"
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                DatePicker(
+                    state = state,
+                    showModeToggle = false,
+                    colors = DatePickerDefaults.colors(
+                        containerColor = Color.Transparent,
+                        selectedDayContainerColor = FinoraBlue,
+                        todayContentColor = FinoraBlue,
+                        todayDateBorderColor = FinoraBlue
+                    )
+                )
+                Spacer(Modifier.height(16.dp))
+                FinoraButton(
+                    onClick = {
+                        deadlineMillis = state.selectedDateMillis
+                        showDeadlinePicker = false
+                    },
+                    text = "Confirmer la date",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 
     if (showStartDatePicker) {
         val state = rememberDatePickerState(initialSelectedDateMillis = startDateMillis ?: System.currentTimeMillis())
-        DatePickerDialog(
+        FinoraBottomSheet(
             onDismissRequest = { showStartDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    startDateMillis = state.selectedDateMillis
-                    showStartDatePicker = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { showStartDatePicker = false }) { Text("Annuler") } }
-        ) { DatePicker(state = state) }
+            title = "Date du premier versement"
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                DatePicker(
+                    state = state,
+                    showModeToggle = false,
+                    colors = DatePickerDefaults.colors(
+                        containerColor = Color.Transparent,
+                        selectedDayContainerColor = FinoraBlue,
+                        todayContentColor = FinoraBlue
+                    )
+                )
+                Spacer(Modifier.height(16.dp))
+                FinoraButton(
+                    onClick = {
+                        startDateMillis = state.selectedDateMillis
+                        showStartDatePicker = false
+                    },
+                    text = "Confirmer",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 
