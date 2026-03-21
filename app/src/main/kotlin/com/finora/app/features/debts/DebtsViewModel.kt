@@ -10,6 +10,7 @@ import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.DebtRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
+import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.debt.ComputeDebtMetricsUseCase
 import com.finora.app.domain.usecase.debt.DebtMetrics
 import com.finora.app.domain.usecase.debt.ReimbursementPlan
@@ -18,6 +19,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -30,7 +32,8 @@ class DebtsViewModel @Inject constructor(
     private val recurringRuleRepository: RecurringRuleRepository,
     private val suggestReimbursement: SuggestDebtReimbursementUseCase,
     private val computeDebtMetrics: ComputeDebtMetricsUseCase,
-    private val categoryRepository: CategoryRepository
+    private val categoryRepository: CategoryRepository,
+    private val transactionRepository: TransactionRepository
 ) : ViewModel() {
 
     val debts: StateFlow<List<Debt>> = debtRepository.getAllDebts()
@@ -49,6 +52,14 @@ class DebtsViewModel @Inject constructor(
             debt.id to computeDebtMetrics(debt, rule)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val monthlySurplus: StateFlow<Long> = transactionRepository.getAllTransactions().map { transactions ->
+        val zoneId = ZoneId.systemDefault()
+        val monthStartMs = LocalDate.now(zoneId).withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val income = transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
+        val expense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
+        (income - expense).coerceAtLeast(0L)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     fun getSuggestedPlans(amount: Long, deadlineDate: Long?, dailySafeSpend: Long, startDate: LocalDate? = null): List<ReimbursementPlan> =
         suggestReimbursement(amount, deadlineDate, dailySafeSpend, startDate)

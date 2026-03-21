@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachMoney
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ fun DebtsScreen(
     val debts by viewModel.debts.collectAsState()
     val metrics by viewModel.metrics.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    val monthlySurplus by viewModel.monthlySurplus.collectAsState()
     var showAddSheet by remember { mutableStateOf(false) }
 
     val iOweDebts = debts.filter { it.direction == DebtDirection.I_OWE && !it.isCompleted }
@@ -222,8 +224,8 @@ fun DebtsScreen(
         AddDebtSheet(
             categories = categories,
             onDismiss = { showAddSheet = false },
-            onGetPlans = { amount, deadline, safeSpend, startDate ->
-                viewModel.getSuggestedPlans(amount, deadline, safeSpend, startDate)
+            onGetPlans = { amount, deadline, startDate ->
+                viewModel.getSuggestedPlans(amount, deadline, (monthlySurplus / 30).coerceAtLeast(1L), startDate)
             },
             onConfirm = { label, counterparty, direction, amount, deadline, notes, plan, startDate, categoryId ->
                 viewModel.addDebt(label, counterparty, direction, amount, deadline, notes, plan, startDate, categoryId)
@@ -392,7 +394,7 @@ private fun DebtCard(
 fun AddDebtSheet(
     categories: List<Category>,
     onDismiss: () -> Unit,
-    onGetPlans: (Long, Long?, Long, LocalDate?) -> List<ReimbursementPlan>,
+    onGetPlans: (Long, Long?, LocalDate?) -> List<ReimbursementPlan>,
     onConfirm: (String, String, DebtDirection, Long, Long?, String?, ReimbursementPlan?, LocalDate?, Long?) -> Unit
 ) {
     var step by remember { mutableStateOf(1) }
@@ -593,12 +595,54 @@ fun AddDebtSheet(
                             Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
                         }
                         LaunchedEffect(step) {
-                            plans = onGetPlans(amount, deadlineMillis, 5000L, startDateLocal)
+                            plans = onGetPlans(amount, deadlineMillis, startDateLocal)
                         }
                         Text(
                             "Quelle est votre stratégie de libération ?",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
                         )
+                        if (plans.isNotEmpty() && plans.all { !it.isAffordable }) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = FinoraRed.copy(alpha = 0.08f)),
+                                border = BorderStroke(1.dp, FinoraRed.copy(alpha = 0.25f))
+                            ) {
+                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Warning, null, tint = FinoraRed, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            "Échéance irréaliste",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
+                                            color = FinoraRed
+                                        )
+                                        Text(
+                                            "Tous les plans dépassent votre capacité mensuelle estimée. Envisagez de reculer l'échéance ou la date de début.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = FinoraRed.copy(alpha = 0.8f)
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (plans.isNotEmpty() && plans.any { !it.isAffordable }) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = FinoraOrange.copy(alpha = 0.08f)),
+                                border = BorderStroke(1.dp, FinoraOrange.copy(alpha = 0.25f))
+                            ) {
+                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Warning, null, tint = FinoraOrange, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        "Certains plans marqués BUDGET TENDU dépassent votre surplus mensuel estimé.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = FinoraOrange.copy(alpha = 0.9f)
+                                    )
+                                }
+                            }
+                        }
                         plans.forEach { plan ->
                             PlanCard(
                                 plan = plan,
