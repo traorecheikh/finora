@@ -6,6 +6,7 @@ import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.DebtDirection
 import com.finora.app.domain.model.RecurringRule
+import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.DebtRepository
@@ -58,7 +59,7 @@ class DebtsViewModel @Inject constructor(
         val monthStartMs = LocalDate.now(zoneId).withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val income = transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
         val expense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
-        (income - expense).coerceAtLeast(0L)
+        income - expense
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
     fun getSuggestedPlans(amount: Long, deadlineDate: Long?, dailySafeSpend: Long, startDate: LocalDate? = null): List<ReimbursementPlan> =
@@ -146,6 +147,23 @@ class DebtsViewModel @Inject constructor(
             val newRemaining = (debt.remainingAmount - amount).coerceAtLeast(0L)
             val isCompleted = newRemaining == 0L
             debtRepository.updateProgress(debt.id, newRemaining, isCompleted)
+            if (isCompleted) {
+                debt.recurringRuleId?.let { rId ->
+                    val rule = allRules.value.firstOrNull { it.id == rId }
+                    rule?.let { recurringRuleRepository.insertRecurringRule(it.copy(isActive = false)) }
+                }
+            }
+            transactionRepository.insertTransaction(
+                Transaction(
+                    occurredAt = System.currentTimeMillis(),
+                    amountPositive = amount,
+                    type = TransactionType.EXPENSE,
+                    categoryId = debt.categoryId ?: 0L,
+                    merchant = debt.label,
+                    note = "Remboursement: ${debt.label}",
+                    source = "manual"
+                )
+            )
         }
     }
 }

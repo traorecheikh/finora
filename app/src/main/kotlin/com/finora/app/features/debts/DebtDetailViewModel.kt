@@ -7,6 +7,7 @@ import androidx.navigation.toRoute
 import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.DebtRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
@@ -45,7 +46,25 @@ class DebtDetailViewModel @Inject constructor(
     fun recordManualPayment(debt: Debt, amount: Long) {
         viewModelScope.launch {
             val newRemaining = (debt.remainingAmount - amount).coerceAtLeast(0L)
-            debtRepository.updateProgress(debt.id, newRemaining, newRemaining == 0L)
+            val isCompleted = newRemaining == 0L
+            debtRepository.updateProgress(debt.id, newRemaining, isCompleted)
+            if (isCompleted) {
+                debt.recurringRuleId?.let { rId ->
+                    val rule = uiState.value.recurringRule
+                    rule?.let { recurringRuleRepository.insertRecurringRule(it.copy(isActive = false)) }
+                }
+            }
+            transactionRepository.insertTransaction(
+                Transaction(
+                    occurredAt = System.currentTimeMillis(),
+                    amountPositive = amount,
+                    type = TransactionType.EXPENSE,
+                    categoryId = debt.categoryId ?: 0L,
+                    merchant = debt.label,
+                    note = "Remboursement: ${debt.label}",
+                    source = "manual"
+                )
+            )
         }
     }
 

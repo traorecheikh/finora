@@ -100,7 +100,7 @@ class GenerateInsightsUseCase @Inject constructor(
         }
 
         // Rule 2: Expenses exceed income over 30 days
-        val isStartingMonthPanic = currentBalance > expense30 * 10 // Healthy buffer
+        val isStartingMonthPanic = expense30 > 0L && currentBalance > expense30 * 10 // Healthy buffer
         
         if (income30 > 0 && expense30 > income30 && !isStartingMonthPanic) {
             insights += Insight(
@@ -316,7 +316,7 @@ class GenerateInsightsUseCase @Inject constructor(
                 action = "${noPlanDebts.size} dette${if (noPlanDebts.size > 1) "s" else ""} n'ont pas de plan. Configurez un remboursement pour éviter les oublis.",
                 expectedImpact = noPlanDebts.sumOf { it.remainingAmount },
                 confidence = 0.9,
-                urgency = "moyenne",
+                urgency = "modérée",
                 reasonCode = "DEBT_NO_PLAN"
             )
         }

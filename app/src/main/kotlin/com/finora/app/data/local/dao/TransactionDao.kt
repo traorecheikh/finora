@@ -14,6 +14,12 @@ data class RecurringDiscoveryRow(
     val normalizedMerchant: String?
 )
 
+data class MerchantCategoryObservationRow(
+    val categoryId: Long,
+    val observations: Int,
+    val lastOccurredAt: Long
+)
+
 @Dao
 interface TransactionDao {
     @Query(
@@ -85,6 +91,17 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE occurredAt BETWEEN :startMs AND :endMs AND amountPositive = :amount AND type = :type LIMIT 1")
     suspend fun findSimilarTransaction(startMs: Long, endMs: Long, amount: Long, type: TransactionType): Transaction?
+
+    @Query(
+        """
+        SELECT categoryId, COUNT(*) AS observations, MAX(occurredAt) AS lastOccurredAt
+        FROM transactions
+        WHERE normalizedMerchant = :normalizedMerchant
+        GROUP BY categoryId
+        ORDER BY observations DESC, lastOccurredAt DESC
+        """
+    )
+    suspend fun getCategoryObservationsForMerchant(normalizedMerchant: String): List<MerchantCategoryObservationRow>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(transaction: Transaction)

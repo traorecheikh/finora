@@ -172,7 +172,7 @@ class AssistantViewModel @Inject constructor(
         val expM = txs.filter { it.occurredAt >= monthStart && it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
         val flowM = incM - expM
         
-        val isSafe = flow30 >= 0L || worth > abs(flow30) * 4
+        val isSafe = flowM >= 0L || worth > kotlin.math.abs(flowM) * 4
 
         // Simulations
         val predictedSalary = predictSalaryUseCase(txs)
@@ -184,7 +184,7 @@ class AssistantViewModel @Inject constructor(
         val forecast365 = if (!projectionBlocked) {
             computeForecastUseCase(worth, txs, rules, 365, conservatism, predictedSalary)
         } else null
-        val low90 = forecast?.points?.minOfOrNull { it.projectedBalance } ?: worth
+        val low90 = forecast?.points?.take(91)?.minOfOrNull { it.projectedBalance } ?: worth
         val p30 = forecast?.points?.getOrNull(minOf(30, horizon))?.projectedBalance ?: worth
         val p180 = forecast365?.points?.getOrNull(180)?.projectedBalance ?: worth
         val p365 = forecast365?.points?.lastOrNull()?.projectedBalance ?: worth
@@ -207,7 +207,15 @@ class AssistantViewModel @Inject constructor(
             now = now
         )
         val liqRatio = spending.liquidityRatio.toFloat()
-        val divScore = ((spendingDist.size.toFloat() / 5f) * 100f).toInt().coerceIn(0, 100)
+        val allExpenseShares = if (exp30 > 0L) {
+            tx30.filter { it.type == TransactionType.EXPENSE }
+                .groupBy { it.categoryId }
+                .values.map { group -> group.sumOf { it.amountPositive }.toDouble() / exp30.toDouble() }
+        } else emptyList()
+        val divScore = if (allExpenseShares.isEmpty()) 0 else {
+            val hhi = allExpenseShares.sumOf { it * it }
+            ((1.0 - hhi) * 100).toInt().coerceIn(0, 100)
+        }
         val analyticalRunway = if (spending.burnRateMonthly > 0L) {
             (worth.toDouble() * 30.0 / spending.burnRateMonthly.toDouble()).toInt().coerceIn(0, 3650)
         } else 3650
@@ -400,6 +408,9 @@ class AssistantViewModel @Inject constructor(
             treasuryMargin = margin,
             netFlowMonth = flowM,
             isNetFlowMonthSafe = isSafe,
+            netFlow30d = flow30,
+            isNetFlow30dSafe = flow30 >= 0L || worth > kotlin.math.abs(flow30) * 4,
+            savingsMomentum = (if (inc30 > 0L) flow30.toDouble() / inc30.toDouble() else if (exp30 == 0L) 1.0 else 0.0).toFloat().coerceIn(0f, 1.5f),
             savingsRate30d = if (inc30 > 0L) flow30.toDouble() / inc30.toDouble() else 0.0,
             avgSavingsRate = run { val tx90 = txs.filter { it.occurredAt >= ninetyDaysAgo }; val inc90 = tx90.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }; val flow90 = tx90.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }; if (inc90 > 0L) flow90.toDouble() / inc90.toDouble() else 0.0 },
             burnRateMonthly = spending.burnRateMonthly,

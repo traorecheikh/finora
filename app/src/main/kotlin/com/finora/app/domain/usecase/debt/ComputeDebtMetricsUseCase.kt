@@ -7,6 +7,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
+import kotlin.math.ln
 
 data class DebtMetrics(
     val debt: Debt,
@@ -41,16 +42,35 @@ class ComputeDebtMetricsUseCase @Inject constructor() {
         val monthlyImpact: Long
 
         if (recurringRule != null && recurringRule.amountPositive > 0L) {
-            val periodsLeft = kotlin.math.ceil(
-                debt.remainingAmount.toDouble() / recurringRule.amountPositive.toDouble()
-            ).toInt().coerceAtLeast(0)
+            val P = debt.remainingAmount.toDouble()
+            val M = recurringRule.amountPositive.toDouble()
+            val annualRate = debt.interestRatePercent
+            val periodsLeft: Int
+            if (annualRate != null && annualRate > 0.0) {
+                val periodsPerYear = when (recurringRule.cadence) {
+                    Cadence.MONTHLY -> 12.0
+                    Cadence.WEEKLY -> 52.0
+                    Cadence.BIWEEKLY -> 26.0
+                    Cadence.BIMONTHLY -> 6.0
+                    Cadence.DAILY -> 365.0
+                    Cadence.YEARLY -> 1.0
+                }
+                val r = annualRate / 100.0 / periodsPerYear
+                if (M <= r * P) {
+                    periodsLeft = kotlin.math.ceil(P / M).toInt().coerceAtLeast(0)
+                } else {
+                    periodsLeft = kotlin.math.ceil(-ln(1.0 - r * P / M) / ln(1.0 + r)).toInt().coerceAtLeast(0)
+                }
+            } else {
+                periodsLeft = kotlin.math.ceil(P / M).toInt().coerceAtLeast(0)
+            }
             totalPaymentsLeft = periodsLeft
             var payoffDate = nextPaymentDate ?: now
-            repeat(periodsLeft) { payoffDate = recurringRule.cadence.advance(payoffDate) }
+            repeat((periodsLeft - 1).coerceAtLeast(0)) { payoffDate = recurringRule.cadence.advance(payoffDate) }
             estimatedPayoffDate = payoffDate
 
             monthlyImpact = when (recurringRule.cadence) {
-                Cadence.WEEKLY -> recurringRule.amountPositive * 4
+                Cadence.WEEKLY -> (recurringRule.amountPositive.toDouble() * 4.345).toLong()
                 Cadence.BIWEEKLY -> recurringRule.amountPositive * 2
                 Cadence.BIMONTHLY -> recurringRule.amountPositive / 2
                 Cadence.MONTHLY -> recurringRule.amountPositive

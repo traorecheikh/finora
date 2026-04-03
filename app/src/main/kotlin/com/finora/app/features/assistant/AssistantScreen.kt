@@ -407,7 +407,7 @@ fun NeuralSimulationSection(result: SimulationResult) {
                 color = Color.White
             )
             Text(
-                text = "Basé sur 100,000 futurs simulés pour vos pathways.",
+                text = "Projections calculées sur vos règles récurrentes et historique de 30 jours.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.6f)
             )

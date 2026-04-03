@@ -253,17 +253,8 @@ class TransactionsViewModel @Inject constructor(
             }
             maybeLearnCategory(
                 transaction = newTransaction,
-                wasDefaultFallback = categoryId == null
+                allowLearning = categoryId != null
             )
-            if (waveSuggestionId != null) {
-                val merchantKey = newTransaction.normalizedMerchant?.trim()?.lowercase().orEmpty()
-                if (merchantKey.isNotBlank()) {
-                    merchantCategoryLearningRepository.recordSelection(
-                        normalizedMerchant = merchantKey,
-                        categoryId = newTransaction.categoryId
-                    )
-                }
-            }
         }
     }
 
@@ -273,7 +264,7 @@ class TransactionsViewModel @Inject constructor(
             if (waveSuggestionId != null) {
                 waveSuggestionRepository.accept(waveSuggestionId)
             }
-            maybeLearnCategory(transaction = transaction, wasDefaultFallback = false)
+            maybeLearnCategory(transaction = transaction, allowLearning = true)
         }
     }
 
@@ -286,7 +277,7 @@ class TransactionsViewModel @Inject constructor(
             transaction.normalizedMerchant?.let { merchant ->
                 preferenceManager.addCoPilotRiskOverrideMerchant(merchant)
             }
-            maybeLearnCategory(transaction = transaction, wasDefaultFallback = false)
+            maybeLearnCategory(transaction = transaction, allowLearning = true)
             _event.emit(
                 TransactionEvent.Message(
                     "Compris. Je réduirai les alertes pour ce type de dépense."
@@ -297,6 +288,7 @@ class TransactionsViewModel @Inject constructor(
 
     fun updateTransaction(transaction: Transaction) {
         viewModelScope.launch {
+            val previous = repository.getTransactionById(transaction.id)
             val normalizedMerchant = sanitizeMerchantUseCase(transaction.merchant)
             val updated = transaction.copy(
                 merchant = normalizedMerchant.displayName,
@@ -307,7 +299,10 @@ class TransactionsViewModel @Inject constructor(
             val merchantKey = updated.normalizedMerchant?.trim()?.lowercase().orEmpty()
             if (merchantKey.isNotBlank()) {
                 val defaultCategoryId = resolveDefaultCategoryIdUseCase()
-                if (updated.categoryId != defaultCategoryId) {
+                val categorySignalChanged = previous == null ||
+                    previous.categoryId != updated.categoryId ||
+                    previous.normalizedMerchant != updated.normalizedMerchant
+                if (updated.categoryId != defaultCategoryId && categorySignalChanged) {
                     merchantCategoryLearningRepository.recordSelection(
                         normalizedMerchant = merchantKey,
                         categoryId = updated.categoryId
@@ -402,7 +397,7 @@ class TransactionsViewModel @Inject constructor(
                 repository.insertTransaction(transaction)
                 maybeLearnCategory(
                     transaction = transaction,
-                    wasDefaultFallback = resolvedCategoryId == defaultCategoryId
+                    allowLearning = parsed.categoryId != null
                 )
                 knownTransactions += transaction
                 inserted++
@@ -464,9 +459,9 @@ class TransactionsViewModel @Inject constructor(
 
     private suspend fun maybeLearnCategory(
         transaction: Transaction,
-        wasDefaultFallback: Boolean
+        allowLearning: Boolean
     ) {
-        if (wasDefaultFallback) return
+        if (!allowLearning) return
         val merchant = transaction.normalizedMerchant?.trim()?.lowercase().orEmpty()
         if (merchant.isBlank()) return
         val defaultCategoryId = resolveDefaultCategoryIdUseCase()

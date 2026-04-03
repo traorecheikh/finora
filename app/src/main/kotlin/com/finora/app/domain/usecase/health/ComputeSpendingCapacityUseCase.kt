@@ -78,7 +78,7 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
                 total
             }
 
-        val bufferUntilPayday = (currentBalance - recurringUntilPayday).coerceAtLeast(0L)
+        val bufferUntilPayday = currentBalance - recurringUntilPayday
         val daysUntilPayday = java.time.temporal.ChronoUnit.DAYS.between(now, nextPaydayDate).coerceAtLeast(1L)
         val dailySafeSpendRaw = (bufferUntilPayday / daysUntilPayday).coerceAtLeast(0L)
 

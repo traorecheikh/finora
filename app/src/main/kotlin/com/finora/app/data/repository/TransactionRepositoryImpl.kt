@@ -5,6 +5,7 @@ import com.finora.app.data.local.dao.TransactionDao
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import com.finora.app.domain.repository.MerchantCategoryObservation
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
@@ -88,6 +89,16 @@ class TransactionRepositoryImpl @Inject constructor(
         amount: Long,
         type: com.finora.app.domain.model.TransactionType
     ) = dao.findSimilarTransaction(startMs, endMs, amount, type)
+
+    override suspend fun getCategoryObservationsForMerchant(normalizedMerchant: String): List<MerchantCategoryObservation> =
+        dao.getCategoryObservationsForMerchant(normalizedMerchant.trim().lowercase())
+            .map { row ->
+                MerchantCategoryObservation(
+                    categoryId = row.categoryId,
+                    observations = row.observations,
+                    lastOccurredAt = row.lastOccurredAt
+                )
+            }
 
     override suspend fun getTransactionsSince(fromEpochMs: Long): List<Transaction> =
         dao.getTransactionsSince(fromEpochMs)
