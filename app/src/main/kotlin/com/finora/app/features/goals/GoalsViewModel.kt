@@ -57,7 +57,7 @@ class GoalsViewModel @Inject constructor(
         val monthlySurplus = incomeMonth - expenseMonth
 
         var remainingBalance = currentBalance
-        val completionMap = goals.sortedBy { it.targetAmount }.associate { goal ->
+        val completionMap = goals.sortedBy { it.priority }.associate { goal ->
             val isCompleted = remainingBalance >= goal.targetAmount
             if (isCompleted) remainingBalance -= goal.targetAmount
             goal.id to Pair(isCompleted, if (isCompleted) goal.targetAmount else remainingBalance.coerceAtLeast(0L))

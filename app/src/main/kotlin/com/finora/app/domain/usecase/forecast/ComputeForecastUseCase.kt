@@ -46,7 +46,7 @@ class ComputeForecastUseCase @Inject constructor() {
             }
             
             while (!nextDate.isAfter(endHorizon)) {
-                if (rule.type == TransactionType.INCOME && echeanceDate != null && nextDate.isAfter(echeanceDate)) break
+                if (echeanceDate != null && nextDate.isAfter(echeanceDate)) break
                 val signed = if (rule.type == TransactionType.INCOME) rule.amountPositive else -rule.amountPositive
                 recurringNetByDate[nextDate] = (recurringNetByDate[nextDate] ?: 0L) + signed
                 nextDate = rule.cadence.advance(nextDate)
@@ -135,7 +135,7 @@ class ComputeForecastUseCase @Inject constructor() {
             weekendBaselineRaw = smartDailySpend
         }
 
-        val overallBaselineRaw = (weekdayBaselineRaw + weekendBaselineRaw) / 2.0
+        val overallBaselineRaw = (weekdayBaselineRaw * 5 + weekendBaselineRaw * 2) / 7.0
         val neutralWeekdayBaseline = if (weekdayBaselineRaw == 0.0) overallBaselineRaw else weekdayBaselineRaw
         val neutralWeekendBaseline = if (weekendBaselineRaw == 0.0) overallBaselineRaw else weekendBaselineRaw
         val conservativeWeekdayBaseline = conservativeAdjust(neutralWeekdayBaseline, coverageRatio, conservatism)
@@ -310,10 +310,10 @@ data class ProjectionSetupStatus(
     val missingIncomeRuleIds: List<Long>
 )
 
-@Suppress("UNUSED_PARAMETER")
 fun projectionSetupStatus(recurringRules: List<RecurringRule>): ProjectionSetupStatus {
+    val hasActiveIncomeRule = recurringRules.any { it.isActive && it.type == TransactionType.INCOME }
     return ProjectionSetupStatus(
-        isComplete = true,
+        isComplete = hasActiveIncomeRule,
         missingIncomeRuleIds = emptyList()
     )
 }
@@ -394,7 +394,7 @@ private fun downgradeConfidence(level: ConfidenceLevel): ConfidenceLevel = when 
 
 private fun conservativeAdjust(net: Double, coverageRatio: Double, userMultiplier: Float = 1.0f): Double {
     val uncertainty = (1.0 - coverageRatio).coerceIn(0.0, 1.0)
-    val positiveDampening = (0.08 + (0.14 * uncertainty)) / userMultiplier.toDouble().coerceAtLeast(0.1)
+    val positiveDampening = (0.08 + (0.14 * uncertainty)) * userMultiplier.toDouble().coerceAtLeast(0.1)
     val negativePenalty = (0.04 + (0.12 * uncertainty)) * userMultiplier.toDouble()
     return if (net >= 0.0) {
         net * (1.0 - positiveDampening)

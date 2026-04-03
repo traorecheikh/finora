@@ -4,6 +4,12 @@ import com.finora.app.domain.model.Transaction
 import androidx.paging.PagingData
 import kotlinx.coroutines.flow.Flow
 
+data class MerchantCategoryObservation(
+    val categoryId: Long,
+    val observations: Int,
+    val lastOccurredAt: Long
+)
+
 interface TransactionRepository {
     fun getAllTransactions(): Flow<List<Transaction>>
     fun getPagedTransactions(
@@ -23,6 +29,7 @@ interface TransactionRepository {
         amount: Long,
         type: com.finora.app.domain.model.TransactionType
     ): com.finora.app.domain.model.Transaction?
+    suspend fun getCategoryObservationsForMerchant(normalizedMerchant: String): List<MerchantCategoryObservation>
     suspend fun getTransactionsSince(fromEpochMs: Long): List<Transaction>
     suspend fun getCurrentBalance(): Long
     suspend fun deleteAll()

@@ -99,7 +99,7 @@ class SuggestDebtReimbursementUseCase @Inject constructor() {
         tag: String
     ): ReimbursementPlan {
         val monthlyImpact: Long = when (cadence) {
-            Cadence.WEEKLY -> amountPerPeriod * 4
+            Cadence.WEEKLY -> (amountPerPeriod.toDouble() * 4.345).toLong()
             Cadence.BIMONTHLY -> amountPerPeriod / 2
             Cadence.MONTHLY -> amountPerPeriod
             Cadence.DAILY -> amountPerPeriod * 30

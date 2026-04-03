@@ -39,5 +39,6 @@
   "enableAllProjectMcpServers": true,
   "enabledMcpjsonServers": [
     "synapse"
-  ]
+  ],
+  "outputStyle": "default"
 }

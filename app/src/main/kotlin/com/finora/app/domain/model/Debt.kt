@@ -18,5 +18,6 @@ data class Debt(
     val notes: String? = null,
     val isCompleted: Boolean = false,
     val recurringRuleId: Long? = null,
-    val categoryId: Long? = null
+    val categoryId: Long? = null,
+    val interestRatePercent: Double? = null
 )

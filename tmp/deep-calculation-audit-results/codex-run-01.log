@@ -1,0 +1,352 @@
+**Summary**
+- `HomeViewModel` and `AssistantViewModel` do not share a single balance/cashflow contract; they recompute similar metrics with different windows, inclusion rules, and labels.
+- The result is that the same underlying ledger can surface as different “truths” across screens, especially for savings rate, runway, and disposable cash.
+
+**Critical Findings**
+- `HomeViewModel` computes `balance = income - expense` across all transactions and `savingsRate = flowM / incM` using the current month only, while `AssistantViewModel` exposes `currentNetWorth = worth`, `netFlowMonth = flowM`, `savingsRate30d = flow30 / inc30`, and `avgSavingsRate` over 90 days. The screens are not describing the same metric set, so users can see contradictory financial health from the same data.
+- `AssistantViewModel` silently mixes raw totals with a smoothed expense model: `burnRateMonthly`, `burnRateDaily`, `liquidityRatio`, and runway come from `ComputeSpendingCapacityUseCase`, which uses `buildExpenseWindowProfile(..., windowDays = 30)` and caps outliers. `HomeViewModel` uses the same use case for `safeToSpend`, but its monthly flow and savings messaging are still based on raw month-to-date sums, so “cash available” and “burn rate” are derived from different math.
+- `HomeViewModel` labels `safeToSpend` as a period buffer and `safeToSpendToday` as a daily limit, but both are derived from the spending-capacity use case, not from the same balance/flow logic used for `balance` and `savingsRate`. This creates a misleading separation between “balance” and “spendable cash” that is not explained in the UI.
+- `AssistantViewModel`’s `isSafe = flow30 >= 0L || worth > abs(flow30) * 4` is a custom heuristic that does not exist in `HomeViewModel`. It can mark the assistant as safe even when Home is warning about low monthly balance, which is a direct contradiction in user-facing risk assessment.
+- `AssistantViewModel` duplicates Home’s 30-day trend reconstruction and runway logic (`trendPoints`, `runwayFromForecast`, `analyticalRunway`) instead of consuming a shared model, so any future formula change will likely drift again and amplify inconsistencies.
+
+**Structural Failure**
+- There is no canonical finance-calculation layer for “balance”, “cashflow”, “savings rate”, “burn rate”, or “runway”.
+- Both view models act as parallel financial engines, and one of them also applies hidden smoothing via outlier clipping, so the app can present multiple incompatible versions of the user’s finances.
+
+**Repair Order**
+1. Extract a shared finance metrics use case/service for balance, monthly flow, 30-day flow, savings rate, runway, and disposable cash.
+2. Decide which metrics are raw vs smoothed, then label them explicitly in both screens.
+3. Replace the assistant’s custom safety heuristic with the shared canonical metric.
+4. Remove duplicated trend/runway reconstruction from the view models and feed both from the shared source.
+OpenAI Codex v0.116.0 (research preview)
+--------
+workdir: /Users/macbook/Playground/Finance
+model: gpt-5.4-mini
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: low
+reasoning summaries: none
+session id: 019d3155-807b-7712-beb6-c58c05de6adc
+--------
+user
+Audit the Finance Android app in read-only mode.
+Focus on duplicated or contradictory balance and cashflow calculations between HomeViewModel and AssistantViewModel.
+Do not edit files.
+Use repo-relative file paths.
+Return compact markdown with exactly these sections:
+Summary
+Critical Findings
+Structural Failure
+Repair Order
+
+Rules:
+- Under Critical Findings, give 3-5 bullets.
+- Call out misleading or unrealistic math, duplicated logic, inconsistent windows, hidden smoothing, or mislabeled metrics when relevant.
+- Keep the answer compact and high-signal.
+mcp startup: no servers
+codex
+I’m scanning the Android code paths now, concentrating on `HomeViewModel` and `AssistantViewModel` plus any shared balance/cashflow helpers so I can compare formulas and windows directly before reporting.
+exec
+/bin/zsh -lc "pwd && rg --files | rg 'HomeViewModel|AssistantViewModel|ViewModel|balance|cashflow|cash flow|transaction|home'" in /Users/macbook/Playground/Finance succeeded in 0ms:
+/Users/macbook/Playground/Finance
+app/src/main/kotlin/com/finora/app/ui/RootViewModel.kt
+app/src/main/kotlin/com/finora/app/domain/usecase/transaction/SanitizeMerchantUseCase.kt
+app/src/main/kotlin/com/finora/app/domain/usecase/transaction/DetectDuplicatesUseCase.kt
+app/src/main/kotlin/com/finora/app/features/recurring/RecurringRulesViewModel.kt
+app/src/main/kotlin/com/finora/app/features/insights/ReportViewModel.kt
+app/src/main/kotlin/com/finora/app/features/debts/DebtDetailViewModel.kt
+app/src/main/kotlin/com/finora/app/features/home/HomeScreen.kt
+app/src/main/kotlin/com/finora/app/features/debts/DebtsViewModel.kt
+app/src/main/kotlin/com/finora/app/features/home/HomeViewModel.kt
+app/src/main/kotlin/com/finora/app/features/forecast/ForecastViewModel.kt
+app/src/main/kotlin/com/finora/app/features/wave/WaveInboxViewModel.kt
+app/src/main/kotlin/com/finora/app/features/settings/DataHealthViewModel.kt
+app/src/main/kotlin/com/finora/app/features/settings/SettingsViewModel.kt
+app/src/main/kotlin/com/finora/app/features/transactions/TransactionsViewModel.kt
+app/src/main/kotlin/com/finora/app/features/transactions/TransactionsScreen.kt
+app/src/main/kotlin/com/finora/app/features/transactions/TransactionDetailScreen.kt
+app/src/main/kotlin/com/finora/app/features/transactions/TransactionDetailViewModel.kt
+app/src/main/kotlin/com/finora/app/features/onboarding/OnboardingViewModel.kt
+app/src/main/kotlin/com/finora/app/features/assistant/AssistantViewModel.kt
+exec
+/bin/zsh -lc 'find . -name AGENTS.md -o -name README.md -o -name build.gradle -o -name build.gradle.kts -o -name settings.gradle -o -name settings.gradle.kts' in /Users/macbook/Playground/Finance succeeded in 284ms:
+./app/build.gradle.kts
+./.claude/worktrees/agent-aed685f7/app/build.gradle.kts
+./.claude/worktrees/agent-aed685f7/README.md
+./.claude/worktrees/agent-aed685f7/build.gradle.kts
+./.claude/worktrees/agent-aed685f7/settings.gradle.kts
+./README.md
+./build.gradle.kts
+./settings.gradle.kts
+codex
+I’ve located the two view models and the app module. Next I’m reading their implementations and any shared transaction/balance utilities to see whether the same metric is computed with different windows or smoothing.
+exec
+/bin/zsh -lc "sed -n '1,320p' app/src/main/kotlin/com/finora/app/features/assistant/AssistantViewModel.kt" in /Users/macbook/Playground/Financeexec
+/bin/zsh -lc "sed -n '1,260p' app/src/main/kotlin/com/finora/app/features/home/HomeViewModel.kt" in /Users/macbook/Playground/Finance succeeded in 0ms:
+package com.finora.app.features.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.finora.app.core.debug.FinanceDebugLogger
+import com.finora.app.domain.model.*
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import com.finora.app.data.local.datastore.PreferenceManager
+import com.finora.app.domain.repository.*
+import com.finora.app.domain.usecase.forecast.ComputeForecastUseCase
+import com.finora.app.domain.usecase.health.ComputeHealthScoreUseCase
+import com.finora.app.domain.usecase.health.ComputeSpendingCapacityUseCase
+import com.finora.app.domain.usecase.insight.GenerateInsightsUseCase
+import com.finora.app.domain.usecase.insight.Insight
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+ succeeded in 0ms:
+package com.finora.app.features.assistant
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.finora.app.core.ai.GeminiService
+import com.finora.app.core.ai.SimulationResult
+import com.finora.app.core.ai.CoreIdentityEngine
+import com.finora.app.core.debug.FinanceDebugLogger
+import com.finora.app.core.util.formatFcfa
+import com.finora.app.data.local.datastore.PreferenceManager
+import com.finora.app.domain.model.*
+import com.finora.app.domain.repository.*
+import com.finora.app.domain.usecase.health.ComputeHealthScoreUseCase
+import com.finora.app.domain.usecase.health.ComputeSpendingCapacityUseCase
+import com.finora.app.domain.usecase.forecast.PredictSalaryUseCase
+import com.finora.app.domain.usecase.insight.GenerateInsightsUseCase
+import com.finora.app.domain.usecase.insight.InsightConfig
+import com.finora.app.domain.usecase.insight.Insight
+import com.finora.app.features.goals.GoalWithEta
+import dagger.hilt.android.lifecycle.HiltViewModel
+exec
+/bin/zsh -lc "rg -n \"cashflow|cash flow|balance|window|smooth|smoothing|rolling|average|forecast|available balance|current balance|net worth\" app/src/main/kotlin/com/finora/app -g '"'!**/build/**'"'" in /Users/macbook/Playground/Finance succeeded in 0ms:
+app/src/main/kotlin/com/finora/app/domain/usecase/shared/ExpenseWindowProfile.kt:22:    windowDays: Int = 30,
+app/src/main/kotlin/com/finora/app/domain/usecase/shared/ExpenseWindowProfile.kt:26:    val startInclusive = endExclusive.minusDays(windowDays.toLong())
+app/src/main/kotlin/com/finora/app/MainActivity.kt:62:            "forecast"     -> rootViewModel.onDeepLink(com.finora.app.ui.navigation.Screen.Forecast)
+app/src/main/kotlin/com/finora/app/domain/usecase/insight/GenerateInsightsUseCase.kt:88:        // Rule 1: Negative balance
+app/src/main/kotlin/com/finora/app/domain/usecase/insight/GenerateInsightsUseCase.kt:91:                id = "negative_balance",
+app/src/main/kotlin/com/finora/app/domain/usecase/transaction/DetectDuplicatesUseCase.kt:71:            deltaMs <= Duration.ofMinutes(10).toMillis() -> 1.0 // Very tight window, definite duplicate
+app/src/main/kotlin/com/finora/app/domain/usecase/health/ComputeSpendingCapacityUseCase.kt:96:            windowDays = 30,
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/ComputeForecastUseCase.kt:1:package com.finora.app.domain.usecase.forecast
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/ComputeForecastUseCase.kt:13:import com.finora.app.domain.usecase.forecast.SalaryPrediction
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/ComputeForecastUseCase.kt:80:            windowDays = historyWindowDays,
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/ComputeForecastUseCase.kt:265:            "forecast.compute",
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/ComputeForecastUseCase.kt:298:            scope = "forecast.compute",
+app/src/main/kotlin/com/finora/app/domain/usecase/health/ComputeHealthScoreUseCase.kt:30:            windowDays = 30,
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/PredictSalaryUseCase.kt:1:package com.finora.app.domain.usecase.forecast
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/PredictSalaryUseCase.kt:64:            val avgAmount = group.map { it.amountPositive }.average().toLong()
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/PredictSalaryUseCase.kt:67:            // Calculate average day of month
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/PredictSalaryUseCase.kt:68:            val avgDayOfMonth = dates.map { it.dayOfMonth }.average().toInt()
+app/src/main/kotlin/com/finora/app/domain/usecase/forecast/PredictSalaryUseCase.kt:70:            // Predict next date: lastDate + 1 month, but target the average day of month
+app/src/main/kotlin/com/finora/app/domain/usecase/category/SuggestCategoryForMerchantUseCase.kt:72:        val confidence = (topShare * evidenceFactor(observations) * averageSimilarity(recentMerchants)).roundToInt()
+app/src/main/kotlin/com/finora/app/domain/usecase/category/SuggestCategoryForMerchantUseCase.kt:163:    private fun averageSimilarity(items: List<SimilarMerchant>): Double {
+codex
+I’ve confirmed both view models independently recompute the same core figures. I’m checking the shared use cases now, because the real issue is whether the duplication is merely cosmetic or whether the formulas diverge enough to produce conflicting numbers in the UI.
+exec
+/bin/zsh -lc "sed -n '1,260p' app/src/main/kotlin/com/finora/app/domain/usecase/health/ComputeSpendingCapacityUseCase.kt" in /Users/macbook/Playground/Finance succeeded in 0ms:
+package com.finora.app.domain.usecase.health
+
+import com.finora.app.domain.model.Budget
+import com.finora.app.domain.model.BudgetPeriod
+import com.finora.app.domain.model.BudgetStatus
+import com.finora.app.domain.model.RecurringRule
+import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import javax.inject.Inject
+
+data class SpendingCapacityMetrics(
+    val budgetStatuses: List<BudgetStatus>,
+    val overshoot: Long,
+    val recurringUntilPayday: Long,
+    val nextPaydayDate: LocalDate,
+    val daysUntilPayday: Long,
+exec
+/bin/zsh -lc "sed -n '1,140p' app/src/main/kotlin/com/finora/app/data/repository/TransactionRepositoryImpl.kt" in /Users/macbook/Playground/Financeexec
+/bin/zsh -lc "sed -n '1,160p' app/src/main/kotlin/com/finora/app/domain/usecase/health/ComputeHealthScoreUseCase.kt" in /Users/macbook/Playground/Financeexec
+/bin/zsh -lc "sed -n '1,220p' app/src/main/kotlin/com/finora/app/domain/usecase/forecast/ComputeForecastUseCase.kt" in /Users/macbook/Playground/Finance succeeded in 0ms:
+package com.finora.app.domain.usecase.health
+
+import com.finora.app.core.debug.FinanceDebugLogger
+import com.finora.app.domain.model.*
+import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import javax.inject.Inject
+import kotlin.math.roundToInt
+
+class ComputeHealthScoreUseCase @Inject constructor() {
+
+    operator fun invoke(
+        recentTransactions: List<Transaction>,
+        budgetStatuses: List<BudgetStatus>,
+        runwayDays: Double,
+        currentBalance: Long,
+        liquidityRatio: Double? = null,
+        previousScore: Int?,
+ succeeded in 0ms:
+package com.finora.app.data.repository
+
+import com.finora.app.core.debug.FinanceDebugLogger
+import com.finora.app.data.local.dao.TransactionDao
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import com.finora.app.domain.repository.MerchantCategoryObservation
+import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.repository.TransactionRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
+import javax.inject.Inject
+
+class TransactionRepositoryImpl @Inject constructor(
+    private val dao: TransactionDao
+) : TransactionRepository {
+    override fun getPagedTransactions(
+        query: String,
+        selectedCategoryId: Long?,
+ succeeded in 0ms:
+package com.finora.app.domain.usecase.forecast
+
+import com.finora.app.core.debug.FinanceDebugLogger
+import com.finora.app.domain.model.ConfidenceLevel
+import com.finora.app.domain.model.ForecastPoint
+import com.finora.app.domain.model.ForecastResult
+import com.finora.app.domain.model.PromotionEvent
+import com.finora.app.domain.model.RecurringRule
+import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.model.promotionEvents
+import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
+import com.finora.app.domain.usecase.forecast.SalaryPrediction
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import javax.inject.Inject
+import kotlin.math.abs
+codex
+I’ve found one important structural split already: `HomeViewModel` computes balance/flow directly from all transactions, while the assistant uses a mix of raw totals and a 30-day expense profile from shared use cases. I’m reading the tail of the forecast logic and the debug output to pin down the specific contradictions.
+exec
+/bin/zsh -lc "sed -n '240,340p' app/src/main/kotlin/com/finora/app/features/home/HomeViewModel.kt" in /Users/macbook/Playground/Financeexec
+/bin/zsh -lc "sed -n '220,360p' app/src/main/kotlin/com/finora/app/domain/usecase/forecast/ComputeForecastUseCase.kt" in /Users/macbook/Playground/Finance succeeded in 0ms:
+
+        val trendPoints = LongArray(30)
+        val thirtyDaysAgoStart = today.minusDays(29).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val dailyNet = LongArray(30)
+        transactions.forEach { tx ->
+            if (tx.occurredAt >= thirtyDaysAgoStart) {
+                val txDate = Instant.ofEpochMilli(tx.occurredAt).atZone(zoneId).toLocalDate()
+                val daysAgo = java.time.temporal.ChronoUnit.DAYS.between(txDate, today).toInt()
+                if (daysAgo in 0..29) dailyNet[29 - daysAgo] += if (tx.type == TransactionType.INCOME) tx.amountPositive else -tx.amountPositive
+            }
+        }
+        var currentW = balance
+        for (i in 29 downTo 0) { trendPoints[i] = currentW; currentW -= dailyNet[i] }
+
+        FinanceDebugLogger.logCalc(
+            "home.compute",
+            linkedMapOf(
+                "txCount" to transactions.size,
+                "budgetCount" to budgets.size,
+                "ruleCount" to recurringRules.size,
+ succeeded in 0ms:
+                    date = today.plusDays(day.toLong()),
+                    weekdayBaseline = neutralWeekdayBaseline,
+                    weekendBaseline = neutralWeekendBaseline
+                )
+            }
+            val neutralProjectionAt30 = currentBalance.toDouble() + recurringProjectionAt30 + neutralBaselineAt30
+            val delta = abs(pointAt30.projectedBalance.toDouble() - neutralProjectionAt30)
+            val activityScale = maxOf(
+                abs(neutralWeekdayBaseline),
+                abs(neutralWeekendBaseline),
+                abs(overallBaselineRaw)
+            ) * day30Index.toDouble()
+            val normalization = maxOf(
+                abs(currentBalance.toDouble()),
+                activityScale,
+                25_000.0
+            )
+            (delta / normalization) * 100.0
+        } else 0.0
+
+exec
+/bin/zsh -lc "sed -n '1,120p' app/src/main/kotlin/com/finora/app/domain/usecase/shared/ExpenseWindowProfile.kt" in /Users/macbook/Playground/Financeexec
+/bin/zsh -lc "sed -n '340,460p' app/src/main/kotlin/com/finora/app/features/assistant/AssistantViewModel.kt" in /Users/macbook/Playground/Finance succeeded in 0ms:
+package com.finora.app.domain.usecase.shared
+
+import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.TransactionType
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.roundToLong
+
+data class ExpenseWindowProfile(
+    val rawTotal: Long,
+    val adjustedTotal: Long,
+    val outlierThreshold: Long,
+    val outlierCount: Int,
+    val dailyAdjustedTotals: Map<LocalDate, Long>
+)
+
+fun buildExpenseWindowProfile(
+    transactions: List<Transaction>,
+    now: LocalDate,
+ succeeded in 0ms:
+                "budgetCount" to budgets.size,
+                "ruleCount" to rules.size,
+                "goalCount" to goals.size,
+                "worth" to worth,
+                "inc30" to inc30,
+                "exp30" to exp30,
+                "flow30" to flow30,
+                "incMonth" to incM,
+                "expMonth" to expM,
+                "flowMonth" to flowM,
+                "salaryPredAmount" to (predictedSalary?.amount ?: 0L),
+                "salaryPredDate" to predictedSalary?.nextDate,
+                "horizon" to horizon,
+                "conservatism" to "%.2f".format(java.util.Locale.US, conservatism),
+                "projected30" to p30,
+                "projected6m" to p180,
+                "projected1y" to p365,
+                "projectedLow90" to low90,
+                "projectionBlocked" to projectionBlocked,
+                "projectionMissingCount" to projectionSetup.missingIncomeRuleIds.size,
+codex
+**Summary**
+- `HomeViewModel` and `AssistantViewModel` do not share a single balance/cashflow contract; they recompute similar metrics with different windows, inclusion rules, and labels.
+- The result is that the same underlying ledger can surface as different “truths” across screens, especially for savings rate, runway, and disposable cash.
+
+**Critical Findings**
+- `HomeViewModel` computes `balance = income - expense` across all transactions and `savingsRate = flowM / incM` using the current month only, while `AssistantViewModel` exposes `currentNetWorth = worth`, `netFlowMonth = flowM`, `savingsRate30d = flow30 / inc30`, and `avgSavingsRate` over 90 days. The screens are not describing the same metric set, so users can see contradictory financial health from the same data.
+- `AssistantViewModel` silently mixes raw totals with a smoothed expense model: `burnRateMonthly`, `burnRateDaily`, `liquidityRatio`, and runway come from `ComputeSpendingCapacityUseCase`, which uses `buildExpenseWindowProfile(..., windowDays = 30)` and caps outliers. `HomeViewModel` uses the same use case for `safeToSpend`, but its monthly flow and savings messaging are still based on raw month-to-date sums, so “cash available” and “burn rate” are derived from different math.
+- `HomeViewModel` labels `safeToSpend` as a period buffer and `safeToSpendToday` as a daily limit, but both are derived from the spending-capacity use case, not from the same balance/flow logic used for `balance` and `savingsRate`. This creates a misleading separation between “balance” and “spendable cash” that is not explained in the UI.
+- `AssistantViewModel`’s `isSafe = flow30 >= 0L || worth > abs(flow30) * 4` is a custom heuristic that does not exist in `HomeViewModel`. It can mark the assistant as safe even when Home is warning about low monthly balance, which is a direct contradiction in user-facing risk assessment.
+- `AssistantViewModel` duplicates Home’s 30-day trend reconstruction and runway logic (`trendPoints`, `runwayFromForecast`, `analyticalRunway`) instead of consuming a shared model, so any future formula change will likely drift again and amplify inconsistencies.
+
+**Structural Failure**
+- There is no canonical finance-calculation layer for “balance”, “cashflow”, “savings rate”, “burn rate”, or “runway”.
+- Both view models act as parallel financial engines, and one of them also applies hidden smoothing via outlier clipping, so the app can present multiple incompatible versions of the user’s finances.
+
+**Repair Order**
+1. Extract a shared finance metrics use case/service for balance, monthly flow, 30-day flow, savings rate, runway, and disposable cash.
+2. Decide which metrics are raw vs smoothed, then label them explicitly in both screens.
+3. Replace the assistant’s custom safety heuristic with the shared canonical metric.
+4. Remove duplicated trend/runway reconstruction from the view models and feed both from the shared source.
+tokens used
+28,911

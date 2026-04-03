@@ -139,8 +139,9 @@ class HomeViewModel @Inject constructor(
         val totalIOwe = activeDebts.filter { d: Debt -> d.direction == DebtDirection.I_OWE }.fold(0L) { acc, d -> acc + d.remainingAmount }
         val totalOwedToMe = activeDebts.filter { d: Debt -> d.direction == DebtDirection.THEY_OWE }.fold(0L) { acc, d -> acc + d.remainingAmount }
         
-        val debtTotalOriginal = activeDebts.fold(0L) { acc, d -> acc + d.originalAmount }
-        val debtTotalRemaining = activeDebts.fold(0L) { acc, d -> acc + d.remainingAmount }
+        val iOweDebts = activeDebts.filter { d: Debt -> d.direction == DebtDirection.I_OWE }
+        val debtTotalOriginal = iOweDebts.fold(0L) { acc, d -> acc + d.originalAmount }
+        val debtTotalRemaining = iOweDebts.fold(0L) { acc, d -> acc + d.remainingAmount }
         val overallDebtProgress = if (debtTotalOriginal > 0) (1f - (debtTotalRemaining.toFloat() / debtTotalOriginal.toFloat())).coerceIn(0f, 1f) else 1f
 
         // Find next debt payment

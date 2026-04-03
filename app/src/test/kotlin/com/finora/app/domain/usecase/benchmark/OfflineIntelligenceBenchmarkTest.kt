@@ -2,12 +2,16 @@ package com.finora.app.domain.usecase.benchmark
 
 import com.finora.app.domain.model.AnomalySensitivity
 import com.finora.app.domain.model.Category
+import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.MerchantCategoryLearning
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.CategoryRepository
+import com.finora.app.domain.repository.DebtRepository
+import com.finora.app.domain.repository.MerchantCategoryObservation
 import com.finora.app.domain.repository.MerchantCategoryLearningRepository
 import com.finora.app.domain.repository.TransactionRepository
+import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
 import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
 import com.finora.app.domain.usecase.insight.GenerateInsightsUseCase
 import com.finora.app.domain.usecase.insight.InsightConfig
@@ -16,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import androidx.paging.PagingData
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -37,7 +42,9 @@ class OfflineIntelligenceBenchmarkTest {
             "pharmacie centrale" to listOf(MerchantCategoryLearning("pharmacie centrale", 6L, usageCount = 7))
         )
         val useCase = SuggestCategoryForMerchantUseCase(
+            transactionRepository = fakeTransactionRepository(),
             learningRepository = fakeLearningRepository(learning),
+            resolveDefaultCategoryIdUseCase = ResolveDefaultCategoryIdUseCase(fakeCategoryRepository(defaultCategories())),
             sanitizeMerchantUseCase = SanitizeMerchantUseCase()
         )
 
@@ -86,7 +93,8 @@ class OfflineIntelligenceBenchmarkTest {
         )
         val useCase = GenerateInsightsUseCase(
             transactionRepository = fakeTransactionRepository(),
-            categoryRepository = fakeCategoryRepository(categories)
+            categoryRepository = fakeCategoryRepository(categories),
+            debtRepository = fakeDebtRepository()
         )
 
         data class Scenario(
@@ -204,7 +212,8 @@ class OfflineIntelligenceBenchmarkTest {
         )
         val useCase = GenerateInsightsUseCase(
             transactionRepository = fakeTransactionRepository(),
-            categoryRepository = fakeCategoryRepository(categories)
+            categoryRepository = fakeCategoryRepository(categories),
+            debtRepository = fakeDebtRepository()
         )
         val now = Instant.now()
         val saturdayEpochMs = recentSaturdayAtStartOfDayEpochMillis()
@@ -263,13 +272,21 @@ class OfflineIntelligenceBenchmarkTest {
 
     private fun fakeTransactionRepository(): TransactionRepository = object : TransactionRepository {
         override fun getAllTransactions(): Flow<List<Transaction>> = emptyFlow()
+        override fun getPagedTransactions(
+            query: String,
+            selectedCategoryId: Long?,
+            range: Pair<Long, Long>?
+        ): Flow<PagingData<Transaction>> = emptyFlow()
+        override suspend fun getTransactionById(id: Long): Transaction? = null
         override suspend fun insertTransaction(transaction: Transaction) = Unit
         override suspend fun insertTransactions(transactions: List<Transaction>) = Unit
         override suspend fun updateTransaction(transaction: Transaction) = Unit
         override suspend fun deleteTransaction(transaction: Transaction) = Unit
         override suspend fun reassignTransactions(sourceCategoryId: Long, targetCategoryId: Long) = Unit
         override suspend fun findSimilarTransaction(startMs: Long, endMs: Long, amount: Long, type: com.finora.app.domain.model.TransactionType): Transaction? = null
+        override suspend fun getCategoryObservationsForMerchant(normalizedMerchant: String): List<MerchantCategoryObservation> = emptyList()
         override suspend fun getTransactionsSince(fromEpochMs: Long): List<Transaction> = emptyList()
+        override suspend fun getCurrentBalance(): Long = 0L
         override suspend fun deleteAll() = Unit
     }
 
@@ -281,6 +298,26 @@ class OfflineIntelligenceBenchmarkTest {
             override suspend fun deleteCategory(category: Category) = Unit
             override suspend fun deleteAll() = Unit
         }
+
+    private fun defaultCategories(): List<Category> = listOf(
+        Category(id = 1L, name = "Sans catégorie"),
+        Category(id = 2L, name = "Autre"),
+        Category(id = 3L, name = "Courses"),
+        Category(id = 4L, name = "Transport"),
+        Category(id = 6L, name = "Santé"),
+        Category(id = 7L, name = "Transfert"),
+        Category(id = 11L, name = "Abonnements")
+    )
+
+    private fun fakeDebtRepository(): DebtRepository = object : DebtRepository {
+        override fun getAllDebts(): Flow<List<Debt>> = flowOf(emptyList())
+        override fun getActiveDebts(): Flow<List<Debt>> = flowOf(emptyList())
+        override suspend fun getDebtById(id: Long): Debt? = null
+        override suspend fun insertDebt(debt: Debt): Long = 0L
+        override suspend fun deleteDebt(debt: Debt) = Unit
+        override suspend fun updateProgress(id: Long, remaining: Long, completed: Boolean) = Unit
+        override suspend fun deleteAll() = Unit
+    }
 
     private fun tx(
         occurredAt: Long,

@@ -1,8 +1,8 @@
 package com.finora.app.domain.usecase.category
 
-import com.finora.app.domain.model.ConfidencePolicy
 import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.repository.MerchantCategoryLearningRepository
+import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
 import javax.inject.Inject
 import kotlin.math.max
@@ -16,14 +16,24 @@ data class CategorySuggestion(
 )
 
 class SuggestCategoryForMerchantUseCase @Inject constructor(
+    private val transactionRepository: TransactionRepository,
     private val learningRepository: MerchantCategoryLearningRepository,
+    private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
     private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
 ) {
     suspend operator fun invoke(rawMerchant: String?, threshold: Float = 0.6f): CategorySuggestion? {
         val normalized = sanitizeMerchantUseCase(rawMerchant).normalizedKey ?: return null
         if (normalized.length < 3) return null
+        val defaultCategoryId = resolveDefaultCategoryIdUseCase()
+
+        val history = transactionRepository.getCategoryObservationsForMerchant(normalized)
+            .filter { it.categoryId != defaultCategoryId }
+        if (history.isNotEmpty()) {
+            return buildSuggestionFromHistory(history, similarityFactor = 1.0, threshold = threshold)
+        }
 
         val exact = learningRepository.getCandidatesForMerchant(normalized)
+            .filter { it.categoryId != defaultCategoryId }
         if (exact.isNotEmpty()) {
             return buildSuggestion(exact, similarityFactor = 1.0, threshold = threshold)
         }
@@ -46,6 +56,7 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         var weightedEvidence = 0.0
         recentMerchants.forEach { similar ->
             val candidates = learningRepository.getCandidatesForMerchant(similar.merchantKey)
+                .filter { it.categoryId != defaultCategoryId }
             candidates.forEach { candidate ->
                 val recencyFactor = computeRecencyFactor(candidate.lastUsedAt)
                 val weight = candidate.usageCount.toDouble() * similar.similarity * recencyFactor
@@ -102,6 +113,36 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
             confidencePercent = confidence,
             action = action,
             observations = observations
+        )
+    }
+
+    private fun buildSuggestionFromHistory(
+        observations: List<com.finora.app.domain.repository.MerchantCategoryObservation>,
+        similarityFactor: Double,
+        threshold: Float
+    ): CategorySuggestion? {
+        val weightedEvidence = observations.sumOf {
+            it.observations.toDouble() * computeRecencyFactor(it.lastOccurredAt)
+        }.coerceAtLeast(1.0)
+
+        val top = observations.maxByOrNull {
+            it.observations.toDouble() * computeRecencyFactor(it.lastOccurredAt)
+        } ?: return null
+        val topWeight = top.observations.toDouble() * computeRecencyFactor(top.lastOccurredAt)
+        val topShare = (topWeight / weightedEvidence) * 100.0
+        val totalObservations = observations.sumOf { it.observations }
+        val confidence = (topShare * evidenceFactor(totalObservations) * similarityFactor).roundToInt().coerceIn(0, 100)
+        val action = when {
+            confidence >= 85 -> SuggestionAction.AUTO_PREFILL
+            confidence >= (threshold * 100).toInt() -> SuggestionAction.ASK_CONFIRMATION
+            else -> SuggestionAction.NO_GUESS
+        }
+        if (action == SuggestionAction.NO_GUESS) return null
+        return CategorySuggestion(
+            categoryId = top.categoryId,
+            confidencePercent = confidence,
+            action = action,
+            observations = totalObservations
         )
     }
 

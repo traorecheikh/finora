@@ -22,12 +22,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.FinoraBottomSheet
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraDualRing
+import com.finora.app.core.ui.FinoraIconButton
 import com.finora.app.core.ui.FinoraTextField
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.core.util.toMoneyAmountOrNull
@@ -58,7 +60,7 @@ fun DebtDetailScreen(
 
     if (debt == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = FinoraBlue)
+            CircularProgressIndicator(color = FinoraBlue, strokeWidth = 3.dp, modifier = Modifier.size(48.dp))
         }
         return
     }
@@ -86,26 +88,22 @@ fun DebtDetailScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                    }
+                    FinoraIconButton(
+                        onClick = onNavigateBack,
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Retour",
+                        modifier = Modifier.padding(start = 8.dp),
+                        containerColor = Color.Transparent
+                    )
                 },
                 actions = {
-                    IconButton(onClick = { showOverflow = true }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "Options")
-                    }
-                    DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Marquer comme soldée") },
-                            leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = FinoraGreen) },
-                            onClick = { showOverflow = false; showCompleteConfirm = true }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Supprimer", color = FinoraRed) },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = FinoraRed) },
-                            onClick = { showOverflow = false; showDeleteConfirm = true }
-                        )
-                    }
+                    FinoraIconButton(
+                        onClick = { showOverflow = true },
+                        icon = Icons.Rounded.MoreVert,
+                        contentDescription = "Options",
+                        modifier = Modifier.padding(end = 8.dp),
+                        containerColor = Color.Transparent
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
@@ -122,11 +120,13 @@ fun DebtDetailScreen(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        OutlinedButton(
+                        FinoraButton(
                             onClick = { showCompleteConfirm = true },
+                            text = "Solder",
                             modifier = Modifier.weight(1f).height(54.dp),
-                            shape = RoundedCornerShape(16.dp)
-                        ) { Text("Solder", fontWeight = FontWeight.Bold) }
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
                         FinoraButton(
                             onClick = { showPaymentSheet = true },
                             text = "Versement manuel",
@@ -310,6 +310,28 @@ fun DebtDetailScreen(
         }
     }
 
+    if (showOverflow) {
+        FinoraBottomSheet(
+            onDismissRequest = { showOverflow = false },
+            title = "Options de l'engagement"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.finora.app.core.ui.FinoraMenuOption(
+                    text = "Marquer comme soldée",
+                    icon = Icons.Rounded.CheckCircle,
+                    color = FinoraGreen,
+                    onClick = { showOverflow = false; showCompleteConfirm = true }
+                )
+                com.finora.app.core.ui.FinoraMenuOption(
+                    text = "Supprimer l'engagement",
+                    icon = Icons.Rounded.Delete,
+                    color = FinoraRed,
+                    onClick = { showOverflow = false; showDeleteConfirm = true }
+                )
+            }
+        }
+    }
+
     if (showPaymentSheet) {
         ManualPaymentSheet(
             onDismiss = { showPaymentSheet = false },
@@ -321,42 +343,109 @@ fun DebtDetailScreen(
     }
 
     if (showCompleteConfirm) {
-        AlertDialog(
+        FinoraBottomSheet(
             onDismissRequest = { showCompleteConfirm = false },
-            title = { Text("Marquer comme soldée ?") },
-            text = { Text("La dette \"${debt.label}\" sera marquée comme intégralement remboursée.") },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.recordManualPayment(debt, debt.remainingAmount)
-                    showCompleteConfirm = false
-                    onNavigateBack()
-                }) { Text("Confirmer") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCompleteConfirm = false }) { Text("Annuler") }
+            title = "Solder l'engagement"
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(64.dp).clip(CircleShape).background(FinoraGreen.copy(alpha = 0.1f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, null, tint = FinoraGreen, modifier = Modifier.size(32.dp))
+                }
+                Text(
+                    "Confirmer la libération ?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black)
+                )
+                Text(
+                    "L'engagement \"${debt.label}\" sera marqué comme entièrement soldé. Cette action enregistrera un versement de ${debt.remainingAmount.formatFcfa()}.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FinoraButton(
+                        onClick = { showCompleteConfirm = false },
+                        text = "Annuler",
+                        modifier = Modifier.weight(1f).height(54.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                    FinoraButton(
+                        onClick = {
+                            viewModel.recordManualPayment(debt, debt.remainingAmount)
+                            showCompleteConfirm = false
+                            onNavigateBack()
+                        },
+                        text = "Confirmer",
+                        modifier = Modifier.weight(1.4f).height(54.dp)
+                    )
+                }
             }
-        )
+        }
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
+        FinoraBottomSheet(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Supprimer cette dette ?") },
-            text = { Text("\"${debt.label}\" sera définitivement supprimée avec son plan de remboursement.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.deleteDebtWithRule(debt)
-                        showDeleteConfirm = false
-                        onNavigateBack()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Supprimer") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Annuler") }
+            title = "Supprimer l'engagement"
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier.size(64.dp).clip(CircleShape).background(FinoraRed.copy(alpha = 0.1f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Delete, null, tint = FinoraRed, modifier = Modifier.size(32.dp))
+                }
+                Text(
+                    "Suppression définitive ?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black)
+                )
+                Text(
+                    "Vous êtes sur le point de supprimer \"${debt.label}\" ainsi que tout son historique et son plan de remboursement. Cette action est irréversible.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FinoraButton(
+                        onClick = { showDeleteConfirm = false },
+                        text = "Garder",
+                        modifier = Modifier.weight(1f).height(54.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                    FinoraButton(
+                        onClick = {
+                            viewModel.deleteDebtWithRule(debt)
+                            showDeleteConfirm = false
+                            onNavigateBack()
+                        },
+                        text = "Supprimer",
+                        modifier = Modifier.weight(1.4f).height(54.dp),
+                        containerColor = FinoraRed,
+                        contentColor = Color.White
+                    )
+                }
             }
-        )
+        }
     }
 }
 
@@ -405,9 +494,13 @@ private fun ManualPaymentSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
-                    Text("Annuler")
-                }
+                FinoraButton(
+                    onClick = onDismiss, 
+                    text = "Annuler",
+                    modifier = Modifier.weight(1f),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
                 FinoraButton(
                     onClick = { amount?.let { onConfirm(it) } },
                     text = "Enregistrer",

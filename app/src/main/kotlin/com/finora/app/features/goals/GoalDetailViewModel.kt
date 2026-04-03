@@ -57,7 +57,7 @@ class GoalDetailViewModel @Inject constructor(
 
         var remaining = totalBalance
         var allocatedToThisGoal = 0L
-        for (g in goals.sortedBy { it.targetAmount }) {
+        for (g in goals.sortedBy { it.priority }) {
             val alloc = remaining.coerceAtLeast(0L).coerceAtMost(g.targetAmount)
             if (g.id == goalId) { allocatedToThisGoal = alloc; break }
             remaining -= alloc
@@ -68,16 +68,16 @@ class GoalDetailViewModel @Inject constructor(
 
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
-        val thirtyDaysAgoMs = today.minusDays(30).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val recentIncome = transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }
-        val recentExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= thirtyDaysAgoMs }.sumOf { it.amountPositive }
+        val monthStartMs = today.withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val recentIncome = transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
+        val recentExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
         val monthlySurplus = recentIncome - recentExpense
         val remaining2 = (goal.targetAmount - allocatedToThisGoal).coerceAtLeast(0L)
         val projectedLabel = when {
             isCompleted -> "Objectif atteint !"
             monthlySurplus <= 0 -> "Impossible avec le surplus actuel"
             else -> {
-                val months = (remaining2.toDouble() / monthlySurplus.toDouble()).toLong().coerceAtLeast(1L)
+                val months = kotlin.math.ceil(remaining2.toDouble() / monthlySurplus.toDouble()).toLong().coerceAtLeast(1L)
                 val completionDate = today.plusMonths(months)
                 "Estimé: ${completionDate.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${completionDate.year}"
             }
@@ -85,7 +85,8 @@ class GoalDetailViewModel @Inject constructor(
         val requiredMonthly = if (!isCompleted) {
             val deadlineDate = goal.deadline?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
             if (deadlineDate != null) {
-                val monthsLeft = kotlin.math.max(1L, java.time.temporal.ChronoUnit.MONTHS.between(today, deadlineDate))
+                val daysLeft = java.time.temporal.ChronoUnit.DAYS.between(today, deadlineDate).coerceAtLeast(1L)
+                val monthsLeft = kotlin.math.max(1L, kotlin.math.ceil(daysLeft.toDouble() / 30.44).toLong())
                 (remaining2 / monthsLeft).coerceAtLeast(0L)
             } else 0L
         } else 0L
