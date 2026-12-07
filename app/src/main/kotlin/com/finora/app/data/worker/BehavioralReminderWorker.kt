@@ -41,14 +41,13 @@ class BehavioralReminderWorker @AssistedInject constructor(
                 return@runCatching Result.success()
             }
 
-            val transactions = transactionRepository.getAllTransactions().first()
             val zoneId = ZoneId.systemDefault()
             val today = LocalDate.now(zoneId)
             val weekStart = today.minusDays(today.dayOfWeek.value.toLong() - 1)
                 .atStartOfDay(zoneId)
                 .toInstant()
                 .toEpochMilli()
-            val weeklyCount = transactions.count { it.occurredAt >= weekStart }
+            val weeklyCount = transactionRepository.getTransactionsSince(weekStart).size
             val remaining = (WEEKLY_LOG_TARGET - weeklyCount).coerceAtLeast(0)
 
             val message = when {

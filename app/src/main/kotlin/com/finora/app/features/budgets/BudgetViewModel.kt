@@ -13,17 +13,25 @@ import com.finora.app.domain.repository.BudgetRepository
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.TransactionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class BudgetViewModel @Inject constructor(
     private val budgetRepository: BudgetRepository,
     private val transactionRepository: TransactionRepository,
@@ -34,92 +42,38 @@ class BudgetViewModel @Inject constructor(
     val categories: StateFlow<List<Category>> = categoryRepository.getAllCategories()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val zoneId: ZoneId get() = ZoneId.systemDefault()
+
+    /** Expenses since the start of the previous period only (not the whole table). */
+    private val recentExpenses = preferenceManager.paydayDay.flatMapLatest { payday ->
+        val today = LocalDate.now(zoneId)
+        val from = BudgetPeriods.earliestNeededStart(emptyList(), payday, today)
+        transactionRepository.observeExpensesSince(from.atStartOfDay(zoneId).toInstant().toEpochMilli())
+    }
+
     val budgetStatuses: StateFlow<List<BudgetStatus>> = combine(
         budgetRepository.getAllBudgets(),
-        transactionRepository.getAllTransactions(),
+        recentExpenses,
         preferenceManager.paydayDay
-    ) { budgets, transactions, payday ->
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
-        
-        budgets.map { budget ->
-            val periodStart = when (budget.period) {
-                BudgetPeriod.WEEKLY -> today.minusDays(today.dayOfWeek.value.toLong() - 1)
-                BudgetPeriod.MONTHLY -> {
-                    val currentMonthPayday = if (payday <= today.lengthOfMonth()) {
-                        today.withDayOfMonth(payday)
-                    } else {
-                        today.withDayOfMonth(today.lengthOfMonth())
-                    }
-                    
-                    if (today.isBefore(currentMonthPayday)) {
-                        currentMonthPayday.minusMonths(1)
-                    } else {
-                        currentMonthPayday
-                    }
-                }
-            }.atStartOfDay(zoneId).toInstant().toEpochMilli()
-
-            val currentSpent = transactions
-                .filter { it.type == TransactionType.EXPENSE }
-                .filter { it.occurredAt >= periodStart }
-                .filter { budget.scope == BudgetScope.GLOBAL || it.categoryId == budget.categoryId }
-                .sumOf { it.amountPositive }
-
-            var rolloverBalance = 0L
-            if (budget.rolloverPolicy == RolloverPolicy.CARRYOVER) {
-                val historicalSpent = transactions
-                    .filter { it.type == TransactionType.EXPENSE }
-                    .filter { it.occurredAt in budget.createdAt until periodStart }
-                    .filter { budget.scope == BudgetScope.GLOBAL || it.categoryId == budget.categoryId }
-                    .sumOf { it.amountPositive }
-                
-                val creationDate = Instant.ofEpochMilli(budget.createdAt).atZone(zoneId).toLocalDate()
-                
-                val periodsPassed = when (budget.period) {
-                    BudgetPeriod.WEEKLY -> java.time.temporal.ChronoUnit.WEEKS.between(creationDate, today)
-                    BudgetPeriod.MONTHLY -> java.time.temporal.ChronoUnit.MONTHS.between(creationDate, today)
-                }.coerceAtLeast(0L)
-                
-                val totalHistoricalLimit = periodsPassed * budget.limitAmount
-                rolloverBalance = (totalHistoricalLimit - historicalSpent)
-            }
-
-            val effectiveLimit = budget.limitAmount + rolloverBalance
-            
-            BudgetStatus(
-                budget = budget,
-                spent = currentSpent,
-                effectiveLimit = effectiveLimit
-            )
-        }
+    ) { budgets, expenses, payday ->
+        BudgetPeriods.statuses(budgets, expenses, payday, LocalDate.now(zoneId), zoneId)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val monthlyNetFlow: StateFlow<Long> = combine(
-        transactionRepository.getAllTransactions(),
-        preferenceManager.paydayDay
-    ) { transactions, payday ->
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
-        val cycleStart = run {
-            val currentMonthPayday = if (payday <= today.lengthOfMonth()) {
-                today.withDayOfMonth(payday)
-            } else {
-                today.withDayOfMonth(today.lengthOfMonth())
-            }
-            if (today.isBefore(currentMonthPayday)) currentMonthPayday.minusMonths(1) else currentMonthPayday
-        }.atStartOfDay(zoneId).toInstant().toEpochMilli()
-
-        val income = transactions
-            .filter { it.occurredAt >= cycleStart }
-            .filter { it.type == TransactionType.INCOME }
-            .sumOf { it.amountPositive }
-        val expense = transactions
-            .filter { it.occurredAt >= cycleStart }
-            .filter { it.type == TransactionType.EXPENSE }
-            .sumOf { it.amountPositive }
-        income - expense
+    /** Net flow (income - expense) of the current payday cycle. */
+    val monthlyNetFlow: StateFlow<Long> = preferenceManager.paydayDay.flatMapLatest { payday ->
+        val window = BudgetPeriods.window(BudgetPeriod.MONTHLY, payday, LocalDate.now(zoneId))
+        transactionRepository.observeTransactionsSince(window.startMs(zoneId))
+    }.map { transactions ->
+        transactions.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    private val _lastDeleted = MutableStateFlow<Budget?>(null)
+    /** Last deleted budget, restorable with [undoDelete]. */
+    val lastDeleted: StateFlow<Budget?> = _lastDeleted.asStateFlow()
+
+    private val _deletedEvents = MutableSharedFlow<Budget>(extraBufferCapacity = 4)
+    /** Emits each deleted budget: show "Budget supprimé" + "Annuler" -> [undoDelete]. */
+    val deletedEvents: SharedFlow<Budget> = _deletedEvents.asSharedFlow()
 
     fun addBudget(period: BudgetPeriod, scope: BudgetScope, categoryId: Long?, limitAmount: Long, rolloverPolicy: RolloverPolicy) {
         viewModelScope.launch {
@@ -130,7 +84,18 @@ class BudgetViewModel @Inject constructor(
     }
 
     fun deleteBudget(budget: Budget) {
-        viewModelScope.launch { budgetRepository.deleteBudget(budget) }
+        viewModelScope.launch {
+            budgetRepository.deleteBudget(budget)
+            _lastDeleted.value = budget
+            _deletedEvents.emit(budget)
+        }
+    }
+
+    /** Restores the deleted budget with the same id and createdAt. */
+    fun undoDelete(budget: Budget? = _lastDeleted.value) {
+        val toRestore = budget ?: return
+        _lastDeleted.value = null
+        viewModelScope.launch { budgetRepository.insertBudget(toRestore) }
     }
 
     fun updateBudget(budget: Budget) {

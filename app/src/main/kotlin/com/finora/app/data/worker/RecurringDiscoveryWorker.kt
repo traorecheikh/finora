@@ -11,8 +11,6 @@ import com.finora.app.domain.model.TransactionType
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @HiltWorker
 class RecurringDiscoveryWorker @AssistedInject constructor(
@@ -63,39 +61,7 @@ class RecurringDiscoveryWorker @AssistedInject constructor(
 
             var candidateCount = 0
             grouped.forEach { (_, occurrences) ->
-                if (occurrences.size < 4) return@forEach
-                
-                val sorted = occurrences.sorted()
-                val spanDays = ((sorted.last() - sorted.first()) / DAY_MS).toInt()
-                
-                val intervalsInDays = sorted.zipWithNext { a, b ->
-                    ((b - a) / DAY_MS).toInt()
-                }.filter { it > 0 }
-                if (intervalsInDays.size < 3) return@forEach
-
-                val median = intervalsInDays.sorted()[intervalsInDays.size / 2]
-                if (spanDays < (median * 1.8).toInt()) return@forEach
-
-                val baseScore = when {
-                    median in 26..34 -> 90 
-                    median in 13..15 -> 82 
-                    median in 6..8 -> 85 
-                    median in 1..2 -> 65 
-                    else -> 0
-                }
-                if (baseScore == 0) return@forEach
-
-                val avgDeviation = intervalsInDays
-                    .map { abs(it - median).toDouble() }
-                    .average()
-                
-                val consistencyPenalty = (avgDeviation * 4.0).roundToInt()
-                val volumeBonus = (occurrences.size - 4) * 2
-                val confidence = (baseScore - consistencyPenalty + volumeBonus).coerceIn(0, 100)
-
-                if (confidence >= 70) {
-                    candidateCount++
-                }
+                if (isRecurringCadence(occurrences)) candidateCount++
             }
 
             val watermark = if (grouped.isEmpty()) now else maxSeenOccurredAt
@@ -112,6 +78,27 @@ class RecurringDiscoveryWorker @AssistedInject constructor(
     }
 
     companion object {
+        /**
+         * A real subscription/salary has a weekly, bi-weekly or monthly rhythm. Daily habits
+         * (taxi rides, coffee at the same price) repeat amounts but have no such cadence and must
+         * not be flagged. Requires >= 3 occurrences and >= 75% of gaps within tolerance of the cadence.
+         */
+        internal fun isRecurringCadence(occurrences: List<Long>): Boolean {
+            if (occurrences.size < 3) return false
+            val days = occurrences.map { it / DAY_MS }.distinct().sorted()
+            if (days.size < 3) return false
+            val gaps = days.zipWithNext { a, b -> (b - a).toInt() }
+            val median = gaps.sorted()[gaps.size / 2]
+            val (period, tolerance) = when (median) {
+                in 6..8 -> 7 to 1
+                in 13..15 -> 14 to 2
+                in 26..34 -> 30 to 4
+                else -> return false
+            }
+            val consistent = gaps.count { kotlin.math.abs(it - period) <= tolerance }
+            return consistent * 4 >= gaps.size * 3
+        }
+
         const val WORK_NAME = "recurring_discovery_daily"
         private const val BATCH_SIZE = 1_000
         private const val DAY_MS = 24L * 60L * 60L * 1000L

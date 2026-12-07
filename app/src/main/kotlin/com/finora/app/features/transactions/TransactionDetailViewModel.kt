@@ -40,10 +40,13 @@ class TransactionDetailViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TransactionDetailUiState())
     val uiState: StateFlow<TransactionDetailUiState> = _uiState.asStateFlow()
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     fun loadTransaction(id: Long) {
-        viewModelScope.launch {
-            repository.getAllTransactions()
-                .map { list -> list.find { it.id == id } }
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            // Observe this row only, not the whole table.
+            repository.observeTransactionById(id)
                 .collect { tx ->
                     if (tx != null) {
                         val categories = categoryRepository.getAllCategories().first()
@@ -56,17 +59,38 @@ class TransactionDetailViewModel @Inject constructor(
         }
     }
 
+    private val _lastDeleted = MutableStateFlow<Transaction?>(null)
+    /** Deleted transaction kept for [undoDelete]. */
+    val lastDeleted: StateFlow<Transaction?> = _lastDeleted.asStateFlow()
+
+    /** Deletes; the row is kept in [lastDeleted] so [undoDelete] can restore it (same id). */
     fun deleteTransaction() {
         val tx = _uiState.value.transaction ?: return
         viewModelScope.launch {
             repository.deleteTransaction(tx)
+            _lastDeleted.value = tx
         }
+    }
+
+    fun undoDelete(transaction: Transaction? = _lastDeleted.value) {
+        val toRestore = transaction ?: return
+        _lastDeleted.value = null
+        viewModelScope.launch { repository.insertTransaction(toRestore) }
     }
 
     fun duplicateTransaction() {
         val tx = _uiState.value.transaction ?: return
         viewModelScope.launch {
-            repository.insertTransaction(tx.copy(id = 0, occurredAt = System.currentTimeMillis(), source = "manual"))
+            // A copy is a plain manual entry: not an occurrence of a rule, not a debt payment.
+            repository.insertTransaction(
+                tx.copy(
+                    id = 0,
+                    occurredAt = System.currentTimeMillis(),
+                    source = "manual",
+                    recurringRuleId = null,
+                    metadata = tx.metadata?.minus(TransactionRepository.METADATA_DEBT_ID)?.takeIf { it.isNotEmpty() }
+                )
+            )
             _events.send("Transaction dupliquée")
         }
     }

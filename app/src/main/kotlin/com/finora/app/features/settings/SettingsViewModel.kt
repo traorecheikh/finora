@@ -24,18 +24,26 @@ import com.finora.app.domain.model.WaveSuggestion
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.WaveSuggestionRepository
+import com.finora.app.domain.usecase.backup.RestoreException
+import com.finora.app.domain.usecase.backup.RestoreSnapshotUseCase
+import com.finora.app.domain.usecase.backup.RestoreSummary
+import com.finora.app.domain.usecase.backup.SnapshotStore
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
 import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
 import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
 import com.finora.app.features.wave.WaveParser
 import com.github.doyaaaaaken.kotlincsv.dsl.csvWriter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -52,6 +60,10 @@ class SettingsViewModel @Inject constructor(
     private val preferenceManager: PreferenceManager,
     private val waveSuggestionRepository: WaveSuggestionRepository,
     private val createSnapshotUseCase: com.finora.app.domain.usecase.backup.CreateSnapshotUseCase,
+    private val restoreSnapshotUseCase: RestoreSnapshotUseCase,
+    private val snapshotStore: SnapshotStore,
+    private val deviceSecurity: com.finora.app.core.security.DeviceSecurity,
+    private val waveBookingService: com.finora.app.features.wave.WaveBookingService,
     private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
     private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
@@ -166,6 +178,17 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferenceManager.setAppLanguage(languageCode) }
     }
 
+    /** False when the device has no PIN/pattern/password: the app lock cannot work (the app then stays open). */
+    fun isDeviceLockAvailable(): Boolean = deviceSecurity.isDeviceSecure()
+
+    val aiConsentAccepted: StateFlow<Boolean> = preferenceManager.aiConsentAccepted
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** Withdraw (or give) consent to send financial context to the AI assistant. */
+    fun setAiConsentAccepted(accepted: Boolean) {
+        viewModelScope.launch { preferenceManager.setAiConsentAccepted(accepted) }
+    }
+
     fun setAppLockEnabled(enabled: Boolean) {
         viewModelScope.launch { preferenceManager.setAppLockEnabled(enabled) }
     }
@@ -218,131 +241,122 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferenceManager.setAutoSnapshotEnabled(enabled) }
     }
 
+    private val _backupState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
+    /** Progress and short French result of backup / restore / export operations. */
+    val backupState: StateFlow<BackupUiState> = _backupState.asStateFlow()
+
+    fun consumeBackupState() {
+        _backupState.value = BackupUiState.Idle
+    }
+
+    init {
+        snapshotStore.cleanExportCache()
+    }
+
     fun createBackup(context: Context) {
         viewModelScope.launch {
+            _backupState.value = BackupUiState.Working
             createSnapshotUseCase()
+                .onSuccess { _backupState.value = BackupUiState.Done("Sauvegarde créée.") }
+                .onFailure { _backupState.value = BackupUiState.Failed("La sauvegarde a échoué. Réessaie.") }
         }
     }
 
-    fun listBackups(context: Context): List<File> {
-        val backupDir = File(context.filesDir, "backups")
-        return backupDir.listFiles()?.filter { it.extension == "json" }?.sortedByDescending { it.lastModified() } ?: emptyList()
-    }
+    fun listBackups(context: Context): List<File> = snapshotStore.list()
 
     fun deleteBackup(file: File) {
-        file.delete()
+        // Only files inside the app's backup folder may be deleted.
+        if (file.canonicalFile.parentFile == snapshotStore.backupDir.canonicalFile) {
+            file.delete()
+        }
     }
 
+    /**
+     * Restores [file]: safety snapshot first, then one Room transaction (all-or-nothing).
+     * Errors roll back and are surfaced through [backupState].
+     */
     fun restoreBackup(file: File) {
         viewModelScope.launch {
-            try {
-                val jsonStr = file.readText()
-                val snapshot = json.decodeFromString(com.finora.app.domain.model.FinoraSnapshot.serializer(), jsonStr)
-                
-                // 1. Wipe existing
-                transactionRepository.deleteAll()
-                categoryRepository.deleteAll()
-                budgetRepository.deleteAll()
-                recurringRuleRepository.deleteAll()
-                goalRepository.deleteAll()
+            _backupState.value = BackupUiState.Working
+            _backupState.value = restoreSnapshotUseCase(file).toUiState()
+        }
+    }
 
-                // 2. Insert from snapshot (Categories first because of FKs)
-                snapshot.categories.forEach { categoryRepository.insertCategory(it.toCatEntity()) }
-                snapshot.transactions.forEach { transactionRepository.insertTransaction(it.toTxEntity()) }
-                snapshot.recurringRules.forEach { recurringRuleRepository.insertRecurringRule(it.toRuleEntity()) }
-                snapshot.budgets.forEach { budgetRepository.insertBudget(it.toBudgetEntity()) }
-                snapshot.goals.forEach { goalRepository.insertGoal(it.toGoalEntity()) }
-            } catch (e: Exception) {
-                // Log or handle
+    /** Restores a snapshot the user picked with the system file picker (e.g. after reinstalling). */
+    fun restoreBackupFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _backupState.value = BackupUiState.Working
+            val content = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                }.getOrNull()
+            }
+            _backupState.value = if (content == null) {
+                BackupUiState.Failed(RestoreSnapshotUseCase.MSG_UNREADABLE)
+            } else {
+                restoreSnapshotUseCase(content).toUiState()
             }
         }
     }
 
-    private fun Transaction.toTxSnapshot() = com.finora.app.domain.model.TransactionSnapshot(occurredAt, amountPositive, type, categoryId, merchant, note, source)
-    private fun Category.toCatSnapshot() = com.finora.app.domain.model.CategorySnapshot(id, name, color, icon)
-    private fun RecurringRule.toRuleSnapshot() = com.finora.app.domain.model.RecurringRuleSnapshot(
-        label = label,
-        type = type,
-        amountPositive = amountPositive,
-        cadence = cadence,
-        nextDate = nextDate,
-        echeanceDate = echeanceDate,
-        hypothesisAnnualGrowthRatePct = hypothesisAnnualGrowthRatePct,
-        promotionEventsJson = promotionEventsJson,
-        categoryId = categoryId,
-        isActive = isActive
+    private fun Result<RestoreSummary>.toUiState(): BackupUiState = fold(
+        onSuccess = { BackupUiState.Done("Données restaurées (${it.restoredRows} éléments).") },
+        onFailure = { e ->
+            BackupUiState.Failed((e as? RestoreException)?.userMessage ?: RestoreSnapshotUseCase.MSG_FAILED)
+        }
     )
-    private fun Budget.toBudgetSnapshot() = com.finora.app.domain.model.BudgetSnapshot(period, scope, categoryId, limitAmount, rolloverPolicy)
-    private fun Goal.toGoalSnapshot() = com.finora.app.domain.model.GoalSnapshot(name, targetAmount, currentAmount, deadline, isCompleted, kind, priority)
 
-    private fun com.finora.app.domain.model.CategorySnapshot.toCatEntity() = Category(id, name, icon, color)
-    private fun com.finora.app.domain.model.TransactionSnapshot.toTxEntity() = Transaction(occurredAt = occurredAt, amountPositive = amountPositive, type = type, categoryId = categoryId, merchant = merchant, note = note, source = source)
-    private fun com.finora.app.domain.model.RecurringRuleSnapshot.toRuleEntity() = RecurringRule(
-        label = label,
-        type = type,
-        amountPositive = amountPositive,
-        cadence = cadence,
-        nextDate = nextDate,
-        echeanceDate = echeanceDate,
-        hypothesisAnnualGrowthRatePct = hypothesisAnnualGrowthRatePct,
-        promotionEventsJson = promotionEventsJson,
-        categoryId = categoryId,
-        isActive = isActive
-    )
-    private fun com.finora.app.domain.model.BudgetSnapshot.toBudgetEntity() = Budget(period = period, scope = scope, categoryId = categoryId, limitAmount = limitAmount, rolloverPolicy = rolloverPolicy)
-    private fun com.finora.app.domain.model.GoalSnapshot.toGoalEntity() = Goal(name = name, targetAmount = targetAmount, currentAmount = currentAmount, deadline = deadline, isCompleted = isCompleted, kind = kind, priority = priority)
+    /** Suggested name for ACTION_CREATE_DOCUMENT when exporting a snapshot. */
+    fun suggestedSnapshotFileName(): String =
+        "finora_sauvegarde_${DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault()).format(Instant.now())}.json"
+
+    /**
+     * Creates a fresh full snapshot and writes it to a location the user chose
+     * (Uri from ACTION_CREATE_DOCUMENT, mime type application/json).
+     */
+    fun exportSnapshotTo(context: Context, destination: Uri) {
+        viewModelScope.launch {
+            _backupState.value = BackupUiState.Working
+            val result = createSnapshotUseCase().mapCatching { file ->
+                withContext(Dispatchers.IO) {
+                    val out = context.contentResolver.openOutputStream(destination, "wt")
+                        ?: error("no output stream")
+                    out.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+                }
+            }
+            _backupState.value = result.fold(
+                onSuccess = { BackupUiState.Done("Sauvegarde exportée.") },
+                onFailure = { BackupUiState.Failed("L'export de la sauvegarde a échoué.") }
+            )
+        }
+    }
+
+    /** Creates a fresh full snapshot and returns a shareable content Uri (ACTION_SEND). */
+    suspend fun exportSnapshotForShare(context: Context): Result<ShareableResult> {
+        snapshotStore.cleanExportCache()
+        return createSnapshotUseCase().mapCatching { file ->
+            withContext(Dispatchers.IO) {
+                val copy = File(snapshotStore.exportDir, suggestedSnapshotFileName())
+                file.copyTo(copy, overwrite = true)
+                ShareableResult(
+                    uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy),
+                    rowCount = 1,
+                    mimeType = "application/json"
+                )
+            }
+        }
+    }
 
     suspend fun ignoreAllPendingWaveSuggestions(): Int {
         return waveSuggestionRepository.ignoreAllPending()
     }
 
+    /** Books every pending suggestion exactly once (atomic pending -> accepted per suggestion). */
     suspend fun acceptAllPendingWaveSuggestions(): Int {
         val pending = waveSuggestionRepository.getPending().first()
-        pending.forEach { suggestion ->
-            val categoryId = resolveWaveCategory(suggestion)
-            val normalized = sanitizeMerchantUseCase(suggestion.counterparty)
-            val totalAmount = resolveTotalAmount(suggestion)
-
-            transactionRepository.insertTransaction(
-                Transaction(
-                    occurredAt = suggestion.detectedAt,
-                    amountPositive = totalAmount,
-                    type = suggestion.type,
-                    categoryId = categoryId,
-                    merchant = normalized.displayName,
-                    normalizedMerchant = normalized.normalizedKey,
-                    note = buildWaveNote(suggestion),
-                    source = "wave"
-                )
-            )
-            waveSuggestionRepository.accept(suggestion.id)
+        return pending.count { suggestion ->
+            waveBookingService.accept(suggestion.id) is com.finora.app.features.wave.WaveHandleResult.Done
         }
-        return pending.size
-    }
-
-    private suspend fun resolveWaveCategory(suggestion: WaveSuggestion): Long {
-        val threshold = autoCatConfidenceThreshold.value
-        val categorySuggestion = suggestCategoryForMerchantUseCase(suggestion.counterparty, threshold)
-        if (categorySuggestion != null && categorySuggestion.action == SuggestionAction.AUTO_PREFILL) {
-            return categorySuggestion.categoryId
-        }
-        return resolveDefaultCategoryIdUseCase()
-    }
-
-    private fun buildWaveNote(suggestion: WaveSuggestion): String {
-        val resolvedFee = resolveFee(suggestion)
-        return buildString {
-            append("Wave: ${suggestion.counterparty}")
-            resolvedFee?.let { if (it > 0) append(" (frais: ${it}F)") }
-        }
-    }
-
-    private fun resolveTotalAmount(suggestion: WaveSuggestion): Long {
-        return suggestion.amount + (resolveFee(suggestion) ?: 0L)
-    }
-
-    private fun resolveFee(suggestion: WaveSuggestion): Long? {
-        return suggestion.fee ?: WaveParser.extractFee(suggestion.rawText)
     }
 
     private val json = kotlinx.serialization.json.Json { 
@@ -369,8 +383,8 @@ class SettingsViewModel @Inject constructor(
             dtos
         )
         
-        val exportDir = File(context.cacheDir, "exports").also { it.mkdirs() }
-        val file = File(exportDir, "finora_export_${System.currentTimeMillis()}.json")
+        snapshotStore.cleanExportCache()
+        val file = File(snapshotStore.exportDir, "finora_export_${System.currentTimeMillis()}.json")
         file.writeText(jsonContent)
         
         ShareableResult(
@@ -396,8 +410,8 @@ class SettingsViewModel @Inject constructor(
             )
         }
         val csvContent = csvWriter().writeAllAsString(listOf(header) + rows)
-        val exportDir = File(context.cacheDir, "exports").also { it.mkdirs() }
-        val file = File(exportDir, "finora_export_${System.currentTimeMillis()}.csv")
+        snapshotStore.cleanExportCache()
+        val file = File(snapshotStore.exportDir, "finora_export_${System.currentTimeMillis()}.csv")
         file.writeText(csvContent)
         
         ShareableResult(
@@ -406,6 +420,13 @@ class SettingsViewModel @Inject constructor(
             mimeType = "text/csv"
         )
     }
+}
+
+sealed interface BackupUiState {
+    data object Idle : BackupUiState
+    data object Working : BackupUiState
+    data class Done(val message: String) : BackupUiState
+    data class Failed(val message: String) : BackupUiState
 }
 
 data class ShareableResult(

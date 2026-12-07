@@ -1,0 +1,153 @@
+package com.finora.app.features.onboarding
+
+import androidx.room.withTransaction
+import com.finora.app.data.local.FinoraDatabase
+import com.finora.app.data.local.datastore.PreferenceManager
+import com.finora.app.domain.model.RecurringRule
+import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.repository.RecurringRuleRepository
+import com.finora.app.domain.repository.TransactionRepository
+import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import javax.inject.Inject
+import javax.inject.Singleton
+
+sealed interface OnboardingCommitState {
+    data object Idle : OnboardingCommitState
+    data object Saving : OnboardingCommitState
+    /** Everything saved and onboarding marked complete: navigate to home. */
+    data object Done : OnboardingCommitState
+    data class Failed(val message: String) : OnboardingCommitState
+}
+
+data class OnboardingInput(
+    val initialBalance: Long,
+    val lastSalaryBalance: Long,
+    val recurringRules: List<RecurringRule>,
+    val name: String,
+    val payday: Int
+)
+
+/** Opening transactions so that the resulting balance always equals the current balance. */
+internal data class OpeningEntry(val type: TransactionType, val amount: Long, val atStartOfCycle: Boolean, val note: String, val categoryHint: String)
+
+internal object OnboardingMath {
+
+    fun openingEntries(initialBalance: Long, lastSalaryBalance: Long): List<OpeningEntry> {
+        if (lastSalaryBalance > 0L) {
+            val entries = mutableListOf(
+                OpeningEntry(TransactionType.INCOME, lastSalaryBalance, true, "Reliquat dernier salaire", "Revenu")
+            )
+            val diff = initialBalance - lastSalaryBalance
+            when {
+                diff < 0L -> entries += OpeningEntry(TransactionType.EXPENSE, -diff, false, "Dépenses accumulées ce mois (Auto)", "Dépense")
+                // Current balance above the salary left: keep the extra money (other income).
+                diff > 0L -> entries += OpeningEntry(TransactionType.INCOME, diff, false, "Autres entrées ce mois (Auto)", "Solde Initial")
+            }
+            return entries
+        }
+        return if (initialBalance > 0L) {
+            listOf(OpeningEntry(TransactionType.INCOME, initialBalance, false, "Solde initial", "Solde Initial"))
+        } else emptyList()
+    }
+
+    /** Start of the current payday cycle (payday clamped to the month length). */
+    fun cycleStart(today: LocalDate, payday: Int): LocalDate {
+        fun paydayIn(month: YearMonth) = month.atDay(payday.coerceIn(1, 31).coerceAtMost(month.lengthOfMonth()))
+        val thisMonth = paydayIn(YearMonth.from(today))
+        return if (today.isBefore(thisMonth)) paydayIn(YearMonth.from(today).minusMonths(1)) else thisMonth
+    }
+
+    /**
+     * First occurrence strictly after today: whatever was due up to today is already
+     * reflected in the balance the user typed, so it must not be charged again.
+     */
+    fun firstDueAfterToday(rule: RecurringRule, today: LocalDate, zoneId: ZoneId): Long {
+        var date = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+        var guard = 0
+        while (!date.isAfter(today) && guard < 5000) {
+            date = rule.cadence.advance(date)
+            guard++
+        }
+        return date.atStartOfDay(zoneId).toInstant().toEpochMilli()
+    }
+}
+
+/**
+ * Saves onboarding on an app-wide scope, so leaving the screen (navigation, rotation)
+ * cannot cancel it half way. Data first (one DB transaction), "completed" flag last.
+ */
+@Singleton
+class OnboardingCommitter @Inject constructor(
+    private val preferenceManager: PreferenceManager,
+    private val transactionRepository: TransactionRepository,
+    private val recurringRuleRepository: RecurringRuleRepository,
+    private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
+    private val database: FinoraDatabase
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _state = MutableStateFlow<OnboardingCommitState>(OnboardingCommitState.Idle)
+    val state: StateFlow<OnboardingCommitState> = _state.asStateFlow()
+
+    fun commit(input: OnboardingInput) {
+        if (_state.value == OnboardingCommitState.Saving || _state.value == OnboardingCommitState.Done) return
+        _state.value = OnboardingCommitState.Saving
+        scope.launch {
+            _state.value = try {
+                persist(input)
+                OnboardingCommitState.Done
+            } catch (e: Exception) {
+                android.util.Log.e("OnboardingCommitter", "onboarding save failed", e)
+                OnboardingCommitState.Failed("Enregistrement impossible. Réessayez.")
+            }
+        }
+    }
+
+    private suspend fun persist(input: OnboardingInput) {
+        val zoneId = ZoneId.systemDefault()
+        val today = LocalDate.now(zoneId)
+        val nowMs = System.currentTimeMillis()
+        val cycleStartMs = OnboardingMath.cycleStart(today, input.payday).atStartOfDay(zoneId).toInstant().toEpochMilli()
+
+        // Resolve categories before the DB transaction (may create "Solde Initial").
+        val opening = OnboardingMath.openingEntries(input.initialBalance, input.lastSalaryBalance).map { entry ->
+            Transaction(
+                occurredAt = if (entry.atStartOfCycle) cycleStartMs else nowMs - 1000,
+                amountPositive = entry.amount,
+                type = entry.type,
+                categoryId = resolveDefaultCategoryIdUseCase(entry.categoryHint),
+                source = "initial",
+                note = entry.note
+            )
+        }
+        val rules = input.recurringRules.map { rule ->
+            rule.copy(
+                categoryId = rule.categoryId ?: resolveDefaultCategoryIdUseCase(rule.label),
+                nextDate = OnboardingMath.firstDueAfterToday(rule, today, zoneId)
+            )
+        }
+
+        database.withTransaction {
+            opening.forEach { transactionRepository.insertTransaction(it) }
+            rules.forEach { recurringRuleRepository.insertRecurringRule(it) }
+        }
+
+        preferenceManager.setLastUnlockEpochMs(nowMs)
+        preferenceManager.setUserName(input.name)
+        preferenceManager.setPaydayDay(input.payday)
+        // Last: only now may the app leave onboarding.
+        preferenceManager.setOnboardingCompleted(true)
+    }
+}

@@ -19,6 +19,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import dagger.Lazy
 
@@ -57,61 +59,63 @@ class WaveListenerService : NotificationListenerService() {
             .distinct()
 
         if (candidates.isEmpty()) {
-            Log.d(TAG, "Skipped blank Wave content: key=${sbn.key}")
+            Log.d(TAG, "Skipped blank Wave content")
             return
         }
 
         var draft: WaveDraftTransaction? = null
-        var matchedContent = ""
         for (candidate in candidates) {
             draft = WaveParser.parse(candidate)
-            if (draft != null) {
-                matchedContent = candidate
-                break
-            }
+            if (draft != null) break
         }
 
         if (draft == null) {
-            Log.d(
-                TAG,
-                "Wave parser miss. package=${sbn.packageName}, title='${compact(title)}', text='${compact(text)}', bigText='${compact(bigText)}'"
-            )
+            // Never log notification content: it holds amounts, names and phone numbers.
+            Log.d(TAG, "Wave parser miss (len=${combined.length})")
             return
         }
         val parsedDraft = draft
-        Log.d(TAG, "Wave parser hit using='${compact(matchedContent)}'")
+        if (parsedDraft.isOwnAccountMove) {
+            // Cash in/out and moves to the user's own wallet are neither income nor spending.
+            Log.i(TAG, "Skipped own-account Wave movement kind=${parsedDraft.kind}")
+            return
+        }
+        Log.d(TAG, "Wave parser hit kind=${parsedDraft.kind}")
 
         CoroutineScope(Dispatchers.IO).launch {
             val repository = waveSuggestionRepository.get()
-            val detectedAt = System.currentTimeMillis()
-            val minDetectedAt = detectedAt - DUPLICATE_WINDOW_MS
-            val isDuplicate = repository.existsRecentDuplicate(parsedDraft.rawText, minDetectedAt)
-            if (isDuplicate) {
-                Log.i(TAG, "Skipped duplicate Wave suggestion for content='${compact(parsedDraft.rawText)}'")
-                return@launch
-            }
-
-            val suggestion = WaveSuggestion(
-                amount = parsedDraft.amount,
-                type = parsedDraft.type,
-                counterparty = parsedDraft.counterparty,
-                fee = parsedDraft.fee,
-                waveBalance = parsedDraft.waveBalance,
-                rawText = parsedDraft.rawText,
-                detectedAt = detectedAt
-            )
-            val suggestionId = repository.insert(suggestion)
+            // Check-then-insert under one lock so two copies of the same notification
+            // (posted/updated within milliseconds) cannot both pass the duplicate check.
+            val suggestionId = dedupMutex.withLock {
+                val detectedAt = System.currentTimeMillis()
+                val minDetectedAt = detectedAt - DUPLICATE_WINDOW_MS
+                if (repository.existsRecentDuplicate(parsedDraft.rawText, minDetectedAt)) {
+                    Log.i(TAG, "Skipped duplicate Wave suggestion")
+                    return@withLock null
+                }
+                repository.insert(
+                    WaveSuggestion(
+                        amount = parsedDraft.amount,
+                        type = parsedDraft.type,
+                        counterparty = parsedDraft.counterparty,
+                        fee = parsedDraft.fee,
+                        waveBalance = parsedDraft.waveBalance,
+                        rawText = parsedDraft.rawText,
+                        detectedAt = detectedAt
+                    )
+                )
+            } ?: return@launch
             Log.i(TAG, "Stored Wave suggestion id=$suggestionId")
             postFinoraNotification(suggestionId, parsedDraft)
         }
     }
 
-    private fun isWavePackage(packageName: String): Boolean {
-        return packageName == WAVE_PACKAGE || packageName.startsWith(WAVE_PACKAGE_PREFIX)
-    }
+    /** Exact package names only: a "com.wave.*" prefix check would accept any app using that name. */
+    private fun isWavePackage(packageName: String): Boolean = packageName in WAVE_PACKAGES
 
     private fun compact(raw: String): String {
-        return raw.replace(Regex("""\s+"""), " ").trim().take(180)
+        // Bounded before any regex work; the parser rejects anything longer than its own limit.
+        return raw.take(WaveParser.MAX_INPUT_LENGTH + 1).replace(WHITESPACE, " ").trim()
     }
 
     private fun postFinoraNotification(suggestionId: Long, draft: WaveDraftTransaction) {
@@ -170,7 +174,10 @@ class WaveListenerService : NotificationListenerService() {
 
     companion object {
         const val WAVE_PACKAGE = "com.wave.personal"
-        private const val WAVE_PACKAGE_PREFIX = "com.wave."
+        /** Wave consumer app and Wave Business app. */
+        val WAVE_PACKAGES = setOf(WAVE_PACKAGE, "com.wave.business")
+        private val dedupMutex = Mutex()
+        private val WHITESPACE = Regex("""\s+""")
         const val CHANNEL_ID = "wave_transactions"
         const val NOTIF_TAG = "wave_suggestion"
 

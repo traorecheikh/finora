@@ -63,6 +63,8 @@ class PreferenceManager @Inject constructor(
     private val AUTO_CAT_CONFIDENCE_THRESHOLD = floatPreferencesKey("auto_cat_confidence_threshold")
     private val LAST_BACKUP_EPOCH_MS = longPreferencesKey("last_backup_epoch_ms")
     private val AUTO_SNAPSHOT_ENABLED = booleanPreferencesKey("auto_snapshot_enabled")
+    private val AI_CONSENT_ACCEPTED = booleanPreferencesKey("ai_consent_accepted")
+    private val AI_CONSENT_EPOCH_MS = longPreferencesKey("ai_consent_epoch_ms")
 
     val isOnboardingCompleted: Flow<Boolean> = context.dataStore.data.map { it[ONBOARDING_COMPLETED] ?: false }
     val lastHealthScore: Flow<Int?> = context.dataStore.data.map { it[LAST_HEALTH_SCORE] }
@@ -79,6 +81,8 @@ class PreferenceManager @Inject constructor(
     val autoSnapshotEnabled: Flow<Boolean> = context.dataStore.data.map { it[AUTO_SNAPSHOT_ENABLED] ?: true }
     val appLockEnabled: Flow<Boolean> = context.dataStore.data.map { it[APP_LOCK_ENABLED] ?: true }
     val appLockTimeoutMinutes: Flow<Int> = context.dataStore.data.map { it[APP_LOCK_TIMEOUT_MINUTES] ?: 5 }
+    /** True once the user explicitly agreed to send financial context to the AI assistant. */
+    val aiConsentAccepted: Flow<Boolean> = context.dataStore.data.map { it[AI_CONSENT_ACCEPTED] ?: false }
     val lastUnlockEpochMs: Flow<Long?> = context.dataStore.data.map { it[LAST_UNLOCK_EPOCH_MS] }
     val recurringLastFailureMessage: Flow<String?> = context.dataStore.data.map { it[RECURRING_LAST_FAILURE_MESSAGE] }
     val recurringLastFailureEpochMs: Flow<Long?> = context.dataStore.data.map { it[RECURRING_LAST_FAILURE_EPOCH_MS] }
@@ -125,6 +129,10 @@ class PreferenceManager @Inject constructor(
     suspend fun setAppLockEnabled(enabled: Boolean) = context.dataStore.edit { it[APP_LOCK_ENABLED] = enabled }
     suspend fun setAppLockTimeoutMinutes(minutes: Int) = context.dataStore.edit { it[APP_LOCK_TIMEOUT_MINUTES] = minutes.coerceIn(1, 120) }
     suspend fun setLastUnlockEpochMs(epochMs: Long) = context.dataStore.edit { it[LAST_UNLOCK_EPOCH_MS] = epochMs }
+    suspend fun setAiConsentAccepted(accepted: Boolean, epochMs: Long = System.currentTimeMillis()) = context.dataStore.edit {
+        it[AI_CONSENT_ACCEPTED] = accepted
+        if (accepted) it[AI_CONSENT_EPOCH_MS] = epochMs else it.remove(AI_CONSENT_EPOCH_MS)
+    }
     
     suspend fun setLastJsonImportSummary(imported: Int, skippedDate: Int, skippedType: Int, runMs: Long = System.currentTimeMillis()) = context.dataStore.edit {
         it[IMPORT_LAST_IMPORTED_COUNT] = imported

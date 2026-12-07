@@ -19,6 +19,12 @@ interface TransactionTemplateDao {
     @Delete
     suspend fun deleteTemplate(template: TransactionTemplate)
 
+    @Query("SELECT id FROM transaction_templates WHERE categoryId = :categoryId")
+    suspend fun getIdsByCategory(categoryId: Long): List<Long>
+
+    @Query("UPDATE transaction_templates SET categoryId = :targetCategoryId WHERE id IN (:ids)")
+    suspend fun setCategoryForIds(ids: List<Long>, targetCategoryId: Long?)
+
     @Query("UPDATE transaction_templates SET usageCount = usageCount + 1, updatedAt = :updatedAt WHERE id = :templateId")
     suspend fun bumpTemplateUsage(templateId: Long, updatedAt: Long = System.currentTimeMillis())
 }

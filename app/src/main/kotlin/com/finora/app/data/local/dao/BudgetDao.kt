@@ -15,6 +15,15 @@ interface BudgetDao {
     @Delete
     suspend fun deleteBudget(budget: Budget)
 
+    @Query("SELECT * FROM budgets WHERE categoryId = :categoryId")
+    suspend fun getByCategory(categoryId: Long): List<Budget>
+
+    @Query("UPDATE budgets SET categoryId = :targetCategoryId WHERE id IN (:ids)")
+    suspend fun setCategoryForIds(ids: List<Long>, targetCategoryId: Long)
+
+    @Query("DELETE FROM budgets WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM budgets")
     suspend fun deleteAllBudgets()
 }

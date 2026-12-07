@@ -79,6 +79,47 @@ class TransactionRepositoryImpl @Inject constructor(
         )
         dao.insertTransaction(transaction)
     }
+
+    override suspend fun insertTransactionAndGetId(transaction: Transaction): Long {
+        FinanceDebugLogger.logCalc(
+            "tx.repo.insert",
+            linkedMapOf(
+                "id" to transaction.id,
+                "type" to transaction.type,
+                "amount" to transaction.amountPositive,
+                "source" to transaction.source
+            ),
+            force = true
+        )
+        return dao.insertTransaction(transaction)
+    }
+
+    override fun observeTransactionById(id: Long): Flow<Transaction?> = dao.observeTransactionById(id)
+
+    override fun observeBalance(): Flow<Long> = dao.observeBalance()
+
+    override suspend fun getBalanceBefore(beforeEpochMs: Long): Long = dao.getBalanceBefore(beforeEpochMs)
+
+    override fun observeTransactionsBetween(fromEpochMs: Long, toEpochMsExclusive: Long): Flow<List<Transaction>> =
+        dao.observeTransactionsBetween(fromEpochMs, toEpochMsExclusive)
+
+    override fun observeTransactionsSince(fromEpochMs: Long): Flow<List<Transaction>> =
+        dao.observeTransactionsSince(fromEpochMs)
+
+    override fun observeExpensesSince(fromEpochMs: Long): Flow<List<Transaction>> =
+        dao.observeExpensesSince(fromEpochMs)
+
+    override suspend fun existsRecurringOccurrence(recurringRuleId: Long, occurredAt: Long, excludeId: Long): Boolean =
+        dao.existsRecurringOccurrence(recurringRuleId, occurredAt, excludeId)
+
+    override suspend fun countByCategory(categoryId: Long): Int = dao.countByCategory(categoryId)
+
+    override fun observeDebtPayments(debtId: Long, recurringRuleId: Long?): Flow<List<Transaction>> =
+        dao.observeDebtPayments(recurringRuleId, debtMetadataPattern(debtId))
+
+    override suspend fun deleteTransactionById(id: Long) {
+        dao.deleteById(id)
+    }
     override suspend fun insertTransactions(transactions: List<Transaction>) = dao.insertTransactions(transactions)
     override suspend fun updateTransaction(transaction: Transaction) = dao.updateTransaction(transaction)
     override suspend fun deleteTransaction(transaction: Transaction) = dao.deleteTransaction(transaction)
@@ -106,4 +147,10 @@ class TransactionRepositoryImpl @Inject constructor(
     override suspend fun getCurrentBalance(): Long = dao.getCurrentBalance()
 
     override suspend fun deleteAll() = dao.deleteAllTransactions()
+
+    companion object {
+        /** Matches the JSON-encoded metadata map produced by Converters.fromMap. */
+        fun debtMetadataPattern(debtId: Long): String =
+            "%\"${TransactionRepository.METADATA_DEBT_ID}\":\"$debtId\"%"
+    }
 }

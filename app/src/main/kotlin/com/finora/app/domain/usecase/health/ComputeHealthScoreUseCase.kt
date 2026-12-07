@@ -38,12 +38,12 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         val computedLiquidityRatio = liquidityRatio ?: computeLiquidityRatio(currentBalance, monthlyExpenses)
         val liquidityHealth = computeLiquidityHealth(computedLiquidityRatio)
 
-        val rawScore = (savingsRate * 0.32 + budgetHealth * 0.24 +
-                        runwayHealth * 0.30 + liquidityHealth * 0.14)
-                        .coerceIn(0.0, 1.0)
-        
+        val weighted = savingsRate * 0.32 + budgetHealth * 0.24 + runwayHealth * 0.30 + liquidityHealth * 0.14
+        val rawScore = if (weighted.isFinite()) weighted.coerceIn(0.0, 1.0) else 0.0
+
         val finalScore = if (currentBalance < 0) {
-            val debtDepth = (-currentBalance).toDouble() / monthlyExpenses.toDouble()
+            // Negate as Double: -Long.MIN_VALUE overflows back to a negative Long.
+            val debtDepth = -currentBalance.toDouble() / monthlyExpenses.toDouble()
             val multiplier = when {
                 debtDepth < 0.5 -> 0.70
                 debtDepth < 2.0 -> 0.50
@@ -102,7 +102,7 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         val income  = transactions.filter { it.type == TransactionType.INCOME && it.source != "initial" }.sumOf { it.amountPositive }
         val expense = transactions.filter { it.type == TransactionType.EXPENSE && it.source != "initial" }.sumOf { it.amountPositive }
         if (income <= 0L) return 0.0
-        return ((income - expense).toDouble() / income.toDouble()).coerceIn(0.0, 1.0)
+        return ((income.toDouble() - expense.toDouble()) / income.toDouble()).coerceIn(0.0, 1.0)
     }
 
     private fun computeWeightedBudgetHealth(budgetStatuses: List<BudgetStatus>): Double {
@@ -112,10 +112,13 @@ class ComputeHealthScoreUseCase @Inject constructor() {
         val maxOvershootRatio = budgetStatuses
             .filter { it.isOverBudget }
             .maxOfOrNull { it.spent.toDouble() / it.effectiveLimit.toDouble().coerceAtLeast(1.0) } ?: 1.0
+        if (!equalWeightScore.isFinite()) return 0.0
         return if (maxOvershootRatio > 1.5) equalWeightScore * 0.8 else equalWeightScore
     }
 
+    /** NaN (no data / 0 divided by 0) earns nothing; +Infinity (no spending at all) is full runway. */
     private fun computeRunwayHealth(runwayDays: Double): Double = when {
+        runwayDays.isNaN() -> 0.0
         runwayDays <= 0 -> 0.0
         runwayDays < 30 -> runwayDays / 30 * 0.2
         runwayDays < 180 -> 0.2 + (runwayDays - 30) / 150 * 0.8 // Scaling up to 6 months
@@ -128,7 +131,7 @@ class ComputeHealthScoreUseCase @Inject constructor() {
     }
 
     private fun computeLiquidityHealth(liquidityRatio: Double): Double {
-        if (liquidityRatio <= 0.0) return 0.0
+        if (liquidityRatio.isNaN() || liquidityRatio <= 0.0) return 0.0
         // 3x monthly expenses = full points for liquidity
         return (liquidityRatio / 3.0).coerceIn(0.0, 1.0)
     }

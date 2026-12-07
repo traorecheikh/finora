@@ -33,14 +33,15 @@ class ForecastViewModel @Inject constructor(
     private val predictSalaryUseCase: PredictSalaryUseCase
 ) : ViewModel() {
 
+    /** Recent history only: forecast and salary prediction look back < 1 year. */
+    private val historyStartMs: Long = System.currentTimeMillis() - 400L * 24 * 3600 * 1000
+
     val uiState: StateFlow<ForecastUiState> = combine(
-        transactionRepository.getAllTransactions(),
+        transactionRepository.observeTransactionsSince(historyStartMs),
         recurringRuleRepository.getAllRecurringRules(),
-        preferenceManager.forecastConservatism
-    ) { transactions, recurringRules, conservatism ->
-        val income = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
-        val expense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
-        val balance = income - expense
+        preferenceManager.forecastConservatism,
+        transactionRepository.observeBalance()
+    ) { transactions, recurringRules, conservatism, balance ->
         val thirtyDaysAgoMs = System.currentTimeMillis() - (30L * 24 * 3600 * 1000)
         val monthlyIncome30d = transactions
             .filter { it.type == TransactionType.INCOME && it.occurredAt >= thirtyDaysAgoMs }

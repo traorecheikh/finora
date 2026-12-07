@@ -106,6 +106,9 @@ class OfflineIntelligenceBenchmarkTest {
         val now = Instant.now()
         val saturdayEpochMs = recentSaturdayAtStartOfDayEpochMillis()
         val lateNightEpochMs = recentLateNightEpochMillis()
+        // Weekday >= 8 days ago: "now - 8 days" used to land on a weekend on Mondays/Sundays, which made the
+        // lifestyle-only scenarios also (legitimately) trigger the weekend detector depending on the run date.
+        val weekdayRecentMs = recentWeekdayNoonEpochMillis(minDaysAgo = 8)
 
         val scenarios = listOf(
             Scenario(
@@ -149,7 +152,7 @@ class OfflineIntelligenceBenchmarkTest {
             Scenario(
                 transactions = listOf(
                     tx(now.minusSeconds(10L * 24 * 3600).toEpochMilli(), 240_000L, TransactionType.INCOME, 10L, "salary"),
-                    tx(now.minusSeconds(8L * 24 * 3600).toEpochMilli(), 120_000L, TransactionType.EXPENSE, 20L, "shopping"),
+                    tx(weekdayRecentMs, 120_000L, TransactionType.EXPENSE, 20L, "shopping"),
                     tx(now.minusSeconds(45L * 24 * 3600).toEpochMilli(), 200_000L, TransactionType.INCOME, 10L, "salary"),
                     tx(now.minusSeconds(42L * 24 * 3600).toEpochMilli(), 70_000L, TransactionType.EXPENSE, 20L, "shopping")
                 ),
@@ -159,7 +162,7 @@ class OfflineIntelligenceBenchmarkTest {
             Scenario(
                 transactions = listOf(
                     tx(now.minusSeconds(10L * 24 * 3600).toEpochMilli(), 230_000L, TransactionType.INCOME, 10L, "salary"),
-                    tx(now.minusSeconds(8L * 24 * 3600).toEpochMilli(), 75_000L, TransactionType.EXPENSE, 20L, "shopping"),
+                    tx(weekdayRecentMs, 75_000L, TransactionType.EXPENSE, 20L, "shopping"),
                     tx(now.minusSeconds(45L * 24 * 3600).toEpochMilli(), 220_000L, TransactionType.INCOME, 10L, "salary"),
                     tx(now.minusSeconds(42L * 24 * 3600).toEpochMilli(), 72_000L, TransactionType.EXPENSE, 20L, "shopping")
                 ),
@@ -184,7 +187,7 @@ class OfflineIntelligenceBenchmarkTest {
                 transactions = scenario.transactions,
                 categoriesById = categories.associateBy { it.id },
                 config = scenario.config
-            ).map { it.id }.toSet()
+            ).map { canonicalId(it.id) }.toSet()
 
             monitoredIds.forEach { id ->
                 val expectedPositive = id in scenario.expected
@@ -231,7 +234,7 @@ class OfflineIntelligenceBenchmarkTest {
             transactions = txs,
             categoriesById = categories.associateBy { it.id },
             config = InsightConfig(discretionaryCategoryIds = setOf(20L))
-        ).map { it.id }.toSet()
+        ).map { canonicalId(it.id) }.toSet()
 
         val disabled = useCase.invokeSync(
             transactions = txs,
@@ -242,7 +245,7 @@ class OfflineIntelligenceBenchmarkTest {
                 lifestyleInflationEnabled = false,
                 ghostSubscriptionEnabled = false
             )
-        ).map { it.id }.toSet()
+        ).map { canonicalId(it.id) }.toSet()
 
         assertTrue("expected baseline anomalies with modules enabled", "weekend_impulse" in enabled)
         assertTrue("expected baseline lifestyle signal with modules enabled", "lifestyle_inflation" in enabled)
@@ -252,6 +255,9 @@ class OfflineIntelligenceBenchmarkTest {
         assertFalse("lifestyle inflation should be off", "lifestyle_inflation" in disabled)
         assertFalse("ghost subscription should be off", "ghost_subscription" in disabled)
     }
+
+    /** Ghost subscriptions are emitted per pattern as "ghost_sub_<merchant>_<amount>". */
+    private fun canonicalId(id: String): String = if (id.startsWith("ghost_sub_")) "ghost_subscription" else id
 
     private fun fakeLearningRepository(
         values: Map<String, List<MerchantCategoryLearning>>
@@ -340,6 +346,13 @@ class OfflineIntelligenceBenchmarkTest {
         val daysSinceSaturday = (today.dayOfWeek.value - DayOfWeek.SATURDAY.value + 7) % 7
         val saturday = today.minusDays(daysSinceSaturday.toLong())
         return saturday.atStartOfDay(zoneId).toInstant().toEpochMilli()
+    }
+
+    private fun recentWeekdayNoonEpochMillis(minDaysAgo: Long): Long {
+        val zoneId = ZoneId.systemDefault()
+        var date = LocalDate.now(zoneId).minusDays(minDaysAgo)
+        while (date.dayOfWeek == DayOfWeek.SATURDAY || date.dayOfWeek == DayOfWeek.SUNDAY) date = date.minusDays(1)
+        return date.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli()
     }
 
     private fun recentLateNightEpochMillis(): Long {

@@ -9,6 +9,9 @@ interface GoalDao {
     @Query("SELECT * FROM goals ORDER BY priority ASC, id ASC")
     fun getAllGoals(): Flow<List<Goal>>
 
+    @Query("SELECT * FROM goals WHERE id = :id LIMIT 1")
+    suspend fun getGoalById(id: Long): Goal?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGoal(goal: Goal)
 

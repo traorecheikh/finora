@@ -18,39 +18,57 @@ class SanitizeMerchantUseCase @Inject constructor() {
     operator fun invoke(rawMerchant: String?): MerchantNormalization {
         if (rawMerchant.isNullOrBlank()) return MerchantNormalization(null, null)
 
-        // 1. SPECIFIC WAVE PATTERN: "Mamadou Diallo (771234567)" -> "Mamadou Diallo"
-        val wavePattern = Regex("""(.+?)\s*\((\d+)\)""")
-        val waveMatch = wavePattern.find(rawMerchant)
-        val workingName = waveMatch?.groupValues?.get(1) ?: rawMerchant
+        // Merchant names are short; bounding the input keeps every step below linear and cheap.
+        val bounded = rawMerchant.take(MAX_INPUT_LENGTH)
+
+        // 1. Wave pattern: "Mamadou Diallo (771234567)" -> "Mamadou Diallo" (phone groups removed).
+        val workingName = PHONE_GROUP.replace(bounded, " ")
+            // "Canal+" is "Canal Plus": keep the brand distinguishable instead of dropping the '+'.
+            .replace(LETTER_PLUS, " plus ")
 
         val ascii = Normalizer.normalize(workingName, Normalizer.Form.NFD)
-            .replace("\\p{M}+".toRegex(), "")
+            .replace(MARKS, "")
 
         val cleaned = ascii
             .lowercase(Locale.ROOT)
-            .replace("[*#_]+".toRegex(), " ")
-            .replace("[^a-z0-9\\s-]".toRegex(), " ")
-            // Remove standalone numbers (but keep if part of name like 'Cafe 42')
-            .replace("\\b\\d{4,}\\b".toRegex(), " ") 
-            .replace("\\s+".toRegex(), " ")
+            .replace(SYMBOLS, " ")
+            // Unicode letters/digits are kept so Arabic or CJK names are not erased.
+            .replace(NON_WORD, " ")
+            // Remove standalone long numbers (but keep short ones, as in 'Cafe 42')
+            .replace(LONG_NUMBER, " ")
+            .replace(SPACES, " ")
             .trim()
 
         if (cleaned.isBlank()) return MerchantNormalization(null, null)
 
-        val filtered = cleaned
-            .split(" ")
-            .filter { token -> token.isNotBlank() && (token.length > 2 || token == "au") && token !in removableTokens }
-            .joinToString(" ")
-            .trim()
+        val tokens = cleaned.split(" ").filter { it.isNotBlank() && it !in removableTokens }
+        // Short noise tokens are dropped, unless they are the whole name ("BP", "MK", "LG").
+        val meaningful = tokens.filter { token -> token.length > 2 || token == "au" || !token.all { it in 'a'..'z' || it in '0'..'9' } }
+        val filtered = meaningful.ifEmpty { tokens }.joinToString(" ").trim()
 
         if (filtered.isBlank()) return MerchantNormalization(null, null)
 
         val display = filtered
             .split(" ")
             .joinToString(" ") { token ->
-                token.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+                if (token.length <= 2 && token != "au" && token.all { it in 'a'..'z' }) {
+                    token.uppercase(Locale.ROOT)
+                } else {
+                    token.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+                }
             }
 
         return MerchantNormalization(displayName = display, normalizedKey = filtered)
+    }
+
+    private companion object {
+        const val MAX_INPUT_LENGTH = 200
+        val PHONE_GROUP = Regex("""\(\s*\+?\d[\d\s]{0,24}\)""")
+        val LETTER_PLUS = Regex("""(?<=\p{L})\+""")
+        val MARKS = Regex("""\p{M}+""")
+        val SYMBOLS = Regex("""[*#_]+""")
+        val NON_WORD = Regex("""[^\p{L}\p{N}\s-]""")
+        val LONG_NUMBER = Regex("""\b\d{4,}\b""")
+        val SPACES = Regex("""\s+""")
     }
 }

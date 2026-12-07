@@ -14,6 +14,7 @@ import androidx.work.WorkManager
 import androidx.work.BackoffPolicy
 import com.finora.app.data.worker.AnalyticsRefreshWorker
 import com.finora.app.data.worker.BehavioralReminderWorker
+import com.finora.app.data.worker.DatabaseMaintenanceWorker
 import com.finora.app.data.worker.RecurringDiscoveryWorker
 import com.finora.app.data.worker.RecurringRulesWorker
 import com.finora.app.data.worker.SpendingVelocityWorker
@@ -37,6 +38,25 @@ class FinoraApp : Application(), Configuration.Provider {
         scheduleAnalyticsRefresh()
         scheduleBehavioralReminders()
         scheduleSpendingVelocity()
+        scheduleDatabaseMaintenance()
+    }
+
+    /** Weekly VACUUM/ANALYZE, only while charging and idle so it never competes with the user. */
+    private fun scheduleDatabaseMaintenance() {
+        val request = PeriodicWorkRequestBuilder<DatabaseMaintenanceWorker>(7, TimeUnit.DAYS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiresCharging(true)
+                    .setRequiresDeviceIdle(true)
+                    .setRequiresStorageNotLow(true)
+                    .build()
+            )
+            .build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            DatabaseMaintenanceWorker.WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
     }
 
     private fun createWaveNotificationChannel() {

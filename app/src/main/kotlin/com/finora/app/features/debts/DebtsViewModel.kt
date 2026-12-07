@@ -6,7 +6,6 @@ import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.DebtDirection
 import com.finora.app.domain.model.RecurringRule
-import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.DebtRepository
@@ -17,7 +16,13 @@ import com.finora.app.domain.usecase.debt.DebtMetrics
 import com.finora.app.domain.usecase.debt.ReimbursementPlan
 import com.finora.app.domain.usecase.debt.SuggestDebtReimbursementUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -34,7 +39,8 @@ class DebtsViewModel @Inject constructor(
     private val suggestReimbursement: SuggestDebtReimbursementUseCase,
     private val computeDebtMetrics: ComputeDebtMetricsUseCase,
     private val categoryRepository: CategoryRepository,
-    private val transactionRepository: TransactionRepository
+    private val transactionRepository: TransactionRepository,
+    private val paymentSupport: DebtPaymentSupport
 ) : ViewModel() {
 
     val debts: StateFlow<List<Debt>> = debtRepository.getAllDebts()
@@ -54,13 +60,27 @@ class DebtsViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    val monthlySurplus: StateFlow<Long> = transactionRepository.getAllTransactions().map { transactions ->
-        val zoneId = ZoneId.systemDefault()
-        val monthStartMs = LocalDate.now(zoneId).withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val income = transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
-        val expense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
+    private val monthStartMs: Long = LocalDate.now(ZoneId.systemDefault()).withDayOfMonth(1)
+        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    val monthlySurplus: StateFlow<Long> = transactionRepository.observeTransactionsSince(monthStartMs).map { transactions ->
+        val income = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
+        val expense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
         income - expense
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
+
+    private val _busyDebtIds = MutableStateFlow<Set<Long>>(emptySet())
+    /** Debts with a payment being booked; disable their pay buttons. */
+    val busyDebtIds: StateFlow<Set<Long>> = _busyDebtIds.asStateFlow()
+
+    private val _isSaving = MutableStateFlow(false)
+    /** True while addDebt runs; disable the save button. */
+    val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    private val _events = MutableSharedFlow<DebtPaymentEvent>(extraBufferCapacity = 4)
+    val events: SharedFlow<DebtPaymentEvent> = _events.asSharedFlow()
+
+    fun checkPayment(debt: Debt, amount: Long): DebtPaymentCheck = paymentSupport.check(debt, amount)
 
     fun getSuggestedPlans(amount: Long, deadlineDate: Long?, dailySafeSpend: Long, startDate: LocalDate? = null): List<ReimbursementPlan> =
         suggestReimbursement(amount, deadlineDate, dailySafeSpend, startDate)
@@ -76,7 +96,9 @@ class DebtsViewModel @Inject constructor(
         startDate: LocalDate?,
         categoryId: Long?
     ) {
+        if (!_isSaving.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
+          try {
             val zoneId = ZoneId.systemDefault()
             val now = System.currentTimeMillis()
 
@@ -113,12 +135,26 @@ class DebtsViewModel @Inject constructor(
                 )
             )
 
-            if (ruleId != null) {
-                val existingRule = allRules.value.firstOrNull { it.id == ruleId }
-                existingRule?.let {
-                    recurringRuleRepository.insertRecurringRule(it.copy(debtId = debtId))
-                }
+            if (ruleId != null && selectedPlan != null) {
+                // Link the rule to its debt (the rule list flow may not contain it yet).
+                val resolvedStart = startDate ?: LocalDate.now(zoneId)
+                recurringRuleRepository.insertRecurringRule(
+                    RecurringRule(
+                        id = ruleId,
+                        label = "Remboursement: $label",
+                        type = TransactionType.EXPENSE,
+                        amountPositive = selectedPlan.amountPerPeriod,
+                        cadence = selectedPlan.cadence,
+                        nextDate = resolvedStart.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+                        categoryId = categoryId,
+                        isActive = true,
+                        debtId = debtId
+                    )
+                )
             }
+          } finally {
+            _isSaving.value = false
+          }
         }
     }
 
@@ -132,38 +168,27 @@ class DebtsViewModel @Inject constructor(
         }
     }
 
+    /** Deletes the debt and its rule; booked payments stay in the history, unlinked. */
     fun deleteDebt(debt: Debt) {
         viewModelScope.launch {
-            debt.recurringRuleId?.let { ruleId ->
-                val rule = allRules.value.firstOrNull { it.id == ruleId }
-                rule?.let { recurringRuleRepository.deleteRecurringRule(it) }
-            }
-            debtRepository.deleteDebt(debt)
+            debtRepository.deleteDebtKeepingPayments(debt.id)
         }
     }
 
+    /** One payment at a time per debt; capped at the remaining amount; income when they owe me. */
     fun recordManualPayment(debt: Debt, amount: Long) {
+        var acquired = false
+        _busyDebtIds.update { current ->
+            acquired = debt.id !in current
+            if (acquired) current + debt.id else current
+        }
+        if (!acquired) return
         viewModelScope.launch {
-            val newRemaining = (debt.remainingAmount - amount).coerceAtLeast(0L)
-            val isCompleted = newRemaining == 0L
-            debtRepository.updateProgress(debt.id, newRemaining, isCompleted)
-            if (isCompleted) {
-                debt.recurringRuleId?.let { rId ->
-                    val rule = allRules.value.firstOrNull { it.id == rId }
-                    rule?.let { recurringRuleRepository.insertRecurringRule(it.copy(isActive = false)) }
-                }
+            try {
+                _events.emit(paymentSupport.record(debt, amount))
+            } finally {
+                _busyDebtIds.update { it - debt.id }
             }
-            transactionRepository.insertTransaction(
-                Transaction(
-                    occurredAt = System.currentTimeMillis(),
-                    amountPositive = amount,
-                    type = TransactionType.EXPENSE,
-                    categoryId = debt.categoryId ?: 0L,
-                    merchant = debt.label,
-                    note = "Remboursement: ${debt.label}",
-                    source = "manual"
-                )
-            )
         }
     }
 }

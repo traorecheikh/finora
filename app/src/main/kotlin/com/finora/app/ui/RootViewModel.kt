@@ -1,8 +1,9 @@
 package com.finora.app.ui
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import android.util.Log
+import com.finora.app.core.security.DeviceSecurity
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.usecase.recurring.ProcessRecurringRulesUseCase
 import com.finora.app.ui.navigation.Screen
@@ -12,15 +13,28 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
+
+/**
+ * Single source of truth for the app lock.
+ * - [Unknown]: preferences not read yet. The UI must not compose financial content.
+ * - [Locked]: the user must authenticate. The UI must not compose financial content.
+ * - [Unlocked]: content may be shown.
+ */
+enum class AppLockState { Unknown, Locked, Unlocked }
 
 @HiltViewModel
 class RootViewModel @Inject constructor(
     private val preferenceManager: PreferenceManager,
     private val processRecurringRulesUseCase: ProcessRecurringRulesUseCase,
-    private val createSnapshotUseCase: com.finora.app.domain.usecase.backup.CreateSnapshotUseCase
+    private val createSnapshotUseCase: com.finora.app.domain.usecase.backup.CreateSnapshotUseCase,
+    private val deviceSecurity: DeviceSecurity,
+    private val waveSuggestionRepository: com.finora.app.domain.repository.WaveSuggestionRepository
 ) : ViewModel() {
 
     val isOnboardingCompleted: StateFlow<Boolean?> = preferenceManager.isOnboardingCompleted
@@ -33,14 +47,24 @@ class RootViewModel @Inject constructor(
     val isDarkMode: StateFlow<Boolean> = preferenceManager.isDarkMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    val appLockEnabled: StateFlow<Boolean> = preferenceManager.appLockEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    /**
+     * Whether the window must be FLAG_SECURE (hidden in Recents / screenshots).
+     * Eagerly collected so it always reflects the stored preference.
+     */
+    val secureWindow: StateFlow<Boolean> = preferenceManager.appLockEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
-    val appLockTimeoutMinutes: StateFlow<Int> = preferenceManager.appLockTimeoutMinutes
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 5)
+    private val _lockState = MutableStateFlow(AppLockState.Unknown)
+    val lockState: StateFlow<AppLockState> = _lockState.asStateFlow()
 
-    private val _requiresAppUnlock = MutableStateFlow(false)
-    val requiresAppUnlock: StateFlow<Boolean> = _requiresAppUnlock.asStateFlow()
+    /** Kept for RootScreen compatibility: true only when the user must authenticate. */
+    val requiresAppUnlock: StateFlow<Boolean> = _lockState
+        .map { it == AppLockState.Locked }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** True when the lock is enabled but the device has no PIN/pattern/password: the app lets the user in. */
+    private val _lockUnavailableOnDevice = MutableStateFlow(false)
+    val lockUnavailableOnDevice: StateFlow<Boolean> = _lockUnavailableOnDevice.asStateFlow()
 
     private val _isBottomBarVisible = MutableStateFlow(true)
     val isBottomBarVisible: StateFlow<Boolean> = _isBottomBarVisible.asStateFlow()
@@ -51,6 +75,7 @@ class RootViewModel @Inject constructor(
     private val _deeplinkTarget = MutableStateFlow<Screen?>(null)
     val deeplinkTarget: StateFlow<Screen?> = _deeplinkTarget.asStateFlow()
 
+    private val lockMutex = Mutex()
     private var backgroundTimestamp: Long? = null
 
     init {
@@ -58,6 +83,8 @@ class RootViewModel @Inject constructor(
             try {
                 processRecurringRulesUseCase.invoke()
                 preferenceManager.clearRecurringLastFailure()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("RootViewModel", "Recurring processing failed", e)
                 val message = e.message?.take(200)?.ifBlank { null }
@@ -66,74 +93,106 @@ class RootViewModel @Inject constructor(
                 preferenceManager.setRecurringLastFailure(message)
             }
         }
-        
+
         viewModelScope.launch {
             isOnboardingCompleted.collect { completed ->
                 if (completed == true) {
-                    refreshLockState()
                     tryAutoSnapshot()
                 }
+                evaluateLock(cameFromBackgroundMs = null)
             }
         }
-        
-        refreshLockState()
     }
 
     private fun tryAutoSnapshot() {
         viewModelScope.launch {
             val enabled = preferenceManager.autoSnapshotEnabled.first()
             if (!enabled) return@launch
-            
+
             val lastBackup = preferenceManager.lastBackupEpochMs.first()
             val twentyFourHoursMs = 24 * 60 * 60 * 1000L
-            
+
             if (lastBackup == null || (System.currentTimeMillis() - lastBackup) > twentyFourHoursMs) {
-                createSnapshotUseCase()
+                createSnapshotUseCase().onFailure { Log.w("RootViewModel", "Auto snapshot failed", it) }
             }
         }
     }
 
     fun appEnteredBackground() {
-        backgroundTimestamp = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        backgroundTimestamp = now
+        viewModelScope.launch {
+            // Remember when the user was last seen with the app unlocked, so the timeout
+            // also applies across process death.
+            if (_lockState.value == AppLockState.Unlocked) {
+                preferenceManager.setLastUnlockEpochMs(now)
+            }
+        }
     }
 
     fun appEnteredForeground() {
         val bgTime = backgroundTimestamp
-        if (bgTime != null) {
-            val backgroundDurationMs = System.currentTimeMillis() - bgTime
-            val timeoutMs = appLockTimeoutMinutes.value * 60_000L
-            if (backgroundDurationMs >= timeoutMs) {
-                _requiresAppUnlock.value = true
-            }
-        }
         backgroundTimestamp = null
-        refreshLockState()
+        viewModelScope.launch { evaluateLock(cameFromBackgroundMs = bgTime) }
     }
 
+    /** Re-reads the lock preferences (e.g. after the user changed them in settings). */
     fun refreshLockState() {
-        viewModelScope.launch {
-            if (!appLockEnabled.value) {
-                _requiresAppUnlock.value = false
-                return@launch
+        viewModelScope.launch { evaluateLock(cameFromBackgroundMs = null) }
+    }
+
+    private suspend fun evaluateLock(cameFromBackgroundMs: Long?) = lockMutex.withLock {
+        val onboardingDone = preferenceManager.isOnboardingCompleted.first()
+        val enabled = preferenceManager.appLockEnabled.first()
+        if (!onboardingDone || !enabled) {
+            _lockUnavailableOnDevice.value = false
+            _lockState.value = AppLockState.Unlocked
+            if (!onboardingDone) {
+                // Do not lock the user out right after finishing onboarding.
+                preferenceManager.setLastUnlockEpochMs(System.currentTimeMillis())
             }
-            val lastUnlock = preferenceManager.lastUnlockEpochMs.first()
-            val timeoutMs = appLockTimeoutMinutes.value * 60_000L
-            // If we've been gone too long or never unlocked
-            if (lastUnlock == null || (System.currentTimeMillis() - lastUnlock) >= timeoutMs) {
-                _requiresAppUnlock.value = true
-            }
+            return@withLock
         }
+        if (!deviceSecurity.isDeviceSecure()) {
+            // No PIN/pattern/password: biometric/credential auth is impossible.
+            // Never lock the user out of their own data; surface it so settings can explain.
+            _lockUnavailableOnDevice.value = true
+            _lockState.value = AppLockState.Unlocked
+            return@withLock
+        }
+        _lockUnavailableOnDevice.value = false
+        if (_lockState.value == AppLockState.Locked) return@withLock
+
+        val timeoutMs = preferenceManager.appLockTimeoutMinutes.first() * 60_000L
+        val now = System.currentTimeMillis()
+        val lastSeen = cameFromBackgroundMs ?: preferenceManager.lastUnlockEpochMs.first()
+        val expired = when {
+            // Returning from background within this process: compare against the time we left.
+            cameFromBackgroundMs != null -> now - cameFromBackgroundMs >= timeoutMs
+            // Session already unlocked in this process: stay unlocked.
+            _lockState.value == AppLockState.Unlocked -> false
+            // Cold start: never unlocked, or last seen too long ago.
+            else -> lastSeen == null || now - lastSeen >= timeoutMs
+        }
+        _lockState.value = if (expired) AppLockState.Locked else AppLockState.Unlocked
     }
 
     fun markAppUnlocked() {
         viewModelScope.launch {
             preferenceManager.setLastUnlockEpochMs(System.currentTimeMillis())
-            _requiresAppUnlock.value = false
+            lockMutex.withLock { _lockState.value = AppLockState.Unlocked }
         }
     }
 
+    /** Accepts the request only for an existing, still pending Wave suggestion (intent extras are untrusted). */
     fun onWaveEditTriggered(id: Long) {
-        _waveEditRequestId.value = id
+        if (id <= 0L) return
+        viewModelScope.launch {
+            val suggestion = runCatching { waveSuggestionRepository.getById(id) }.getOrNull()
+            if (suggestion != null && suggestion.status == "pending") {
+                _waveEditRequestId.value = id
+            }
+        }
     }
 
     fun clearWaveEditRequest() {

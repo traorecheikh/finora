@@ -82,8 +82,6 @@ junit                               = { group = "junit",                   name 
 androidx-junit                      = { group = "androidx.test.ext",       name = "junit",                          version.ref = "junitAndroid" }
 androidx-espresso-core              = { group = "androidx.test.espresso",  name = "espresso-core",                  version.ref = "espresso" }
 androidx-biometric                  = { group = "androidx.biometric",       name = "biometric",                      version.ref = "biometric" }
-# AI
-google-generativeai                 = { group = "com.google.ai.client.generativeai", name = "generativeai", version = "0.9.0" }
 
 [plugins]
 android-application     = { id = "com.android.application",                     version.ref = "agp" }

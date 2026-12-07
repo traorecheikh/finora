@@ -28,6 +28,12 @@ interface DebtDao {
     @Query("UPDATE debts SET remainingAmount = :remaining, isCompleted = :completed WHERE id = :id")
     suspend fun updateProgress(id: Long, remaining: Long, completed: Boolean)
 
+    @Query("SELECT id FROM debts WHERE categoryId = :categoryId")
+    suspend fun getIdsByCategory(categoryId: Long): List<Long>
+
+    @Query("UPDATE debts SET categoryId = :targetCategoryId WHERE id IN (:ids)")
+    suspend fun setCategoryForIds(ids: List<Long>, targetCategoryId: Long?)
+
     @Query("DELETE FROM debts")
     suspend fun deleteAll()
 }

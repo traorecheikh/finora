@@ -1,6 +1,7 @@
 package com.finora.app.core.debug
 
 import android.util.Log
+import com.finora.app.BuildConfig
 import com.finora.app.domain.model.ForecastPoint
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
@@ -13,7 +14,13 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Debug-only tracing of financial computations. Every log entry point is a no-op unless
+ * [BuildConfig.DEBUG]: release builds must never write balances, merchants or amounts to logcat.
+ * (Release builds additionally strip android.util.Log calls through R8, see proguard-rules.pro.)
+ */
 object FinanceDebugLogger {
+    private val enabled: Boolean = BuildConfig.DEBUG
     private const val TAG_HOME = "FinoraHomeDebug"
     private const val TAG_ASSISTANT = "FinoraAssistantDebug"
     private const val TAG_RAW = "FinoraFinanceDebug"
@@ -49,6 +56,7 @@ object FinanceDebugLogger {
         healthScoreValue: Int,
         pendingWaveCount: Int
     ) {
+        if (!enabled) return
         val activeRecurringRules = recurringRules.filter { it.isActive }
         val recurringSignedPerCycle = activeRecurringRules.sumOf {
             if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive
@@ -123,6 +131,7 @@ object FinanceDebugLogger {
         incomeVolatility90d: Double,
         insightCount: Int
     ) {
+        if (!enabled) return
         val activeRecurringRules = recurringRules.filter { it.isActive }
         val recurringSignedPerCycle = activeRecurringRules.sumOf {
             if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive
@@ -258,6 +267,7 @@ object FinanceDebugLogger {
         values: Map<String, Any?>,
         force: Boolean = false
     ) {
+        if (!enabled) return
         val signature = values.entries.joinToString("|") { "${it.key}=${it.value}" }
         if (!force && lastScopeSignatures[scope] == signature) return
         lastScopeSignatures[scope] = signature
@@ -272,6 +282,7 @@ object FinanceDebugLogger {
         isNegative: Boolean,
         divergencePercent: Double
     ) {
+        if (!enabled) return
         if (points.isEmpty()) {
             logCalc("$scope.points", mapOf("count" to 0))
             return

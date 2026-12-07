@@ -9,6 +9,9 @@ import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.promotionEvents
+import com.finora.app.domain.model.anchorDay
+import com.finora.app.domain.model.firstOnOrAfter
+import com.finora.app.domain.model.nextLocalDate
 import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
 import com.finora.app.domain.usecase.forecast.SalaryPrediction
 import java.time.DayOfWeek
@@ -30,28 +33,26 @@ class ComputeForecastUseCase @Inject constructor() {
         predictedSalary: SalaryPrediction? = null
     ): ForecastResult {
         val effectiveHorizon = horizonDays.coerceAtLeast(1)
+        // NaN/negative/absurd user settings fall back to neutral instead of crashing or inverting.
+        val conservatism = if (conservatism.isFinite()) conservatism.coerceIn(0f, 5f) else 1.0f
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
         val endHorizon = today.plusDays(effectiveHorizon.toLong())
 
         val recurringNetByDate = mutableMapOf<LocalDate, Long>()
         recurringRules.filter { it.isActive }.forEach { rule ->
-            var nextDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+            // Stale or corrupt nextDate (even epoch 0) is jumped to today in O(1), never dropped.
+            val anchor = rule.anchorDay(zoneId)
+            val start = rule.nextLocalDate(zoneId) ?: return@forEach
+            var nextDate = rule.cadence.firstOnOrAfter(start, today, anchor)
             val echeanceDate = rule.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
             var guard = 0
-            
-            while (nextDate.isBefore(today) && guard < 1000) {
-                nextDate = rule.cadence.advance(nextDate)
-                guard++
-            }
-            
-            while (!nextDate.isAfter(endHorizon)) {
+            while (!nextDate.isAfter(endHorizon) && guard < 5000) {
                 if (echeanceDate != null && nextDate.isAfter(echeanceDate)) break
                 val signed = if (rule.type == TransactionType.INCOME) rule.amountPositive else -rule.amountPositive
                 recurringNetByDate[nextDate] = (recurringNetByDate[nextDate] ?: 0L) + signed
-                nextDate = rule.cadence.advance(nextDate)
+                nextDate = rule.cadence.advance(nextDate, anchor)
                 guard++
-                if (guard >= 2000) break
             }
         }
 
@@ -82,11 +83,12 @@ class ComputeForecastUseCase @Inject constructor() {
         )
         val historicalExpenseByDate = expenseProfile.dailyAdjustedTotals
 
+        val historyStartMs = historyStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val todayStartMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val observedDays = recentTransactions
             .asSequence()
-            .filter { it.source != "initial" }
+            .filter { it.occurredAt >= historyStartMs && it.occurredAt < todayStartMs && it.source != "initial" }
             .map { Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).toLocalDate() }
-            .filter { date -> !date.isBefore(historyStart) && date.isBefore(today) }
             .toSet()
             .size
 
@@ -178,7 +180,7 @@ class ComputeForecastUseCase @Inject constructor() {
 
             val point = ForecastPoint(
                 date = currentDate,
-                projectedBalance = runningBalance.roundToLong(),
+                projectedBalance = if (runningBalance.isFinite()) runningBalance.roundToLong() else 0L,
                 confidence = pointConfidence,
                 bufferApplied = i > 0
             )
@@ -191,8 +193,11 @@ class ComputeForecastUseCase @Inject constructor() {
             val problemDate = lowestPoint.date
             val relevantRules = recurringRules.filter { it.isActive && it.type == TransactionType.EXPENSE }
             relevantRules.forEach { rule ->
-                var occurrenceDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
-                while (!occurrenceDate.isAfter(problemDate)) {
+                val anchor = rule.anchorDay(zoneId)
+                val start = rule.nextLocalDate(zoneId) ?: return@forEach
+                var occurrenceDate = rule.cadence.firstOnOrAfter(start, today, anchor)
+                var guard = 0
+                while (!occurrenceDate.isAfter(problemDate) && guard++ < 400) {
                     if (rule.amountPositive > abs(lowestPoint.projectedBalance) * 0.3) {
                         suggestions.add(
                             com.finora.app.domain.model.ActionableSuggestion(
@@ -204,7 +209,7 @@ class ComputeForecastUseCase @Inject constructor() {
                             )
                         )
                     }
-                    occurrenceDate = rule.cadence.advance(occurrenceDate)
+                    occurrenceDate = rule.cadence.advance(occurrenceDate, anchor)
                 }
             }
         }
@@ -329,8 +334,8 @@ fun computeHypothetical5yProjection(
     val recurringNetByDate = mutableMapOf<LocalDate, Double>()
 
     recurringRules.filter { it.isActive && it.type == TransactionType.INCOME }.forEach { rule ->
-        var occurrence = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
-        while (occurrence.isBefore(today)) occurrence = rule.cadence.advance(occurrence)
+        val anchor = rule.anchorDay(zoneId)
+        var occurrence = rule.cadence.firstOnOrAfter(rule.nextLocalDate(zoneId) ?: return@forEach, today, anchor)
 
         var amount = rule.amountPositive.toDouble()
         val events = rule.promotionEvents().sortedBy { it.effectiveDateEpochMs }
@@ -350,18 +355,18 @@ fun computeHypothetical5yProjection(
                 growthYearCursor++
             }
             recurringNetByDate[occurrence] = (recurringNetByDate[occurrence] ?: 0.0) + amount
-            occurrence = rule.cadence.advance(occurrence)
+            occurrence = rule.cadence.advance(occurrence, anchor)
             guard++
         }
     }
 
     recurringRules.filter { it.isActive && it.type == TransactionType.EXPENSE }.forEach { rule ->
-        var occurrence = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
-        while (occurrence.isBefore(today)) occurrence = rule.cadence.advance(occurrence)
+        val anchor = rule.anchorDay(zoneId)
+        var occurrence = rule.cadence.firstOnOrAfter(rule.nextLocalDate(zoneId) ?: return@forEach, today, anchor)
         var guard = 0
         while (!occurrence.isAfter(endHorizon) && guard < 4000) {
             recurringNetByDate[occurrence] = (recurringNetByDate[occurrence] ?: 0.0) - rule.amountPositive.toDouble()
-            occurrence = rule.cadence.advance(occurrence)
+            occurrence = rule.cadence.advance(occurrence, anchor)
             guard++
         }
     }
@@ -372,7 +377,7 @@ fun computeHypothetical5yProjection(
         running += recurringNetByDate[cursor] ?: 0.0
         cursor = cursor.plusDays(1)
     }
-    return running.roundToLong()
+    return if (running.isFinite()) running.roundToLong() else 0L
 }
 
 private fun baselineForDate(

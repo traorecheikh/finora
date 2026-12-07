@@ -104,7 +104,13 @@ data class AssistantUiState(
     val pathways: List<Pathway> = emptyList(),
     val chatHistory: List<Message> = emptyList(),
     val isProcessing: Boolean = false,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    /** False when this APK has no usable Gemini key (missing or signature mismatch). */
+    val isAssistantAvailable: Boolean = true,
+    /** True once the user agreed to send financial context to the AI. Nothing is sent before. */
+    val aiConsentGiven: Boolean = false,
+    /** UI should show the consent dialog (acceptAiConsent / declineAiConsent). */
+    val showAiConsentDialog: Boolean = false
 )
 
 @HiltViewModel
@@ -129,6 +135,11 @@ class AssistantViewModel @Inject constructor(
     private val _selectedMode = MutableStateFlow(AssistantMode.ANALYSE)
     private val _chatHistory = MutableStateFlow<List<Message>>(emptyList())
     private val _isProcessing = MutableStateFlow(false)
+    private val _showAiConsentDialog = MutableStateFlow(false)
+    private var pendingMessageAfterConsent: String? = null
+    private val aiConsent: StateFlow<Boolean> = preferenceManager.aiConsentAccepted
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val assistantAvailable: Boolean by lazy { geminiService.isAvailable() }
     private val _event = MutableSharedFlow<AssistantEvent>()
     val event = _event.asSharedFlow()
 
@@ -264,12 +275,9 @@ class AssistantViewModel @Inject constructor(
         var currentW = worth
         for (i in 29 downTo 0) { trendPoints[i] = currentW; currentW -= dailyNet[i] }
 
-        var remainingWorth = worth
-        val goalCompletionMap = goals.sortedBy { it.targetAmount }.associate { g ->
-            val isCompleted = remainingWorth >= g.targetAmount
-            if (isCompleted) remainingWorth -= g.targetAmount
-            g.id to Pair(isCompleted, if (isCompleted) g.targetAmount else remainingWorth.coerceAtLeast(0L))
-        }
+        // Same allocation rule as Goals/Home (no money counted twice).
+        val goalCompletionMap = com.finora.app.features.goals.GoalAllocation.allocate(goals, worth)
+            .mapValues { (_, p) -> Pair(p.isCompleted, p.allocated) }
         val nonCompletedGoals = goals.mapNotNull { g ->
             val (isCompleted, allocatedAmount) = goalCompletionMap[g.id] ?: Pair(false, 0L)
             if (isCompleted) null else g.copy(currentAmount = allocatedAmount, isCompleted = false)
@@ -444,14 +452,40 @@ class AssistantViewModel @Inject constructor(
         calculatedData,
         _selectedMode,
         _chatHistory,
-        _isProcessing
-    ) { data, mode, chat, proc ->
+        _isProcessing,
+        combine(aiConsent, _showAiConsentDialog) { consent, dialog -> consent to dialog }
+    ) { data, mode, chat, proc, (consent, dialog) ->
         data.copy(
             selectedMode = mode,
             chatHistory = chat,
-            isProcessing = proc
+            isProcessing = proc,
+            isAssistantAvailable = assistantAvailable,
+            aiConsentGiven = consent,
+            showAiConsentDialog = dialog
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AssistantUiState(isLoading = true))
+
+    /** User accepted sending financial context to the AI; sends the message that was waiting, if any. */
+    fun acceptAiConsent() {
+        viewModelScope.launch {
+            preferenceManager.setAiConsentAccepted(true)
+            _showAiConsentDialog.value = false
+            pendingMessageAfterConsent?.let { pending ->
+                pendingMessageAfterConsent = null
+                onSendMessage(pending)
+            }
+        }
+    }
+
+    fun declineAiConsent() {
+        pendingMessageAfterConsent = null
+        _showAiConsentDialog.value = false
+    }
+
+    /** Lets the user withdraw consent later (e.g. from settings). */
+    fun revokeAiConsent() {
+        viewModelScope.launch { preferenceManager.setAiConsentAccepted(false) }
+    }
 
     fun onModeSelected(m: AssistantMode) { _selectedMode.value = m }
     fun onAnchorClicked(a: InsightAnchor) {
@@ -460,7 +494,17 @@ class AssistantViewModel @Inject constructor(
     }
     fun onSendMessage(t: String) {
         if (t.isBlank()) return
+        if (!assistantAvailable) {
+            _chatHistory.update { it + Message(t, true) + Message(com.finora.app.core.ai.AssistantMessages.UNAVAILABLE, false) }
+            return
+        }
         viewModelScope.launch {
+            // Consent gate: no financial data leaves the device before explicit agreement.
+            if (!preferenceManager.aiConsentAccepted.first()) {
+                pendingMessageAfterConsent = t
+                _showAiConsentDialog.value = true
+                return@launch
+            }
             _chatHistory.update { it + Message(t, true) }
             _isProcessing.value = true
             val assistantMessageId = System.currentTimeMillis() + 1
@@ -469,9 +513,18 @@ class AssistantViewModel @Inject constructor(
                 geminiService.generateStreamingResponse(t, buildFinancialContext(uiState.value)).collect { chunk ->
                     _chatHistory.update { h -> h.map { if (it.timestamp == assistantMessageId) it.copy(text = it.text + chunk) else it } }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
+                val message = (e as? com.finora.app.core.ai.AssistantException)?.userMessage
+                    ?: com.finora.app.core.ai.AssistantMessages.GENERIC
                 _chatHistory.update { h ->
-                    h.map { if (it.timestamp == assistantMessageId) it.copy(text = "Désolé, une erreur s'est produite. Réessaie dans un moment.") else it }
+                    h.map {
+                        if (it.timestamp == assistantMessageId) {
+                            // Keep any partial answer, then append the short French error.
+                            it.copy(text = if (it.text.isBlank()) message else it.text + "\n\n" + message)
+                        } else it
+                    }
                 }
             } finally {
                 _isProcessing.value = false

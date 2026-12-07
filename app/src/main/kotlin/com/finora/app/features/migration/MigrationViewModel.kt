@@ -11,11 +11,14 @@ import com.finora.app.core.util.MoneyAmountSerializer
 import com.finora.app.data.local.FinoraDatabase
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.*
+import com.finora.app.domain.usecase.backup.CreateSnapshotUseCase
+import com.finora.app.domain.usecase.backup.SnapshotKind
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -42,7 +45,8 @@ sealed class MigrationState {
 class MigrationViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferenceManager: PreferenceManager,
-    private val database: FinoraDatabase
+    private val database: FinoraDatabase,
+    private val createSnapshotUseCase: CreateSnapshotUseCase
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<MigrationState>(MigrationState.Idle)
@@ -56,9 +60,9 @@ class MigrationViewModel @Inject constructor(
             try {
                 val bytes = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
-                } ?: throw Exception("Impossible de lire le fichier")
+                } ?: throw MigrationException("Impossible de lire le fichier.")
 
-                if (bytes.size < 16) throw Exception("Fichier invalide")
+                if (bytes.size < 16) throw MigrationException("Fichier invalide.")
 
                 val iv = bytes.sliceArray(0 until 16)
                 val ciphertext = bytes.sliceArray(16 until bytes.size)
@@ -77,24 +81,35 @@ class MigrationViewModel @Inject constructor(
                     .trimEnd('\u0000')
                     .trim()
                 if (!decryptedString.startsWith("{") || !decryptedString.endsWith("}")) {
-                    throw Exception("Sauvegarde invalide ou mot de passe incorrect.")
+                    throw MigrationException(MSG_BAD_PASSWORD)
                 }
 
-                val backup = json.decodeFromString<KoalaBackup>(decryptedString)
-                
-                performMigration(backup)
-                
+                val backup = runCatching { json.decodeFromString<KoalaBackup>(decryptedString) }
+                    .getOrElse { throw MigrationException(MSG_BAD_PASSWORD) }
+
+                // The import replaces all data: keep a safety snapshot of what exists now.
+                createSnapshotUseCase(SnapshotKind.SAFETY).getOrElse {
+                    throw MigrationException("Import annulé : impossible de sauvegarder tes données actuelles.")
+                }
+
+                val paydayFallback = preferenceManager.paydayDay.first()
+                performMigration(backup, paydayFallback)
+
                 preferenceManager.setOnboardingCompleted(true)
-                
+
                 _state.value = MigrationState.Success
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: MigrationException) {
+                _state.value = MigrationState.Error(e.message ?: MSG_GENERIC)
             } catch (e: Exception) {
-                Log.e("Migration", "Failed", e)
-                _state.value = MigrationState.Error(e.message ?: "Une erreur inconnue est survenue")
+                Log.e("Migration", "Failed: ${e.javaClass.simpleName}")
+                _state.value = MigrationState.Error(MSG_GENERIC)
             }
         }
     }
 
-    private suspend fun performMigration(backup: KoalaBackup) = withContext(Dispatchers.IO) {
+    private suspend fun performMigration(backup: KoalaBackup, paydayFallback: Int) = withContext(Dispatchers.IO) {
         database.withTransaction {
             clearExistingData()
             val categoryMap = mutableMapOf<String, Long>()
@@ -122,14 +137,19 @@ class MigrationViewModel @Inject constructor(
                 categoryMap[kCat.id] = if (insertedId > 0) insertedId else defaultCategoryId
             }
 
-            // 2. Jobs -> RecurringRules
+            // 2. Jobs -> RecurringRules. The first occurrence is the next real payday (never "now",
+            // which would book a phantom salary on import day).
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
             backup.boxes.jobBox.forEach { job ->
+                val lastPaid = lastPaydayFor(job, backup.boxes.transactionBox, zone)
+                val payDay = lastPaid?.dayOfMonth ?: paydayFallback
                 val rule = RecurringRule(
                     label = job.name,
                     type = TransactionType.INCOME,
                     amountPositive = job.amount,
                     cadence = Cadence.MONTHLY,
-                    nextDate = System.currentTimeMillis(),
+                    nextDate = nextPayday(today, payDay).atStartOfDay(zone).toInstant().toEpochMilli(),
                     isActive = job.isActive
                 )
                 database.recurringRuleDao().insertRule(rule)
@@ -144,10 +164,7 @@ class MigrationViewModel @Inject constructor(
                     return@forEach
                 }
 
-                val type = when (tx.type.trim().lowercase()) {
-                    "income", "revenu" -> TransactionType.INCOME
-                    else -> TransactionType.EXPENSE
-                }
+                val type = if (tx.type.trim().lowercase() in INCOME_TYPES) TransactionType.INCOME else TransactionType.EXPENSE
 
                 val newTx = Transaction(
                     occurredAt = timestamp,
@@ -180,6 +197,18 @@ class MigrationViewModel @Inject constructor(
         database.categoryDao().deleteAllCategories()
     }
 
+    /** Date of the most recent imported income whose description mentions the job name. */
+    private fun lastPaydayFor(job: KoalaJob, transactions: List<KoalaTransaction>, zone: ZoneId): LocalDate? {
+        val name = job.name.trim().lowercase()
+        if (name.isEmpty()) return null
+        return transactions
+            .filter { it.type.trim().lowercase() in INCOME_TYPES }
+            .filter { it.description?.lowercase()?.contains(name) == true }
+            .mapNotNull { parseKoalaDateToEpochMillis(it.date) }
+            .maxOrNull()
+            ?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+    }
+
     private fun normalizeCategoryIconPath(value: String?): String? {
         if (value.isNullOrBlank()) return null
         val raw = value.trim()
@@ -196,6 +225,24 @@ class MigrationViewModel @Inject constructor(
             }
             .getOrNull()
     }
+}
+
+private class MigrationException(message: String) : Exception(message)
+
+private val INCOME_TYPES = setOf("income", "revenu")
+private const val MSG_BAD_PASSWORD = "Sauvegarde invalide ou mot de passe incorrect."
+private const val MSG_GENERIC = "L'import a échoué. Tes données actuelles n'ont pas été modifiées."
+
+/**
+ * Next occurrence of [payDay] (day of month, clamped to the month length) strictly after [today],
+ * so the imported salary is never booked on import day.
+ */
+internal fun nextPayday(today: LocalDate, payDay: Int): LocalDate {
+    val day = payDay.coerceIn(1, 31)
+    val thisMonth = today.withDayOfMonth(minOf(day, today.lengthOfMonth()))
+    if (thisMonth.isAfter(today)) return thisMonth
+    val next = today.plusMonths(1)
+    return next.withDayOfMonth(minOf(day, next.lengthOfMonth()))
 }
 
 @Serializable

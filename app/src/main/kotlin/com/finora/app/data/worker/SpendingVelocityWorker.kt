@@ -42,7 +42,9 @@ class SpendingVelocityWorker @AssistedInject constructor(
             val payday = preferenceManager.paydayDay.first().coerceIn(1, 28)
 
             val budgets = budgetRepository.getAllBudgets().first()
-            val transactions = transactionRepository.getAllTransactions().first()
+            // Budget periods start at most ~1 month ago: only load that window.
+            val windowStartMs = today.minusDays(35).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val transactions = transactionRepository.getTransactionsSince(windowStartMs)
             val categories = categoryRepository.getAllCategories().first().associateBy { it.id }
 
             val alerts = mutableListOf<String>()
@@ -65,6 +67,7 @@ class SpendingVelocityWorker @AssistedInject constructor(
                 val midpoint = periodLength / 2
 
                 if (dayInPeriod > midpoint) return@forEach
+                if (budget.limitAmount <= 0L) return@forEach
 
                 val spent = transactions
                     .filter { it.type == TransactionType.EXPENSE && it.occurredAt >= periodStartMs }

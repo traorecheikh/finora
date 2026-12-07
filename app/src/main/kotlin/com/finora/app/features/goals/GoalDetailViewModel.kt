@@ -10,13 +10,17 @@ import com.finora.app.domain.repository.GoalRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.ui.navigation.Screen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.finora.app.domain.model.Goal
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class GoalDetailUiState(
@@ -33,7 +37,12 @@ data class GoalDetailUiState(
     val requiredMonthlyEffort: Long = 0L,
     val nextAction: String = "",
     val monthlySurplus: Long = 0L,
-    val savingsDefinition: String = ""
+    val savingsDefinition: String = "",
+    /** Earmarked by explicit contributions (stored on the goal). */
+    val contributedAmount: Long = 0L,
+    val hasValidTarget: Boolean = true,
+    val isLoading: Boolean = true,
+    val isBusy: Boolean = false
 )
 
 @HiltViewModel
@@ -45,35 +54,34 @@ class GoalDetailViewModel @Inject constructor(
 
     private val goalId: Long = savedStateHandle.toRoute<Screen.GoalDetail>().goalId
 
+    private val monthStartMs: Long = LocalDate.now(ZoneId.systemDefault()).withDayOfMonth(1)
+        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    private val busy = MutableStateFlow(false)
+
     val uiState: StateFlow<GoalDetailUiState> = combine(
         goalRepository.getAllGoals(),
-        transactionRepository.getAllTransactions()
-    ) { goals, transactions ->
-        val goal = goals.find { it.id == goalId } ?: return@combine GoalDetailUiState()
+        transactionRepository.observeBalance(),
+        transactionRepository.observeTransactionsSince(monthStartMs),
+        busy
+    ) { goals, totalBalance, monthTransactions, isBusy ->
+        val goal = goals.find { it.id == goalId } ?: return@combine GoalDetailUiState(isLoading = false)
 
-        val income = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
-        val expense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
-        val totalBalance = income - expense
-
-        var remaining = totalBalance
-        var allocatedToThisGoal = 0L
-        for (g in goals.sortedBy { it.priority }) {
-            val alloc = remaining.coerceAtLeast(0L).coerceAtMost(g.targetAmount)
-            if (g.id == goalId) { allocatedToThisGoal = alloc; break }
-            remaining -= alloc
-        }
-
-        val isCompleted = allocatedToThisGoal >= goal.targetAmount
-        val fraction = (allocatedToThisGoal.toDouble() / goal.targetAmount.toDouble()).coerceIn(0.0, 1.0).toFloat()
+        // Same allocation as the goals list and home: no double counting.
+        val progress = GoalAllocation.allocate(goals, totalBalance)[goalId]
+        val allocatedToThisGoal = progress?.allocated ?: 0L
+        val hasValidTarget = goal.targetAmount > 0L
+        val isCompleted = progress?.isCompleted ?: false
+        val fraction = progress?.fraction ?: 0f
 
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
-        val monthStartMs = today.withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val recentIncome = transactions.filter { it.type == TransactionType.INCOME && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
-        val recentExpense = transactions.filter { it.type == TransactionType.EXPENSE && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
+        val recentIncome = monthTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
+        val recentExpense = monthTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
         val monthlySurplus = recentIncome - recentExpense
         val remaining2 = (goal.targetAmount - allocatedToThisGoal).coerceAtLeast(0L)
         val projectedLabel = when {
+            !hasValidTarget -> "Montant cible manquant"
             isCompleted -> "Objectif atteint !"
             monthlySurplus <= 0 -> "Impossible avec le surplus actuel"
             else -> {
@@ -91,10 +99,11 @@ class GoalDetailViewModel @Inject constructor(
             } else 0L
         } else 0L
 
+        val streak = GoalAllocation.effectiveStreak(goal, YearMonth.now(zoneId))
         val streakLabel = when {
-            goal.streakCount == 0 -> "Pas encore de streak"
-            goal.streakCount == 1 -> "1 mois consécutif"
-            else -> "${goal.streakCount} mois consécutifs 🔥"
+            streak == 0 -> "Pas encore de streak"
+            streak == 1 -> "1 mois consécutif"
+            else -> "$streak mois consécutifs 🔥"
         }
         val nextAction = when {
             isCompleted -> "Maintenir ce niveau et lancer le prochain objectif."
@@ -124,7 +133,34 @@ class GoalDetailViewModel @Inject constructor(
             requiredMonthlyEffort = requiredMonthly,
             nextAction = nextAction,
             monthlySurplus = monthlySurplus,
-            savingsDefinition = savingsDefinition
+            savingsDefinition = savingsDefinition,
+            contributedAmount = goal.currentAmount.coerceAtLeast(0L),
+            hasValidTarget = hasValidTarget,
+            isLoading = false,
+            isBusy = isBusy
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GoalDetailUiState())
+
+    /** Earmarks [amount] for this goal (capped at target) and updates the streak. */
+    fun contribute(amount: Long) = mutate { goal ->
+        if (amount <= 0L) null else GoalAllocation.contribute(goal, amount, YearMonth.now())
+    }
+
+    /** Releases up to [amount] from this goal's earmark. */
+    fun withdraw(amount: Long) = mutate { goal ->
+        if (amount <= 0L) null else GoalAllocation.withdraw(goal, amount)
+    }
+
+    private fun mutate(transform: (Goal) -> Goal?) {
+        if (busy.value) return
+        busy.value = true
+        viewModelScope.launch {
+            try {
+                val goal = goalRepository.getGoalById(goalId) ?: return@launch
+                transform(goal)?.let { goalRepository.updateGoal(it) }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
 }

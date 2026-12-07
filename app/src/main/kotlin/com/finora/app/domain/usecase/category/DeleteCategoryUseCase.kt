@@ -1,36 +1,36 @@
 package com.finora.app.domain.usecase.category
 
+import com.finora.app.domain.repository.CategoryRemoval
 import com.finora.app.domain.repository.CategoryRepository
-import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import javax.inject.Inject
 
 class DeleteCategoryUseCase @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val transactionRepository: TransactionRepository,
-    private val recurringRuleRepository: RecurringRuleRepository,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase
 ) {
+    /** Number of transactions that will move; show it before confirming. */
+    suspend fun affectedTransactionCount(categoryId: Long): Int =
+        transactionRepository.countByCategory(categoryId)
+
     /**
-     * Safely deletes a category by reassigning all associated data to the 
-     * default category first.
+     * Deletes the category in one DB transaction. Every reference (transactions,
+     * recurring rules, templates, debts) moves to [moveToCategoryId] or to the
+     * fallback category. With an explicit target it behaves like a merge (budgets
+     * and merchant learning follow); otherwise its budgets and learning are removed.
+     * The fallback category itself cannot be deleted (returns null).
      */
-    suspend operator fun invoke(categoryId: Long) {
+    suspend operator fun invoke(categoryId: Long, moveToCategoryId: Long? = null): CategoryRemoval? {
         val defaultId = resolveDefaultCategoryIdUseCase()
-        if (categoryId == defaultId) return // Cannot delete the fallback category
-
-        // 1. Reassign everything to 'Sans catégorie'
-        transactionRepository.reassignTransactions(categoryId, defaultId)
-        
-        // Use the DAO method directly via repository if available, 
-        // otherwise I'll need to add it.
-        // I already added reassignRules to RecurringRuleDao.
-        // I need to add it to the repository as well.
-        recurringRuleRepository.reassignRules(categoryId, defaultId)
-
-        // 2. Delete the category
-        categoryRepository.getCategoryById(categoryId)?.let {
-            categoryRepository.deleteCategory(it)
-        }
+        if (categoryId == defaultId) return null
+        val target = moveToCategoryId?.takeIf { it != categoryId } ?: defaultId
+        return categoryRepository.removeCategory(
+            categoryId = categoryId,
+            targetCategoryId = target,
+            isMerge = moveToCategoryId != null && target != defaultId
+        )
     }
+
+    suspend fun undo(removal: CategoryRemoval) = categoryRepository.restoreCategory(removal)
 }

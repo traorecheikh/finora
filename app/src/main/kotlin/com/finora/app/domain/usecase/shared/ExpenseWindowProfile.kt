@@ -25,14 +25,15 @@ fun buildExpenseWindowProfile(
     val endExclusive = if (includeToday) now.plusDays(1) else now
     val startInclusive = endExclusive.minusDays(windowDays.toLong())
 
-    val expenses = transactions
-        .asSequence()
-        .filter { it.type == TransactionType.EXPENSE }
-        .filter { it.source != "initial" }
-        .map { tx -> Instant.ofEpochMilli(tx.occurredAt).atZone(zoneId).toLocalDate() to tx }
-        .filter { (date, _) -> !date.isBefore(startInclusive) && date.isBefore(endExclusive) }
-        .map { it.second }
-        .toList()
+    // Compare raw epoch millis against the window bounds; only in-window rows pay for a date conversion.
+    val startMs = startInclusive.atStartOfDay(zoneId).toInstant().toEpochMilli()
+    val endMs = endExclusive.atStartOfDay(zoneId).toInstant().toEpochMilli()
+    val expenses = ArrayList<Transaction>()
+    for (tx in transactions) {
+        if (tx.type == TransactionType.EXPENSE && tx.occurredAt >= startMs && tx.occurredAt < endMs && tx.source != "initial") {
+            expenses += tx
+        }
+    }
 
     val threshold = inferExpenseOutlierThreshold(expenses)
     var outlierCount = 0

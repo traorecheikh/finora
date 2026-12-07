@@ -51,7 +51,9 @@ data class HomeUiState(
     val nextDebtPaymentDate: java.time.LocalDate? = null,
     val nextDebtPaymentAmount: Long = 0L,
     val overallDebtProgress: Float = 0f,
-    val insights: List<Insight> = emptyList()
+    val insights: List<Insight> = emptyList(),
+    /** False until the first real computation: show placeholders, not "0 FCFA / 0 jours". */
+    val isLoaded: Boolean = false
 )
 
 data class WeeklyReviewData(
@@ -89,13 +91,19 @@ class HomeViewModel @Inject constructor(
     private val generateInsightsUseCase: GenerateInsightsUseCase
 ) : ViewModel() {
 
+    private val historyStartMs: Long = LocalDate.now(ZoneId.systemDefault())
+        .minusDays(HISTORY_WINDOW_DAYS)
+        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
     private val computedState = combine(
         combine(
-            transactionRepository.getAllTransactions().distinctUntilChanged().debounce(200),
+            // Only the recent window feeds the analytics; the balance comes from a SQL SUM.
+            transactionRepository.observeTransactionsSince(historyStartMs).distinctUntilChanged().debounce(200),
             budgetRepository.getAllBudgets().distinctUntilChanged(),
             recurringRuleRepository.getAllRecurringRules().distinctUntilChanged(),
             goalRepository.getAllGoals().distinctUntilChanged(),
-            debtRepository.getAllDebts().distinctUntilChanged()
+            debtRepository.getAllDebts().distinctUntilChanged(),
+            transactionRepository.observeBalance().distinctUntilChanged()
         ) { array -> array },
         combine(
             listOf(
@@ -126,10 +134,7 @@ class HomeViewModel @Inject constructor(
         val recurringRules = data[2] as List<RecurringRule>
         val goals = data[3] as List<Goal>
         val debts = data[4] as List<Debt>
-
-        val income = transactions.filter { t: Transaction -> t.type == TransactionType.INCOME }.fold(0L) { acc, tx -> acc + tx.amountPositive }
-        val expense = transactions.filter { t: Transaction -> t.type == TransactionType.EXPENSE }.fold(0L) { acc, tx -> acc + tx.amountPositive }
-        val balance = income - expense
+        val balance = data[5] as Long
         
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
@@ -188,14 +193,17 @@ class HomeViewModel @Inject constructor(
         val runwayDays = if (runwayFromForecast >= 0) runwayFromForecast else analyticalRunway
         val isRunwayCapped = runwayFromForecast < 0 && analyticalRunway >= 3650
 
-        var remainingForGoals = balance
-        val effectiveGoals = goals.sortedBy { g: Goal -> g.targetAmount }.map { g: Goal ->
-            val isCompleted = remainingForGoals >= g.targetAmount
-            if (isCompleted) remainingForGoals -= g.targetAmount
-            g.copy(currentAmount = if (isCompleted) g.targetAmount else remainingForGoals.coerceAtLeast(0L), isCompleted = isCompleted)
-        }
+        // Shared rule with the goals screens: the balance is never counted twice.
+        val effectiveGoals = com.finora.app.features.goals.GoalAllocation.applyTo(goals, balance)
 
-        val budgetStatuses = spending.budgetStatuses
+        // Same period definition and carryover as the budget screen.
+        val budgetStatuses = com.finora.app.features.budgets.BudgetPeriods.statuses(
+            budgets = budgets,
+            expenses = transactions,
+            payday = meta.payday,
+            today = today,
+            zoneId = zoneId
+        )
         val overshoot = spending.overshoot
         val nextPaydayDate = spending.nextPaydayDate
         val daysUntilPayday = spending.daysUntilPayday
@@ -327,7 +335,8 @@ class HomeViewModel @Inject constructor(
             totalOwedToMe = totalOwedToMe,
             nextDebtPaymentDate = nextDebtPaymentDate,
             nextDebtPaymentAmount = nextDebtPaymentAmount,
-            overallDebtProgress = overallDebtProgress
+            overallDebtProgress = overallDebtProgress,
+            isLoaded = true
         )
     }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
 
@@ -373,5 +382,7 @@ class HomeViewModel @Inject constructor(
     companion object {
         private const val RUNWAY_HORIZON_DAYS = 365
         private const val RISK_HORIZON_DAYS = 90
+        /** History used by salary prediction / forecast / weekly review (they look back <= 1 year). */
+        private const val HISTORY_WINDOW_DAYS = 400L
     }
 }

@@ -44,4 +44,21 @@ interface MerchantCategoryLearningDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertLearning(item: MerchantCategoryLearning)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLearning(items: List<MerchantCategoryLearning>)
+
+    @Query("SELECT * FROM merchant_category_learning WHERE categoryId = :categoryId")
+    suspend fun getByCategory(categoryId: Long): List<MerchantCategoryLearning>
+
+    @Query("DELETE FROM merchant_category_learning WHERE categoryId = :categoryId")
+    suspend fun deleteByCategory(categoryId: Long)
+
+    @Query(
+        """
+        DELETE FROM merchant_category_learning
+        WHERE categoryId = :categoryId AND normalizedMerchant IN (:merchants)
+        """
+    )
+    suspend fun deleteForMerchants(categoryId: Long, merchants: List<String>)
 }

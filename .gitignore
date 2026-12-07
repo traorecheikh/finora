@@ -19,3 +19,11 @@ local.properties
 .kotlin/
 .gradle-home/
 app/finora-release.jks
+
+# Secrets and personal financial data: never commit
+*.jks
+*.keystore
+*.koala
+decrypted_*.json
+.claude/settings.local.json
+app/src/main/assets/koala_export.json

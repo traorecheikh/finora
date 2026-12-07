@@ -24,6 +24,18 @@ interface RecurringRuleDao {
     @Query("UPDATE recurring_rules SET categoryId = :targetCategoryId WHERE categoryId = :sourceCategoryId")
     suspend fun reassignRules(sourceCategoryId: Long, targetCategoryId: Long)
 
+    @Query("SELECT * FROM recurring_rules WHERE id = :id LIMIT 1")
+    suspend fun getRuleById(id: Long): RecurringRule?
+
+    @Query("UPDATE recurring_rules SET isActive = 0 WHERE id = :id")
+    suspend fun deactivateRule(id: Long)
+
+    @Query("SELECT id FROM recurring_rules WHERE categoryId = :categoryId")
+    suspend fun getIdsByCategory(categoryId: Long): List<Long>
+
+    @Query("UPDATE recurring_rules SET categoryId = :targetCategoryId WHERE id IN (:ids)")
+    suspend fun setCategoryForIds(ids: List<Long>, targetCategoryId: Long?)
+
     @Query("DELETE FROM recurring_rules")
     suspend fun deleteAllRules()
 }

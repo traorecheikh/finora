@@ -22,6 +22,7 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
     private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
 ) {
     suspend operator fun invoke(rawMerchant: String?, threshold: Float = 0.6f): CategorySuggestion? {
+        val safeThreshold = if (threshold.isFinite()) threshold.coerceIn(0f, 1f) else 0.6f
         val normalized = sanitizeMerchantUseCase(rawMerchant).normalizedKey ?: return null
         if (normalized.length < 3) return null
         val defaultCategoryId = resolveDefaultCategoryIdUseCase()
@@ -29,13 +30,13 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         val history = transactionRepository.getCategoryObservationsForMerchant(normalized)
             .filter { it.categoryId != defaultCategoryId }
         if (history.isNotEmpty()) {
-            return buildSuggestionFromHistory(history, similarityFactor = 1.0, threshold = threshold)
+            return buildSuggestionFromHistory(history, similarityFactor = 1.0, threshold = safeThreshold)
         }
 
         val exact = learningRepository.getCandidatesForMerchant(normalized)
             .filter { it.categoryId != defaultCategoryId }
         if (exact.isNotEmpty()) {
-            return buildSuggestion(exact, similarityFactor = 1.0, threshold = threshold)
+            return buildSuggestion(exact, similarityFactor = 1.0, threshold = safeThreshold)
         }
 
         val recentMerchants = learningRepository.getRecentMerchantUsage(limit = 120)
@@ -65,15 +66,16 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
             }
         }
 
-        if (weightedByCategory.isEmpty()) return null
+        if (weightedByCategory.isEmpty() || !(weightedEvidence > 0.0) || !weightedEvidence.isFinite()) return null
         val topCategory = weightedByCategory.maxByOrNull { it.value } ?: return null
         val observations = weightedEvidence.roundToInt().coerceAtLeast(1)
         val topShare = (topCategory.value / weightedEvidence) * 100.0
-        val confidence = (topShare * evidenceFactor(observations) * averageSimilarity(recentMerchants)).roundToInt()
-            .coerceIn(0, 100)
+        val rawConfidence = topShare * evidenceFactor(observations) * averageSimilarity(recentMerchants)
+        if (!rawConfidence.isFinite()) return null
+        val confidence = rawConfidence.roundToInt().coerceIn(0, 100)
         val action = when {
             confidence >= 85 -> SuggestionAction.AUTO_PREFILL
-            confidence >= (threshold * 100).toInt() -> SuggestionAction.ASK_CONFIRMATION
+            confidence >= (safeThreshold * 100).toInt() -> SuggestionAction.ASK_CONFIRMATION
             else -> SuggestionAction.NO_GUESS
         }
         if (action == SuggestionAction.NO_GUESS) return null
@@ -101,7 +103,9 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         val topShare = (topWeight / weightedEvidence) * 100.0
         val observations = candidates.sumOf { it.usageCount }
         
-        val confidence = (topShare * evidenceFactor(observations) * similarityFactor).roundToInt().coerceIn(0, 100)
+        val rawConfidence = topShare * evidenceFactor(observations) * similarityFactor
+        if (!rawConfidence.isFinite()) return null
+        val confidence = rawConfidence.roundToInt().coerceIn(0, 100)
         val action = when {
             confidence >= 85 -> SuggestionAction.AUTO_PREFILL
             confidence >= (threshold * 100).toInt() -> SuggestionAction.ASK_CONFIRMATION
@@ -131,7 +135,9 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         val topWeight = top.observations.toDouble() * computeRecencyFactor(top.lastOccurredAt)
         val topShare = (topWeight / weightedEvidence) * 100.0
         val totalObservations = observations.sumOf { it.observations }
-        val confidence = (topShare * evidenceFactor(totalObservations) * similarityFactor).roundToInt().coerceIn(0, 100)
+        val rawConfidence = topShare * evidenceFactor(totalObservations) * similarityFactor
+        if (!rawConfidence.isFinite()) return null
+        val confidence = rawConfidence.roundToInt().coerceIn(0, 100)
         val action = when {
             confidence >= 85 -> SuggestionAction.AUTO_PREFILL
             confidence >= (threshold * 100).toInt() -> SuggestionAction.ASK_CONFIRMATION
@@ -146,9 +152,15 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         )
     }
 
+    /**
+     * 1.0 for today, decaying with age. A future date (scheduled/imported row, wrong phone clock)
+     * gets no bonus: it counts as today. Without this clamp, +45 days divided by zero (NaN crash)
+     * and other future dates got a weight above 1 or negative, inverting the majority vote.
+     */
     private fun computeRecencyFactor(lastUsedAt: Long): Double {
-        val daysOld = (System.currentTimeMillis() - lastUsedAt) / (24 * 3600 * 1000.0)
-        return 1.0 / (1.0 + (daysOld / 45.0))
+        val daysOld = ((System.currentTimeMillis() - lastUsedAt) / (24 * 3600 * 1000.0)).coerceAtLeast(0.0)
+        val factor = 1.0 / (1.0 + (daysOld / 45.0))
+        return if (factor.isFinite()) factor else 0.0
     }
 
     private fun evidenceFactor(total: Int): Double = when {
@@ -175,7 +187,9 @@ class SuggestCategoryForMerchantUseCase @Inject constructor(
         } else {
             val inter = aTokens.intersect(bTokens).size.toDouble()
             val union = aTokens.union(bTokens).size.toDouble().coerceAtLeast(1.0)
-            inter / union
+            // Containment: "pharmacie centrale dakar" fully contains the known "pharmacie centrale".
+            val containment = inter / minOf(aTokens.size, bTokens.size).toDouble()
+            0.5 * (inter / union) + 0.5 * containment
         }
         val editScore = normalizedLevenshteinSimilarity(a, b)
         return (tokenScore * 0.6 + editScore * 0.4).coerceIn(0.0, 1.0)

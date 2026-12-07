@@ -1,116 +1,174 @@
 package com.finora.app.domain.usecase.recurring
+
 import com.finora.app.core.debug.FinanceDebugLogger
-import com.finora.app.domain.model.Cadence
+import com.finora.app.domain.model.Debt
+import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
+import com.finora.app.domain.model.anchorDay
+import com.finora.app.domain.model.encodeRuleNextDate
+import com.finora.app.domain.model.firstOnOrAfter
+import com.finora.app.domain.model.nextLocalDate
+import com.finora.app.domain.repository.DebtRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 import javax.inject.Inject
-import kotlinx.coroutines.withContext
 
+/**
+ * Books every due occurrence of the active recurring rules, up to and including today.
+ *
+ * - Never books a date after today, nor after the rule's end date (echeance), for both types.
+ * - Rules with a zero/negative amount book nothing.
+ * - A rule linked to a debt reduces the debt's remaining amount with each booked payment (the last
+ *   payment is capped to what is left) and stops, deactivated, once the debt is paid off.
+ * - Catch-up is unbounded in count but limited to [MAX_BACKFILL_DAYS]: older occurrences come from
+ *   a corrupt date or a clock jump and are skipped rather than flooding the ledger.
+ * - The rule is re-read before writing, and only its nextDate/isActive are changed, so an edit made
+ *   while the worker runs is not overwritten.
+ */
 class ProcessRecurringRulesUseCase @Inject constructor(
     private val recurringRuleRepository: RecurringRuleRepository,
     private val transactionRepository: TransactionRepository,
-    private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase
+    private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
+    private val debtRepository: DebtRepository
 ) {
     suspend operator fun invoke() = withContext(Dispatchers.IO) {
         val rules = recurringRuleRepository.getAllRecurringRules().first()
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
         val fallbackCategoryId = resolveDefaultCategoryIdUseCase()
+        val backfillFloor = today.minusDays(MAX_BACKFILL_DAYS)
+
+        val dueRules = rules.filter { rule ->
+            rule.isActive && rule.amountPositive > 0 &&
+                rule.nextLocalDate(zoneId)?.let { !it.isAfter(today) } == true
+        }
         FinanceDebugLogger.logCalc(
             "recurring.process.start",
             linkedMapOf(
                 "ruleCount" to rules.size,
-                "activeRuleCount" to rules.count { it.isActive },
-                "today" to today,
-                "fallbackCategoryId" to fallbackCategoryId
+                "dueRuleCount" to dueRules.size,
+                "today" to today
             ),
             force = true
         )
+        if (dueRules.isEmpty()) return@withContext
 
-        rules.filter { it.isActive }.forEach { rule ->
-            val categoryId = rule.categoryId ?: fallbackCategoryId
+        // One read of already-booked recurring occurrences instead of one query per day per rule.
+        val earliestDue = dueRules.mapNotNull { it.nextLocalDate(zoneId) }.minOrNull()!!.coerceAtLeast(backfillFloor)
+        val bookedDaysByRule: Map<Long, Set<LocalDate>> = transactionRepository
+            .getTransactionsSince(earliestDue.atStartOfDay(zoneId).toInstant().toEpochMilli())
+            .filter { it.recurringRuleId != null }
+            .groupBy({ it.recurringRuleId!! }, { Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).toLocalDate() })
+            .mapValues { it.value.toSet() }
+        var allDebts: List<Debt>? = null
 
-            var nextDateInstant = Instant.ofEpochMilli(rule.nextDate)
-            var nextDate = nextDateInstant.atZone(zoneId).toLocalDate()
-            val echeanceDate = rule.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
-            var updatedRule = rule
-            var guard = 0
-            var insertedCount = 0
-            var skippedCount = 0
-            val originalNextDate = nextDate
-
-            // Catch up ALL missed occurrences until today
-            while (!nextDate.isAfter(today) && guard < 100) {
-                if (rule.type == com.finora.app.domain.model.TransactionType.INCOME && echeanceDate != null && nextDate.isAfter(echeanceDate)) {
-                    break
-                }
-                val startOfDay = nextDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-                val endOfDay = nextDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1
-
-                // 1. COLLISION DETECTION: Check if this rule's transaction already exists for this day.
-                // Only skip when the found transaction belongs to this same rule (recurringRuleId match),
-                // preventing false deduplication against manual transactions with coinciding amount+type.
-                val existing = transactionRepository.findSimilarTransaction(
-                    startMs = startOfDay,
-                    endMs = endOfDay,
-                    amount = rule.amountPositive,
-                    type = rule.type
-                )
-                val alreadyCreatedByThisRule = existing?.recurringRuleId == rule.id
-
-                if (!alreadyCreatedByThisRule) {
-                    transactionRepository.insertTransaction(
-                        Transaction(
-                            occurredAt = nextDateInstant.toEpochMilli(),
-                            amountPositive = rule.amountPositive,
-                            type = rule.type,
-                            categoryId = categoryId,
-                            recurringRuleId = rule.id,
-                            source = "recurring",
-                            note = "Auto: ${rule.label}"
-                        )
-                    )
-                    insertedCount++
-                } else {
-                    skippedCount++
-                }
-
-                // Move to next occurrence
-                nextDate = rule.cadence.advance(nextDate)
-                nextDateInstant = nextDate.atStartOfDay(zoneId).toInstant()
-                updatedRule = updatedRule.copy(nextDate = nextDateInstant.toEpochMilli())
-                guard++
+        dueRules.forEach { snapshot ->
+            processRule(snapshot, zoneId, today, backfillFloor, fallbackCategoryId, bookedDaysByRule[snapshot.id].orEmpty()) {
+                snapshot.debtId?.let { debtRepository.getDebtById(it) }
+                    ?: (allDebts ?: debtRepository.getAllDebts().first().also { allDebts = it })
+                        .firstOrNull { it.recurringRuleId == snapshot.id }
             }
-            // Single DB write per rule instead of one per occurrence
-            if (updatedRule != rule) {
-                recurringRuleRepository.insertRecurringRule(updatedRule)
-            }
-            FinanceDebugLogger.logCalc(
-                "recurring.process.rule",
-                linkedMapOf(
-                    "id" to rule.id,
-                    "label" to rule.label,
-                    "type" to rule.type,
-                    "amount" to rule.amountPositive,
-                    "cadence" to rule.cadence.key,
-                    "categoryId" to categoryId,
-                    "sourceNextDate" to originalNextDate,
-                    "updatedNextDate" to Instant.ofEpochMilli(updatedRule.nextDate).atZone(zoneId).toLocalDate(),
-                    "daysShift" to ChronoUnit.DAYS.between(originalNextDate, Instant.ofEpochMilli(updatedRule.nextDate).atZone(zoneId).toLocalDate()),
-                    "loopGuard" to guard,
-                    "insertedCount" to insertedCount,
-                    "skippedCount" to skippedCount
-                ),
-                force = insertedCount > 0 || skippedCount > 0
-            )
         }
+    }
+
+    private suspend fun processRule(
+        snapshot: RecurringRule,
+        zoneId: ZoneId,
+        today: LocalDate,
+        backfillFloor: LocalDate,
+        fallbackCategoryId: Long,
+        alreadyBooked: Set<LocalDate>,
+        findDebt: suspend () -> Debt?
+    ) {
+        val anchor = snapshot.anchorDay(zoneId)
+        val start = snapshot.nextLocalDate(zoneId) ?: return
+        val echeance = snapshot.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
+        val debt = findDebt()
+        var debtRemaining = debt?.remainingAmount
+        var deactivate = debt != null && (debt.isCompleted || debt.remainingAmount <= 0L)
+
+        // Skip occurrences older than the backfill window (corrupt date / clock jump).
+        var date = if (start.isBefore(backfillFloor)) snapshot.cadence.firstOnOrAfter(start, backfillFloor, anchor) else start
+        val skippedTooOld = start.isBefore(backfillFloor)
+
+        val toInsert = mutableListOf<Transaction>()
+        var bookedDebtPayment = 0L
+        while (!deactivate && !date.isAfter(today)) {
+            if (echeance != null && date.isAfter(echeance)) break
+            if (date !in alreadyBooked) {
+                val amount = debtRemaining?.let { minOf(snapshot.amountPositive, it) } ?: snapshot.amountPositive
+                if (amount > 0) {
+                    toInsert += Transaction(
+                        occurredAt = date.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+                        amountPositive = amount,
+                        type = snapshot.type,
+                        categoryId = snapshot.categoryId ?: debt?.categoryId ?: fallbackCategoryId,
+                        recurringRuleId = snapshot.id,
+                        source = "recurring",
+                        note = "Auto: ${snapshot.label}"
+                    )
+                    if (debtRemaining != null) {
+                        debtRemaining -= amount
+                        bookedDebtPayment += amount
+                    }
+                }
+            }
+            if (debtRemaining != null && debtRemaining <= 0L) deactivate = true
+            date = snapshot.cadence.advance(date, anchor)
+        }
+
+        // Concurrency guard: if the rule was edited/deleted since we read it, leave it for the next run.
+        val fresh = currentRule(snapshot.id) ?: return
+        if (fresh != snapshot) {
+            FinanceDebugLogger.logCalc("recurring.process.skipEdited", linkedMapOf("id" to snapshot.id), force = true)
+            return
+        }
+
+        if (toInsert.isNotEmpty()) transactionRepository.insertTransactions(toInsert)
+        if (debt != null && debtRemaining != null && (bookedDebtPayment > 0 || deactivate)) {
+            val remaining = debtRemaining.coerceAtLeast(0L)
+            debtRepository.updateProgress(debt.id, remaining, remaining == 0L)
+        }
+
+        val newNextDate = encodeRuleNextDate(date, anchor, zoneId)
+        // Re-read once more and only touch the scheduling fields.
+        val latest = currentRule(snapshot.id) ?: return
+        if (latest.nextDate != snapshot.nextDate) return
+        val updated = latest.copy(
+            nextDate = newNextDate,
+            isActive = latest.isActive && !deactivate
+        )
+        if (updated != latest) recurringRuleRepository.insertRecurringRule(updated)
+
+        FinanceDebugLogger.logCalc(
+            "recurring.process.rule",
+            linkedMapOf(
+                "id" to snapshot.id,
+                "cadence" to snapshot.cadence.key,
+                "sourceNextDate" to start,
+                "updatedNextDate" to date,
+                "insertedCount" to toInsert.size,
+                "skippedTooOld" to skippedTooOld,
+                "debtId" to debt?.id,
+                "debtRemaining" to debtRemaining,
+                "deactivated" to deactivate
+            ),
+            force = toInsert.isNotEmpty() || deactivate
+        )
+    }
+
+    private suspend fun currentRule(id: Long): RecurringRule? =
+        recurringRuleRepository.getAllRecurringRules().first().firstOrNull { it.id == id }
+
+    companion object {
+        /** Occurrences older than this are not backfilled (about 3 years). */
+        const val MAX_BACKFILL_DAYS = 3L * 366L
     }
 }

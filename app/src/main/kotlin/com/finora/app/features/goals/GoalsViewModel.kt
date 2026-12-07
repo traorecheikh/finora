@@ -8,7 +8,13 @@ import com.finora.app.domain.repository.GoalRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.SimulationRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -17,20 +23,33 @@ import com.finora.app.core.util.formatFcfa
 import javax.inject.Inject
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 data class GoalUiState(
     val goals: List<GoalWithEta> = emptyList(),
-    val monthlySurplus: Long = 0L
+    val monthlySurplus: Long = 0L,
+    /** Positive balance not attributed to any goal. */
+    val unallocatedBalance: Long = 0L,
+    val isLoading: Boolean = true
 )
+
+sealed interface GoalEvent {
+    data class Deleted(val goal: Goal) : GoalEvent
+    data class Message(val text: String) : GoalEvent
+}
 
 data class GoalWithEta(
     val goal: Goal,
     val estimatedMonths: Double? = null,
     val statusLabel: String = "",
     val isDelayed: Boolean = false,
-    val timeProgress: Float? = null
+    val timeProgress: Float? = null,
+    /** 0f..1f, never NaN (0f when target <= 0). Use this instead of current/target. */
+    val progressFraction: Float = 0f,
+    /** False when target <= 0: show "Montant cible manquant" instead of a ratio. */
+    val hasValidTarget: Boolean = true
 )
 
 @HiltViewModel
@@ -40,40 +59,40 @@ class GoalsViewModel @Inject constructor(
     private val simulationRepository: SimulationRepository
 ) : ViewModel() {
 
+    private val monthStartMs: Long = LocalDate.now(ZoneId.systemDefault()).withDayOfMonth(1)
+        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
     val uiState: StateFlow<GoalUiState> = combine(
         goalRepository.getAllGoals(),
-        transactionRepository.getAllTransactions(),
+        transactionRepository.observeBalance(),
+        transactionRepository.observeTransactionsSince(monthStartMs),
         simulationRepository.latestResult
-    ) { goals, transactions, simulation ->
-        val currentBalance = transactions.sumOf {
-            if (it.type == com.finora.app.domain.model.TransactionType.INCOME) it.amountPositive else -it.amountPositive
-        }
+    ) { goals, currentBalance, monthTransactions, simulation ->
         val today = LocalDate.now()
         val zoneId = ZoneId.systemDefault()
 
-        val monthStartMs = today.withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val incomeMonth = transactions.filter { it.type == com.finora.app.domain.model.TransactionType.INCOME && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
-        val expenseMonth = transactions.filter { it.type == com.finora.app.domain.model.TransactionType.EXPENSE && it.occurredAt >= monthStartMs }.sumOf { it.amountPositive }
+        val incomeMonth = monthTransactions.filter { it.type == com.finora.app.domain.model.TransactionType.INCOME }.sumOf { it.amountPositive }
+        val expenseMonth = monthTransactions.filter { it.type == com.finora.app.domain.model.TransactionType.EXPENSE }.sumOf { it.amountPositive }
         val monthlySurplus = incomeMonth - expenseMonth
 
-        var remainingBalance = currentBalance
-        val completionMap = goals.sortedBy { it.priority }.associate { goal ->
-            val isCompleted = remainingBalance >= goal.targetAmount
-            if (isCompleted) remainingBalance -= goal.targetAmount
-            goal.id to Pair(isCompleted, if (isCompleted) goal.targetAmount else remainingBalance.coerceAtLeast(0L))
-        }
+        // Shared rule: the balance is split across goals, never counted twice.
+        val progressById = GoalAllocation.allocate(goals, currentBalance)
+        val currentMonth = YearMonth.now(zoneId)
 
-        val goalsWithEta = goals.map { goal ->
-            val (isCompleted, allocatedAmount) = completionMap[goal.id] ?: Pair(false, 0L)
+        val goalsWithEta = GoalAllocation.order(goals).map { goal ->
+            val progress = progressById[goal.id]
             val effectiveGoal = goal.copy(
-                currentAmount = allocatedAmount,
-                isCompleted = isCompleted
+                currentAmount = progress?.allocated ?: 0L,
+                isCompleted = progress?.isCompleted ?: false,
+                streakCount = GoalAllocation.effectiveStreak(goal, currentMonth)
             )
 
+            val fraction = progress?.fraction ?: 0f
+            val validTarget = progress?.hasValidTarget ?: (goal.targetAmount > 0L)
             if (effectiveGoal.isCompleted && effectiveGoal.kind == GoalKind.DEBT) {
-                GoalWithEta(effectiveGoal, 0.0, "Dette remboursée ! 🎉", false)
+                GoalWithEta(effectiveGoal, 0.0, "Dette remboursée ! 🎉", false, progressFraction = fraction, hasValidTarget = validTarget)
             } else if (effectiveGoal.isCompleted) {
-                GoalWithEta(effectiveGoal, 0.0, "Fortune validée ! ✨", false)
+                GoalWithEta(effectiveGoal, 0.0, "Fortune validée ! ✨", false, progressFraction = fraction, hasValidTarget = validTarget)
             } else {
                 val goalSim = simulation?.goalResults?.find { it.goalId == goal.id }
                 val dateLabel = goalSim?.estimatedDateLabel ?: "Calcul en cours..."
@@ -124,16 +143,67 @@ class GoalsViewModel @Inject constructor(
                     estimatedMonths = estimatedMonths,
                     statusLabel = listOf(dateLabel, deadlineStatus, actionableLine).filter { it.isNotBlank() }.joinToString("\n"),
                     isDelayed = isDelayed,
-                    timeProgress = timeProgress
+                    timeProgress = timeProgress,
+                    progressFraction = fraction,
+                    hasValidTarget = validTarget
                 )
             }
         }
-        GoalUiState(goals = goalsWithEta, monthlySurplus = monthlySurplus)
+        GoalUiState(
+            goals = goalsWithEta,
+            monthlySurplus = monthlySurplus,
+            unallocatedBalance = (currentBalance.coerceAtLeast(0L) - progressById.values.sumOf { it.allocated }).coerceAtLeast(0L),
+            isLoading = false
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = GoalUiState()
     )
+
+    private val _events = MutableSharedFlow<GoalEvent>(extraBufferCapacity = 4)
+    val events: SharedFlow<GoalEvent> = _events.asSharedFlow()
+
+    private val _lastDeleted = MutableStateFlow<Goal?>(null)
+    /** Last deleted goal, restorable with [undoDelete]. */
+    val lastDeleted: StateFlow<Goal?> = _lastDeleted.asStateFlow()
+
+    private val inFlight = MutableStateFlow<Set<Long>>(emptySet())
+    /** Goal ids with a contribution/withdrawal running; disable the buttons. */
+    val busyGoalIds: StateFlow<Set<Long>> = inFlight.asStateFlow()
+
+    /**
+     * Earmarks [amount] of the balance for the goal (capped at its target) and
+     * updates the monthly streak. No transaction is created: the money stays in
+     * the balance, it is only reserved for this goal.
+     */
+    fun contribute(goalId: Long, amount: Long) = updateGoalProgress(goalId) { goal ->
+        if (amount <= 0L) return@updateGoalProgress null
+        GoalAllocation.contribute(goal, amount, YearMonth.now())
+    }
+
+    /** Releases up to [amount] from the goal's earmark. */
+    fun withdraw(goalId: Long, amount: Long) = updateGoalProgress(goalId) { goal ->
+        if (amount <= 0L) return@updateGoalProgress null
+        GoalAllocation.withdraw(goal, amount)
+    }
+
+    private fun updateGoalProgress(goalId: Long, transform: (Goal) -> Goal?) {
+        if (goalId in inFlight.value) return
+        inFlight.update { it + goalId }
+        viewModelScope.launch {
+            try {
+                val goal = goalRepository.getGoalById(goalId) ?: return@launch
+                val updated = transform(goal) ?: run {
+                    _events.emit(GoalEvent.Message("Montant invalide"))
+                    return@launch
+                }
+                goalRepository.updateGoal(updated)
+            } finally {
+                inFlight.update { it - goalId }
+            }
+        }
+    }
 
     fun addGoal(
         name: String, 
@@ -153,10 +223,22 @@ class GoalsViewModel @Inject constructor(
         }
     }
 
+    /** Deletes the goal; emits [GoalEvent.Deleted] so the UI can offer "Annuler". */
     fun deleteGoal(goal: Goal) {
         viewModelScope.launch {
-            goalRepository.deleteGoal(goal)
+            // Delete the stored row (not the UI copy with allocated amounts).
+            val stored = goalRepository.getGoalById(goal.id) ?: goal
+            goalRepository.deleteGoal(stored)
+            _lastDeleted.value = stored
+            _events.emit(GoalEvent.Deleted(stored))
         }
+    }
+
+    /** Restores the deleted goal with the same id, contributions and streak. */
+    fun undoDelete(goal: Goal? = _lastDeleted.value) {
+        val toRestore = goal ?: return
+        _lastDeleted.value = null
+        viewModelScope.launch { goalRepository.insertGoal(toRestore) }
     }
 
     fun reorderGoals(newOrder: List<GoalWithEta>) {

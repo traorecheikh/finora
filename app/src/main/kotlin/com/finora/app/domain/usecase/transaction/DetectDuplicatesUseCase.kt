@@ -15,74 +15,108 @@ data class DuplicateMatch(
     val action: SuggestionAction
 )
 
+/**
+ * Flags a new transaction that probably repeats an existing one (double entry, Wave notification
+ * plus manual entry...). Normal repeats are not duplicates: the same coffee a few hours later is at
+ * most a question, monthly rent or two different shops at the same price are never flagged, and
+ * entries without a merchant are only compared within a short window.
+ *
+ * Cost: one cheap pass (type, time window, amount) over the list; string similarity is computed
+ * only for the few candidates that survive, so 100k existing rows are checked in milliseconds.
+ */
 class DetectDuplicatesUseCase @Inject constructor() {
     operator fun invoke(newTransaction: Transaction, existingTransactions: List<Transaction>): DuplicateMatch? {
-        val best = existingTransactions
-            .asSequence()
-            .filter { it.type == newTransaction.type }
-            .mapNotNull { existing ->
-                val amountScore = amountScore(existing.amountPositive, newTransaction.amountPositive)
-                val timeScore = timeScore(existing.occurredAt, newTransaction.occurredAt)
-                val merchantScore = merchantScore(existing.normalizedMerchant, newTransaction.normalizedMerchant)
-                val categoryScore = if (existing.categoryId == newTransaction.categoryId) 1.0 else 0.0
-                
-                val finalScore = (amountScore * 0.45) + (merchantScore * 0.25) + (timeScore * 0.20) + (categoryScore * 0.10)
-                val confidence = (finalScore * 100.0).roundToInt().coerceIn(0, 100)
-                if (confidence < ConfidencePolicy.ASK_CONFIDENCE_THRESHOLD) {
-                    null
-                } else {
-                    DuplicateMatch(
-                        existing = existing,
-                        confidencePercent = confidence,
-                        action = ConfidencePolicy.decide(confidence)
-                    )
-                }
-            }
-            .maxByOrNull { it.confidencePercent }
+        var best: DuplicateMatch? = null
+        for (existing in existingTransactions) {
+            if (existing === newTransaction) continue
+            if (existing.type != newTransaction.type) continue
+            val deltaMs = timeDelta(existing.occurredAt, newTransaction.occurredAt) ?: continue
+            if (deltaMs > MAX_WINDOW_MS) continue
+            val amountScore = amountScore(existing.amountPositive, newTransaction.amountPositive)
+            if (amountScore <= 0.0) continue
 
+            val match = score(existing, newTransaction, deltaMs, amountScore) ?: continue
+            if (best == null || match.confidencePercent > best.confidencePercent) best = match
+        }
         return best
     }
 
+    private fun score(existing: Transaction, incoming: Transaction, deltaMs: Long, amountScore: Double): DuplicateMatch? {
+        val a = existing.normalizedMerchant?.trim()?.lowercase()
+        val b = incoming.normalizedMerchant?.trim()?.lowercase()
+        val merchantScore: Double = when {
+            a.isNullOrEmpty() || b.isNullOrEmpty() -> {
+                // Without a merchant on both sides, same amount hours apart is just two similar purchases.
+                if (deltaMs > NO_MERCHANT_WINDOW_MS) return null
+                0.5
+            }
+            a == b -> 1.0
+            else -> {
+                val similarity = merchantSimilarity(a, b)
+                if (similarity < MIN_MERCHANT_SIMILARITY) return null // different shops
+                similarity
+            }
+        }
+        val timeScore = timeScore(deltaMs)
+        val categoryScore = if (existing.categoryId == incoming.categoryId) 1.0 else 0.0
+        val finalScore = (amountScore * 0.45) + (merchantScore * 0.25) + (timeScore * 0.20) + (categoryScore * 0.10)
+        var confidence = (finalScore * 100.0).roundToInt().coerceIn(0, 100)
+        // Only near-simultaneous entries may be pre-filled automatically; later repeats are a question.
+        if (deltaMs > AUTO_WINDOW_MS) confidence = confidence.coerceAtMost(ConfidencePolicy.HIGH_CONFIDENCE_THRESHOLD - 1)
+        if (confidence < ConfidencePolicy.ASK_CONFIDENCE_THRESHOLD) return null
+        return DuplicateMatch(existing = existing, confidencePercent = confidence, action = ConfidencePolicy.decide(confidence))
+    }
+
+    private fun timeDelta(a: Long, b: Long): Long? {
+        val d = a - b
+        // Overflow (extreme timestamps) means "very far apart".
+        if ((a xor b) < 0 && (a xor d) < 0) return null
+        return if (d == Long.MIN_VALUE) null else abs(d)
+    }
+
     private fun amountScore(existing: Long, incoming: Long): Double {
+        if (existing <= 0L || incoming <= 0L) return 0.0
         val delta = abs(existing - incoming)
         val tightTolerance = max(50L, incoming / 200L) // 0.5% or 50 FCFA
-        
-        // Wave 1% Fee pattern detection (e.g. 5000 vs 5050)
+
+        // Wave 1% fee pattern (e.g. 5000 vs 5050)
         val isFeePattern = delta == (incoming / 100L) || delta == (existing / 100L)
 
         return when {
             delta == 0L -> 1.0
             delta <= tightTolerance -> 0.95
-            isFeePattern -> 0.90 // Very likely same transaction, one has fee included
-            delta <= 1_000L -> 0.50
+            isFeePattern -> 0.90
             else -> 0.0
         }
     }
 
-    private fun timeScore(existingEpochMs: Long, incomingEpochMs: Long): Double {
-        val deltaMs = abs(existingEpochMs - incomingEpochMs)
+    private fun timeScore(deltaMs: Long): Double {
         val hoursDiff = deltaMs.toDouble() / Duration.ofHours(1).toMillis().toDouble()
-        
-        // Check if it's a daily/multi-daily routine (e.g. coffee every morning)
-        // If it's roughly a multiple of 24h (±2 hours), it's likely a routine, not a duplicate.
+        // Roughly a multiple of 24h: a daily routine (coffee every morning), not a duplicate.
         val isRoutine = (hoursDiff in 22.0..26.0) || (hoursDiff in 46.0..50.0) || (hoursDiff in 70.0..74.0)
-
         return when {
-            deltaMs <= Duration.ofMinutes(10).toMillis() -> 1.0 // Very tight window, definite duplicate
+            deltaMs <= AUTO_WINDOW_MS -> 1.0
             deltaMs <= Duration.ofHours(2).toMillis() -> 0.85
-            isRoutine -> 0.1 // Treat exactly 24h/48h as a routine, massive penalty to duplicate score
+            isRoutine -> 0.1
             deltaMs <= Duration.ofHours(24).toMillis() -> 0.60
-            deltaMs <= Duration.ofHours(72).toMillis() -> 0.30
-            else -> 0.0
+            else -> 0.30
         }
     }
 
-    private fun merchantScore(existing: String?, incoming: String?): Double {
-        if (existing.isNullOrBlank() && incoming.isNullOrBlank()) return 0.5
-        if (existing.isNullOrBlank() || incoming.isNullOrBlank()) return 0.2
-        if (existing == incoming) return 1.0
-        val similarity = normalizedLevenshteinSimilarity(existing, incoming)
-        return similarity.coerceIn(0.0, 1.0)
+    private fun merchantSimilarity(a: String, b: String): Double {
+        // Bounded inputs keep Levenshtein cheap even for pathological merchant strings.
+        val x = a.take(MAX_COMPARE_LENGTH)
+        val y = b.take(MAX_COMPARE_LENGTH)
+        if (x == y) return 1.0
+        return normalizedLevenshteinSimilarity(x, y).coerceIn(0.0, 1.0)
+    }
+
+    private companion object {
+        val AUTO_WINDOW_MS = Duration.ofMinutes(10).toMillis()
+        val NO_MERCHANT_WINDOW_MS = Duration.ofHours(2).toMillis()
+        val MAX_WINDOW_MS = Duration.ofHours(72).toMillis()
+        const val MIN_MERCHANT_SIMILARITY = 0.8
+        const val MAX_COMPARE_LENGTH = 64
     }
 
     private fun normalizedLevenshteinSimilarity(a: String, b: String): Double {

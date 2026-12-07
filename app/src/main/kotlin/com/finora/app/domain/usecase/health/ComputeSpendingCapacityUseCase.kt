@@ -6,6 +6,9 @@ import com.finora.app.domain.model.BudgetStatus
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.model.anchorDay
+import com.finora.app.domain.model.firstOnOrAfter
+import com.finora.app.domain.model.nextLocalDate
 import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
 import java.time.Instant
 import java.time.LocalDate
@@ -37,42 +40,71 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
         now: LocalDate = LocalDate.now(ZoneId.systemDefault())
     ): SpendingCapacityMetrics {
         val zoneId = ZoneId.systemDefault()
-        val safePayday = payday.coerceIn(1, 28)
+        // Payday 29-31 means "that day, or the last day of shorter months".
+        val safePayday = payday.coerceIn(1, 31)
+        fun paydayIn(month: LocalDate): LocalDate = month.withDayOfMonth(minOf(safePayday, month.lengthOfMonth()))
+        val thisMonthPayday = paydayIn(now)
         val paydayStartDate =
-            if (now.dayOfMonth >= safePayday) now.withDayOfMonth(safePayday)
-            else now.minusMonths(1).withDayOfMonth(safePayday)
+            if (!now.isBefore(thisMonthPayday)) thisMonthPayday
+            else paydayIn(now.minusMonths(1))
         val paydayStartMs = paydayStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val weekStartMs = now.minusDays(now.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
+
+        // One pass over the transactions for every budget (instead of one pass per budget).
+        var globalSinceWeek = 0L
+        var globalSincePayday = 0L
+        val byCategorySinceWeek = HashMap<Long, Long>()
+        val byCategorySincePayday = HashMap<Long, Long>()
+        val todayMs = now.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        var todayExpense = 0L
+        val minStartMs = minOf(paydayStartMs, weekStartMs)
+        for (tx in transactions) {
+            if (tx.type != TransactionType.EXPENSE || tx.occurredAt < minStartMs) continue
+            val amount = tx.amountPositive
+            if (tx.occurredAt >= paydayStartMs) {
+                globalSincePayday += amount
+                byCategorySincePayday[tx.categoryId] = (byCategorySincePayday[tx.categoryId] ?: 0L) + amount
+            }
+            if (tx.occurredAt >= weekStartMs) {
+                globalSinceWeek += amount
+                byCategorySinceWeek[tx.categoryId] = (byCategorySinceWeek[tx.categoryId] ?: 0L) + amount
+            }
+            if (tx.occurredAt >= todayMs) todayExpense += amount
+        }
 
         val budgetStatuses = budgets.map { budget ->
-            val periodStart = when (budget.period) {
-                BudgetPeriod.WEEKLY -> now.minusDays(now.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
-                BudgetPeriod.MONTHLY -> paydayStartMs
+            val weekly = budget.period == BudgetPeriod.WEEKLY
+            val spent = if (budget.scope.key == "global") {
+                if (weekly) globalSinceWeek else globalSincePayday
+            } else {
+                val map = if (weekly) byCategorySinceWeek else byCategorySincePayday
+                budget.categoryId?.let { map[it] } ?: 0L
             }
-            val spent = transactions
-                .asSequence()
-                .filter { it.type == TransactionType.EXPENSE }
-                .filter { it.occurredAt >= periodStart }
-                .filter { budget.scope.key == "global" || it.categoryId == budget.categoryId }
-                .sumOf { it.amountPositive }
             BudgetStatus(budget, spent)
         }
 
         val overshoot = budgetStatuses.sumOf { (it.spent - it.effectiveLimit).coerceAtLeast(0L) }
 
         val nextPaydayDate =
-            if (now.dayOfMonth < safePayday) now.withDayOfMonth(safePayday)
-            else now.plusMonths(1).withDayOfMonth(safePayday)
+            if (now.isBefore(thisMonthPayday)) thisMonthPayday
+            else paydayIn(now.plusMonths(1))
 
+        // Occurrences from today to payday. A stale nextDate (worker not run for months) is jumped
+        // forward arithmetically, so old daily rules are still reserved instead of silently dropped.
         val recurringUntilPayday = recurringRules
             .asSequence()
-            .filter { it.isActive && it.type == TransactionType.EXPENSE }
+            .filter { it.isActive && it.type == TransactionType.EXPENSE && it.amountPositive > 0L }
             .sumOf { rule ->
-                var nextDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+                val start = rule.nextLocalDate(zoneId) ?: return@sumOf 0L
+                val anchor = rule.anchorDay(zoneId)
+                val echeance = rule.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
+                var nextDate = rule.cadence.firstOnOrAfter(start, now, anchor)
                 var total = 0L
                 var guard = 0
-                while (!nextDate.isAfter(nextPaydayDate) && guard < 120) {
-                    if (!nextDate.isBefore(now)) total += rule.amountPositive
-                    nextDate = rule.cadence.advance(nextDate)
+                while (!nextDate.isAfter(nextPaydayDate) && guard < 400) {
+                    if (echeance != null && nextDate.isAfter(echeance)) break
+                    total += rule.amountPositive
+                    nextDate = rule.cadence.advance(nextDate, anchor)
                     guard++
                 }
                 total
@@ -82,11 +114,6 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
         val daysUntilPayday = java.time.temporal.ChronoUnit.DAYS.between(now, nextPaydayDate).coerceAtLeast(1L)
         val dailySafeSpendRaw = (bufferUntilPayday / daysUntilPayday).coerceAtLeast(0L)
 
-        val todayMs = now.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val todayExpense = transactions
-            .asSequence()
-            .filter { it.type == TransactionType.EXPENSE && it.occurredAt >= todayMs }
-            .sumOf { it.amountPositive }
         val dailySafeSpend = (dailySafeSpendRaw - todayExpense).coerceAtLeast(0L)
 
         val expenseProfile = buildExpenseWindowProfile(

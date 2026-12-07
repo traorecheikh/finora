@@ -12,6 +12,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import com.finora.app.data.local.datastore.PreferenceManager
 import java.time.Instant
@@ -56,36 +57,38 @@ class ReportViewModel @Inject constructor(
     private val preferenceManager: PreferenceManager
 ) : ViewModel() {
 
+    private val zoneId: ZoneId = ZoneId.systemDefault()
+    private val reportYear: Int = LocalDate.now(zoneId).year
+    /** Half-open year window [Jan 1 00:00, next Jan 1 00:00). */
+    private val yearStartMs: Long = LocalDate.of(reportYear, 1, 1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+    private val nextYearStartMs: Long = LocalDate.of(reportYear + 1, 1, 1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+
+    /** Year transactions + net worth strictly before the year (SQL SUM). */
+    private val yearData = transactionRepository.observeTransactionsBetween(yearStartMs, nextYearStartMs)
+        .map { txs -> txs to transactionRepository.getBalanceBefore(yearStartMs) }
+
     val uiState: StateFlow<ReportUiState> = combine(
-        transactionRepository.getAllTransactions(),
+        yearData,
         goalRepository.getAllGoals(),
         categoryRepository.getAllCategories(),
         preferenceManager.userName
-    ) { transactions, goals, categories, name ->
-        val zoneId = ZoneId.systemDefault()
+    ) { (yearTxs, balanceBeforeYear), goals, categories, name ->
         val now = LocalDate.now(zoneId)
-        val year = now.year
-        
-        val yearTxs = transactions.filter {
-            Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).year == year
-        }
-        
+        val year = reportYear
+        val transactions = yearTxs
+
         // Even if empty, we want to show current year progress
         val incomeYear = yearTxs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
         val expenseYear = yearTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
-        
-        val txsBeforeYear = transactions.filter {
-            Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).year < year
-        }
-        var startWorth = txsBeforeYear.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }
-        
-        // If user joined this year, fallback to signed value of first transaction.
-        if (startWorth == 0L && yearTxs.isNotEmpty()) {
-            val firstTx = yearTxs.minBy { it.occurredAt }
-            startWorth = if (firstTx.type == TransactionType.INCOME) firstTx.amountPositive else -firstTx.amountPositive
-        }
+
+        // Net worth on Jan 1 = everything strictly before the year. A user who joined this
+        // year starts at 0; the first transaction is counted once, inside the year flows.
+        val startWorth = balanceBeforeYear
 
         val endWorth = startWorth + (incomeYear - expenseYear)
+        // Same goal allocation as the goals screens.
+        val achievedGoals = com.finora.app.features.goals.GoalAllocation.allocate(goals, endWorth)
+            .values.count { it.isCompleted }
         val changePercent = if (startWorth > 0L) ((endWorth - startWorth).toDouble() / startWorth.toDouble()) * 100.0 else 0.0
         
         val monthFlows = yearTxs.groupBy { 
@@ -118,7 +121,7 @@ class ReportViewModel @Inject constructor(
         val personality = when {
             savingsRate > 0.4 -> FinancialPersonality.MONK
             topCatName == "Alimentation" || topCatName == "Restaurant" -> FinancialPersonality.GOURMET
-            goals.any { it.isCompleted } -> FinancialPersonality.STRATEGIST
+            achievedGoals > 0 -> FinancialPersonality.STRATEGIST
             topCatName == "Loisirs" || topCatName == "Voyage" -> FinancialPersonality.HEDONIST
             incomeYear > 5_000_000L -> FinancialPersonality.WHALE
             else -> FinancialPersonality.STRATEGIST
@@ -163,7 +166,7 @@ class ReportViewModel @Inject constructor(
             topCategoryName = topCatName,
             topCategoryPercent = topCatPercent,
             topCategoryColor = topCat?.color,
-            goalsAchievedCount = goals.count { it.isCompleted },
+            goalsAchievedCount = achievedGoals,
             totalGoalsCount = goals.size,
             savingsRate = savingsRate,
             userName = name ?: "Investisseur",

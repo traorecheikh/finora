@@ -34,6 +34,13 @@ interface WaveSuggestionDao {
     )
     suspend fun existsRecentDuplicate(rawText: String, minDetectedAt: Long): Boolean
 
+    /** Compare-and-set on status. Returns the number of rows changed (0 or 1). */
+    @Query("UPDATE wave_suggestions SET status = :toStatus WHERE id = :id AND status = :fromStatus")
+    suspend fun transitionStatus(id: Long, fromStatus: String, toStatus: String): Int
+
+    @Query("SELECT id FROM wave_suggestions WHERE status = 'pending'")
+    suspend fun getPendingIds(): List<Long>
+
     @Query("UPDATE wave_suggestions SET status = 'ignored' WHERE status = 'pending'")
     suspend fun ignoreAllPending(): Int
 }

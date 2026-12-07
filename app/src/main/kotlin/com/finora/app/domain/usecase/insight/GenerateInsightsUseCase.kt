@@ -74,12 +74,14 @@ class GenerateInsightsUseCase @Inject constructor(
         val oneTwentyDaysAgoMs = now.minusSeconds(120L * 24 * 3600).toEpochMilli()
         val zoneId = ZoneId.systemDefault()
 
-        val recent = transactions.filter {
-            Instant.ofEpochMilli(it.occurredAt).isAfter(thirtyDaysAgo)
+        // Single pass with raw epoch comparisons (no per-row Instant/ZonedDateTime allocation).
+        val recent = ArrayList<Transaction>()
+        var incomeAll = 0L
+        var expenseAll = 0L
+        for (t in transactions) {
+            if (t.type == TransactionType.INCOME) incomeAll += t.amountPositive else expenseAll += t.amountPositive
+            if (t.occurredAt > thirtyDaysAgoMs) recent += t
         }
-
-        val incomeAll = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
-        val expenseAll = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
         val currentBalance = incomeAll - expenseAll
 
         val income30 = recent.filter { it.type == TransactionType.INCOME && it.source != "initial" }.sumOf { it.amountPositive }
@@ -90,8 +92,8 @@ class GenerateInsightsUseCase @Inject constructor(
             insights += Insight(
                 id = "negative_balance",
                 kind = "alert",
-                title = "Solde négatif détecté",
-                action = "Votre solde est négatif (${currentBalance.formatFcfa()}). Réduisez vos dépenses ou ajoutez un revenu.",
+                title = "Solde négatif",
+                action = "Solde : ${currentBalance.formatFcfa()}. Réduisez vos dépenses.",
                 expectedImpact = kotlin.math.abs(currentBalance),
                 confidence = 1.0,
                 urgency = "critique",
@@ -106,8 +108,8 @@ class GenerateInsightsUseCase @Inject constructor(
             insights += Insight(
                 id = "expenses_exceed_income",
                 kind = "warning",
-                title = "Dépenses supérieures aux revenus",
-                action = "Ce mois-ci, vos dépenses (${expense30.formatFcfa()}) dépassent vos revenus (${income30.formatFcfa()}).",
+                title = "Dépenses > revenus",
+                action = "${expense30.formatFcfa()} dépensés pour ${income30.formatFcfa()} reçus.",
                 expectedImpact = expense30 - income30,
                 confidence = 0.95,
                 urgency = "élevée",
@@ -124,8 +126,8 @@ class GenerateInsightsUseCase @Inject constructor(
                 insights += Insight(
                     id = "low_savings_rate",
                     kind = "tip",
-                    title = "Taux d'épargne faible",
-                    action = "Votre taux d'épargne est de ${"%.1f".format(savingsRate * 100)}%. Visez au moins 20%.",
+                    title = "Épargne faible",
+                    action = "Épargne : ${"%.1f".format(savingsRate * 100)} %. Visez 20 %.",
                     expectedImpact = (targetSavings - currentSavings).coerceAtLeast(0L),
                     confidence = 0.9,
                     urgency = "modérée",
@@ -141,7 +143,7 @@ class GenerateInsightsUseCase @Inject constructor(
                 id = "no_recent_income",
                 kind = "alert",
                 title = "Aucun revenu récent",
-                action = "Aucun revenu enregistré au cours des 30 derniers jours. Vérifiez vos sources de revenus.",
+                action = "Aucun revenu depuis 30 jours.",
                 expectedImpact = 0L,
                 confidence = 0.85,
                 urgency = "élevée",
@@ -166,8 +168,8 @@ class GenerateInsightsUseCase @Inject constructor(
                 insights += Insight(
                     id = "large_single_expense",
                     kind = "info",
-                    title = "Dépense majeure isolée",
-                    action = "Cette dépense (${largeExpense.amountPositive.formatFcfa()}) représente plus de ${(sensitivityFactor * 100).toInt()}% de votre revenu. Une vigilance accrue est conseillée cette semaine.",
+                    title = "Grosse dépense",
+                    action = "${largeExpense.amountPositive.formatFcfa()} : plus de ${(sensitivityFactor * 100).toInt()} % du revenu.",
                     expectedImpact = largeExpense.amountPositive,
                     confidence = 0.85,
                     urgency = "faible",
@@ -181,8 +183,8 @@ class GenerateInsightsUseCase @Inject constructor(
             insights += Insight(
                 id = "good_savings",
                 kind = "positive",
-                title = "Bonne maîtrise des dépenses",
-                action = "Vous épargnez ${"%.1f".format(((income30 - expense30).toDouble() / income30.toDouble()) * 100)}% de vos revenus ce mois. Continuez ainsi !",
+                title = "Dépenses maîtrisées",
+                action = "Vous épargnez ${"%.1f".format(((income30 - expense30).toDouble() / income30.toDouble()) * 100)} % ce mois.",
                 expectedImpact = income30 - expense30,
                 confidence = 0.9,
                 urgency = "aucune",
@@ -208,8 +210,8 @@ class GenerateInsightsUseCase @Inject constructor(
                 insights += Insight(
                     id = "lifestyle_inflation",
                     kind = "warning",
-                    title = "Inflation de style de vie détectée",
-                    action = "Vos revenus ont augmenté, mais vos dépenses discrétionnaires progressent plus vite. Ajustez vos plafonds de loisirs et shopping.",
+                    title = "Train de vie en hausse",
+                    action = "Vos loisirs augmentent plus vite que vos revenus.",
                     expectedImpact = (recentDiscretionary - priorDiscretionary).coerceAtLeast(0L),
                     confidence = 0.74,
                     urgency = "modérée",
@@ -228,15 +230,27 @@ class GenerateInsightsUseCase @Inject constructor(
                 AnomalySensitivity.BALANCED -> 2.5
                 AnomalySensitivity.RELAXED -> 4.0
             }
-            val dynamicThreshold = maxOf(10_000L, (median + (stdDev * sensitivityMultiplier)).toLong())
+            // With little weekend history, the threshold is a share of income that depends on sensitivity
+            // (otherwise every sensitivity collapses to the same 10 000 floor).
+            val incomeShare = when (config.anomalySensitivity) {
+                AnomalySensitivity.STRICT -> 0.10
+                AnomalySensitivity.BALANCED -> 0.15
+                AnomalySensitivity.RELAXED -> 0.20
+            }
+            val statThreshold = (median + (stdDev * sensitivityMultiplier)).toLong()
+            val dynamicThreshold = if (weekendBaseline.size < 3) {
+                maxOf(10_000L, statThreshold, (income30 * incomeShare).toLong())
+            } else {
+                maxOf(10_000L, statThreshold)
+            }
             val weekendImpulse = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { val day = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).dayOfWeek; day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY }.maxByOrNull { it.amountPositive }
-            if (weekendImpulse != null && weekendImpulse.amountPositive >= dynamicThreshold) {
+            if (weekendImpulse != null && weekendImpulse.amountPositive > dynamicThreshold) {
                 insights += Insight(
                     id = "weekend_impulse",
                     kind = "warning",
-                    title = "Alerte week-end atypique",
-                    action = "Dépense de ${weekendImpulse.amountPositive.formatFcfa()} détectée. Surveillez vos prochains loisirs pour garder le cap.",
-                    expectedImpact = weekendImpulse.amountPositive - median,
+                    title = "Week-end coûteux",
+                    action = "${weekendImpulse.amountPositive.formatFcfa()} dépensés ce week-end.",
+                    expectedImpact = (weekendImpulse.amountPositive - median).coerceAtLeast(0L),
                     confidence = 0.80,
                     urgency = "modérée",
                     reasonCode = "WEEKEND_OUTLIER_HIGH_SPEND"
@@ -246,13 +260,17 @@ class GenerateInsightsUseCase @Inject constructor(
 
         // Rule 9: Late-night spike
         if (config.anomalyRulesEnabled && income30 > 0L) {
-            val lateNightExpense = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { it.source != "recurring" }.filter { val hour = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).hour; hour in 0..5 }.maxByOrNull { it.amountPositive }
+            val lateNightExpense = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { it.source != "recurring" }.filter {
+                // Exactly 00:00:00.000 is a date-only entry (manual date picker, import), not a purchase at midnight.
+                val time = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId)
+                time.hour in 0..5 && !(time.hour == 0 && time.minute == 0 && time.second == 0 && time.nano == 0)
+            }.maxByOrNull { it.amountPositive }
             if (lateNightExpense != null && lateNightExpense.amountPositive > 10_000L) {
                 insights += Insight(
                     id = "late_night_spike",
                     kind = "warning",
-                    title = "Activité nocturne inhabituelle",
-                    action = "Une dépense de ${lateNightExpense.amountPositive.formatFcfa()} a été effectuée tard dans la nuit. Était-ce prévu ?",
+                    title = "Dépense nocturne",
+                    action = "${lateNightExpense.amountPositive.formatFcfa()} dépensés la nuit. Prévu ?",
                     expectedImpact = lateNightExpense.amountPositive,
                     confidence = 0.75,
                     urgency = "modérée",
@@ -266,11 +284,23 @@ class GenerateInsightsUseCase @Inject constructor(
             data class PatternKey(val merchantKey: String, val amount: Long)
             fun merchantKey(tx: Transaction): String = tx.normalizedMerchant ?: tx.merchant?.lowercase()?.trim() ?: ""
 
-            val patterns = transactions
-                .asSequence()
-                .filter { it.type == TransactionType.EXPENSE }
-                .filter { merchantKey(it).isNotBlank() }
-                .groupBy { PatternKey(merchantKey(it), it.amountPositive) }
+            // Only patterns still alive (charged in the last 30 days) can be a subscription to act on;
+            // older rows are looked up against those keys instead of grouping the whole history.
+            val ghostWindowStartMs = now.minusSeconds(400L * 24 * 3600).toEpochMilli()
+            val patterns = HashMap<PatternKey, MutableList<Transaction>>()
+            for (t in recent) {
+                if (t.type != TransactionType.EXPENSE) continue
+                val k = merchantKey(t)
+                if (k.isBlank()) continue
+                patterns.getOrPut(PatternKey(k, t.amountPositive)) { ArrayList(2) }
+            }
+            if (patterns.isNotEmpty()) {
+                for (t in transactions) {
+                    if (t.type != TransactionType.EXPENSE || t.occurredAt < ghostWindowStartMs) continue
+                    val k = t.normalizedMerchant ?: t.merchant?.lowercase()?.trim() ?: continue
+                    patterns[PatternKey(k, t.amountPositive)]?.add(t)
+                }
+            }
 
             patterns.forEach { (key, occurrences) ->
                 if (occurrences.size >= 2) {
@@ -281,8 +311,8 @@ class GenerateInsightsUseCase @Inject constructor(
                         ChronoUnit.DAYS.between(d1, d2)
                     }
                     // All intervals must match the same cadence band — prevents single-coincidence false positives
-                    val periodicMatch = intervals.all { it in 6..8 } ||
-                        intervals.all { it in 25..35 } ||
+                    // Monthly or yearly only: same-price weekly purchases are groceries/transport, not subscriptions.
+                    val periodicMatch = intervals.all { it in 25..35 } ||
                         intervals.all { it in 360..370 }
 
                     if (periodicMatch) {
@@ -291,8 +321,8 @@ class GenerateInsightsUseCase @Inject constructor(
                         insights += Insight(
                             id = uniqueId,
                             kind = "warning",
-                            title = "Nouvel abonnement potentiel",
-                            action = "Charge récurrente détectée : \"$merchantLabel\" (${key.amount.formatFcfa()}). S'agit-il d'un abonnement à suivre ?",
+                            title = "Abonnement possible",
+                            action = "$merchantLabel : ${key.amount.formatFcfa()} chaque mois. À suivre ?",
                             expectedImpact = key.amount,
                             confidence = 0.85,
                             urgency = "modérée",
@@ -312,8 +342,8 @@ class GenerateInsightsUseCase @Inject constructor(
             insights += Insight(
                 id = "debt_no_plan",
                 kind = "tip",
-                title = "Dette sans plan de remboursement",
-                action = "${noPlanDebts.size} dette${if (noPlanDebts.size > 1) "s" else ""} n'ont pas de plan. Configurez un remboursement pour éviter les oublis.",
+                title = "Dette sans plan",
+                action = "${noPlanDebts.size} dette${if (noPlanDebts.size > 1) "s" else ""} sans remboursement prévu.",
                 expectedImpact = noPlanDebts.sumOf { it.remainingAmount },
                 confidence = 0.9,
                 urgency = "modérée",
@@ -321,13 +351,22 @@ class GenerateInsightsUseCase @Inject constructor(
             )
         }
 
-        val almostDoneDebts = debts.filter { !it.isCompleted && it.remainingAmount <= (it.originalAmount * 0.10).toLong() }
+        // A 0/0 or already-zero debt is not "almost" anything; only a real, still-open balance counts.
+        val almostDoneDebts = debts.filter {
+            !it.isCompleted && it.originalAmount > 0L && it.remainingAmount > 0L &&
+                it.remainingAmount <= it.originalAmount / 10L
+        }
         almostDoneDebts.forEach { debt ->
+            val iOwe = debt.direction == DebtDirection.I_OWE
             insights += Insight(
                 id = "debt_almost_done_${debt.id}",
                 kind = "win",
-                title = "Dette presque soldée",
-                action = "Il ne reste que ${debt.remainingAmount.formatFcfa()} à rembourser à ${debt.counterparty}. Vous y êtes presque !",
+                title = if (iOwe) "Dette presque soldée" else "Créance presque récupérée",
+                action = if (iOwe) {
+                    "Plus que ${debt.remainingAmount.formatFcfa()} à rendre à ${debt.counterparty}."
+                } else {
+                    "${debt.counterparty} vous doit encore ${debt.remainingAmount.formatFcfa()}."
+                },
                 expectedImpact = debt.remainingAmount,
                 confidence = 1.0,
                 urgency = "positive",
@@ -346,7 +385,7 @@ class GenerateInsightsUseCase @Inject constructor(
                 id = "creditor_overdue_${debt.id}",
                 kind = "alert",
                 title = "Créance en retard",
-                action = "${debt.counterparty} devait vous rembourser ${debt.remainingAmount.formatFcfa()}. La date limite est dépassée.",
+                action = "${debt.counterparty} vous doit ${debt.remainingAmount.formatFcfa()}, échéance dépassée.",
                 expectedImpact = debt.remainingAmount,
                 confidence = 1.0,
                 urgency = "élevée",

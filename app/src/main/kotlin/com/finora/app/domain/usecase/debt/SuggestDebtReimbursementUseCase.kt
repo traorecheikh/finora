@@ -12,8 +12,15 @@ data class ReimbursementPlan(
     val estimatedMonths: Double,
     val monthlyImpact: Long,
     val isAffordable: Boolean,
-    val tag: String
-)
+    val tag: String,
+    /**
+     * Amount of the final payment. Every other payment is [amountPerPeriod]; the last one takes the
+     * remainder so that the plan repays exactly the debt (never less, never more).
+     */
+    val lastPaymentAmount: Long = amountPerPeriod
+) {
+    val totalAmount: Long get() = amountPerPeriod * (totalPeriods - 1).coerceAtLeast(0) + lastPaymentAmount
+}
 
 class SuggestDebtReimbursementUseCase @Inject constructor() {
 
@@ -24,70 +31,47 @@ class SuggestDebtReimbursementUseCase @Inject constructor() {
         startDate: LocalDate? = null,
         now: LocalDate = LocalDate.now()
     ): List<ReimbursementPlan> {
+        if (debtAmount <= 0L) return emptyList()
         val effectiveStart = startDate ?: now
-        val plans = mutableListOf<ReimbursementPlan>()
 
-        if (deadlineDate != null) {
-            val deadline = java.time.Instant.ofEpochMilli(deadlineDate)
-                .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        return if (deadlineDate != null) {
+            val deadline = runCatching {
+                java.time.Instant.ofEpochMilli(deadlineDate).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            }.getOrNull() ?: effectiveStart
             val totalDays = ChronoUnit.DAYS.between(effectiveStart, deadline).coerceAtLeast(1)
-            val totalWeeks = (totalDays / 7.0).coerceAtLeast(1.0)
-            val totalBimonths = (totalDays / 60.0).coerceAtLeast(1.0)
             val totalMonths = (totalDays / 30.0).coerceAtLeast(1.0)
-
-            plans += buildPlan(
-                cadence = Cadence.WEEKLY,
-                amountPerPeriod = (debtAmount / totalWeeks).toLong().coerceAtLeast(1L),
-                totalPeriods = totalWeeks.toInt().coerceAtLeast(1),
-                estimatedMonths = totalMonths,
-                dailySafeSpend = dailySafeSpend,
-                tag = "Progressif"
-            )
-            plans += buildPlan(
-                cadence = Cadence.MONTHLY,
-                amountPerPeriod = (debtAmount / totalMonths).toLong().coerceAtLeast(1L),
-                totalPeriods = totalMonths.toInt().coerceAtLeast(1),
-                estimatedMonths = totalMonths,
-                dailySafeSpend = dailySafeSpend,
-                tag = "Équilibré"
-            )
-            plans += buildPlan(
-                cadence = Cadence.BIMONTHLY,
-                amountPerPeriod = (debtAmount / totalBimonths).toLong().coerceAtLeast(1L),
-                totalPeriods = totalBimonths.toInt().coerceAtLeast(1),
-                estimatedMonths = totalMonths,
-                dailySafeSpend = dailySafeSpend,
-                tag = "Flexible"
+            listOf(
+                buildPlan(Cadence.WEEKLY, debtAmount, periods = totalDays / 7, totalMonths, dailySafeSpend, "Progressif"),
+                buildPlan(Cadence.MONTHLY, debtAmount, periods = totalDays / 30, totalMonths, dailySafeSpend, "Équilibré"),
+                buildPlan(Cadence.BIMONTHLY, debtAmount, periods = totalDays / 60, totalMonths, dailySafeSpend, "Flexible")
             )
         } else {
             val horizonMonths = 12.0
-            plans += buildPlan(
-                cadence = Cadence.WEEKLY,
-                amountPerPeriod = (debtAmount / 52.0).toLong().coerceAtLeast(1L),
-                totalPeriods = 52,
-                estimatedMonths = horizonMonths,
-                dailySafeSpend = dailySafeSpend,
-                tag = "Progressif"
-            )
-            plans += buildPlan(
-                cadence = Cadence.MONTHLY,
-                amountPerPeriod = (debtAmount / 12.0).toLong().coerceAtLeast(1L),
-                totalPeriods = 12,
-                estimatedMonths = horizonMonths,
-                dailySafeSpend = dailySafeSpend,
-                tag = "Équilibré"
-            )
-            plans += buildPlan(
-                cadence = Cadence.BIMONTHLY,
-                amountPerPeriod = (debtAmount / 6.0).toLong().coerceAtLeast(1L),
-                totalPeriods = 6,
-                estimatedMonths = horizonMonths,
-                dailySafeSpend = dailySafeSpend,
-                tag = "Flexible"
+            listOf(
+                buildPlan(Cadence.WEEKLY, debtAmount, periods = 52, horizonMonths, dailySafeSpend, "Progressif"),
+                buildPlan(Cadence.MONTHLY, debtAmount, periods = 12, horizonMonths, dailySafeSpend, "Équilibré"),
+                buildPlan(Cadence.BIMONTHLY, debtAmount, periods = 6, horizonMonths, dailySafeSpend, "Flexible")
             )
         }
+    }
 
-        return plans
+    /**
+     * Splits [debtAmount] into at most [periods] payments (at least one): equal payments rounded up,
+     * the last one taking the remainder, so the total is exactly the debt.
+     */
+    private fun buildPlan(
+        cadence: Cadence,
+        debtAmount: Long,
+        periods: Long,
+        estimatedMonths: Double,
+        dailySafeSpend: Long,
+        tag: String
+    ): ReimbursementPlan {
+        val maxPeriods = periods.coerceIn(1L, debtAmount)
+        val perPeriod = (debtAmount + maxPeriods - 1) / maxPeriods
+        val totalPeriods = (debtAmount + perPeriod - 1) / perPeriod
+        val last = debtAmount - perPeriod * (totalPeriods - 1)
+        return buildPlan(cadence, perPeriod, totalPeriods.toInt(), estimatedMonths, dailySafeSpend, tag, last)
     }
 
     private fun buildPlan(
@@ -96,7 +80,8 @@ class SuggestDebtReimbursementUseCase @Inject constructor() {
         totalPeriods: Int,
         estimatedMonths: Double,
         dailySafeSpend: Long,
-        tag: String
+        tag: String,
+        lastPaymentAmount: Long
     ): ReimbursementPlan {
         val monthlyImpact: Long = when (cadence) {
             Cadence.WEEKLY -> (amountPerPeriod.toDouble() * 4.345).toLong()
@@ -115,7 +100,8 @@ class SuggestDebtReimbursementUseCase @Inject constructor() {
             estimatedMonths = estimatedMonths,
             monthlyImpact = monthlyImpact,
             isAffordable = isAffordable,
-            tag = tag
+            tag = tag,
+            lastPaymentAmount = lastPaymentAmount
         )
     }
 }

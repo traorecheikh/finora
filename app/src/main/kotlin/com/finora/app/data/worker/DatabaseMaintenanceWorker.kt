@@ -26,7 +26,8 @@ class DatabaseMaintenanceWorker @AssistedInject constructor(
             Result.success()
         }.getOrElse { error ->
             Log.e("DatabaseMaintenance", "Maintenance failed", error)
-            Result.retry()
+            // Periodic work: just try again next week instead of retry-looping a heavy VACUUM.
+            Result.failure()
         }
     }
 

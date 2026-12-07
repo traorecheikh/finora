@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -60,6 +61,15 @@ sealed class TransactionEvent {
     data class Message(val text: String) : TransactionEvent()
 }
 
+/** Prefill for the "Modifier" form of a Wave suggestion. Book [totalAmount]. */
+data class WaveDraftPrefill(
+    val suggestionId: Long,
+    /** amount + fee for expenses (amount - fee for income): what really moved. */
+    val totalAmount: Long,
+    val baseAmount: Long,
+    val fee: Long
+)
+
 @HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
 class TransactionsViewModel @Inject constructor(
@@ -67,6 +77,7 @@ class TransactionsViewModel @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val templateRepository: TransactionTemplateRepository,
     private val waveSuggestionRepository: WaveSuggestionRepository,
+    private val waveBookingService: com.finora.app.features.wave.WaveBookingService,
     private val merchantCategoryLearningRepository: MerchantCategoryLearningRepository,
     private val preferenceManager: PreferenceManager,
     private val detectDuplicatesUseCase: DetectDuplicatesUseCase,
@@ -102,6 +113,10 @@ class TransactionsViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TransactionFilter("", null, null))
 
+    private val _pagingError = MutableStateFlow<String?>(null)
+    /** Non-null when the list failed to load; show it with a "Réessayer" button. */
+    val pagingError: StateFlow<String?> = _pagingError.asStateFlow()
+
     val transactions: kotlinx.coroutines.flow.Flow<PagingData<Transaction>> = filters
         .flatMapLatest { filter ->
             repository.getPagedTransactions(
@@ -110,7 +125,26 @@ class TransactionsViewModel @Inject constructor(
                 range = filter.range
             )
         }
+        .catch { error ->
+            _pagingError.value = PAGING_ERROR_MESSAGE
+            android.util.Log.w("TransactionsViewModel", "paging failed", error)
+            emit(PagingData.empty())
+        }
         .cachedIn(viewModelScope)
+
+    /**
+     * Call from the UI with `lazyItems.loadState` (e.g. in a LaunchedEffect) so load
+     * errors raised inside the PagingSource surface in [pagingError].
+     */
+    fun onPagingLoadStateChanged(loadState: androidx.paging.CombinedLoadStates) {
+        val failed = listOf(loadState.refresh, loadState.append, loadState.prepend)
+            .any { it is androidx.paging.LoadState.Error }
+        _pagingError.value = if (failed) PAGING_ERROR_MESSAGE else null
+    }
+
+    fun clearPagingError() {
+        _pagingError.value = null
+    }
 
     val categories: StateFlow<Map<Long, Category>> = categoryRepository.getAllCategories()
         .map { list -> list.associateBy { it.id } }
@@ -145,21 +179,40 @@ class TransactionsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.6f)
 
     private val _waveSuggestionDraft = MutableStateFlow<WaveSuggestion?>(null)
+    /**
+     * Draft for the "Modifier" form. NOTE: [WaveSuggestion.amount] here already includes
+     * the fee (same rule as "Ajouter"); [WaveSuggestion.fee] is kept for metadata only.
+     * Do not add the fee again. Prefer [waveDraftPrefill].
+     */
     val waveSuggestionDraft: StateFlow<WaveSuggestion?> = _waveSuggestionDraft.asStateFlow()
+
+    private val _waveDraftPrefill = MutableStateFlow<WaveDraftPrefill?>(null)
+    val waveDraftPrefill: StateFlow<WaveDraftPrefill?> = _waveDraftPrefill.asStateFlow()
 
     fun loadWaveSuggestion(id: Long) {
         viewModelScope.launch {
             val suggestion = waveSuggestionRepository.getById(id)
-            if (suggestion != null) {
-                val fee = suggestion.fee ?: com.finora.app.features.wave.WaveParser.extractFee(suggestion.rawText) ?: 0L
-                _waveSuggestionDraft.value = suggestion.copy(amount = suggestion.amount, fee = fee)
-                _categorySuggestion.value = suggestCategoryForMerchantUseCase(suggestion.counterparty, autoCatConfidenceThreshold.value)
+            if (suggestion == null || suggestion.status != WaveSuggestionRepository.STATUS_PENDING) {
+                waveBookingService.cancelNotification(id)
+                _event.emit(TransactionEvent.Message("Suggestion déjà traitée"))
+                return@launch
             }
+            val fee = com.finora.app.features.wave.WaveAmounts.resolveFee(suggestion)
+            val total = com.finora.app.features.wave.WaveAmounts.bookedAmount(suggestion.type, suggestion.amount, fee)
+            _waveDraftPrefill.value = WaveDraftPrefill(
+                suggestionId = suggestion.id,
+                totalAmount = total,
+                baseAmount = suggestion.amount,
+                fee = fee
+            )
+            _waveSuggestionDraft.value = suggestion.copy(amount = total, fee = fee)
+            _categorySuggestion.value = suggestCategoryForMerchantUseCase(suggestion.counterparty, autoCatConfidenceThreshold.value)
         }
     }
 
     fun clearWaveSuggestionDraft() {
         _waveSuggestionDraft.value = null
+        _waveDraftPrefill.value = null
     }
 
     fun setSearchQuery(q: String) { _searchQuery.value = q }
@@ -247,10 +300,7 @@ class TransactionsViewModel @Inject constructor(
                 return@launch
             }
 
-            repository.insertTransaction(newTransaction)
-            if (waveSuggestionId != null) {
-                waveSuggestionRepository.accept(waveSuggestionId)
-            }
+            if (!persistNewTransaction(newTransaction, waveSuggestionId)) return@launch
             maybeLearnCategory(
                 transaction = newTransaction,
                 allowLearning = categoryId != null
@@ -258,22 +308,39 @@ class TransactionsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Inserts the transaction. For a Wave suggestion the insert is tied to an atomic
+     * "pending -> accepted" transition, so a suggestion already booked from the
+     * notification (or by a double tap) is never booked twice.
+     */
+    private suspend fun persistNewTransaction(transaction: Transaction, waveSuggestionId: Long?): Boolean {
+        if (waveSuggestionId == null) {
+            repository.insertTransaction(transaction)
+            return true
+        }
+        return when (waveBookingService.acceptEdited(waveSuggestionId, transaction)) {
+            is com.finora.app.features.wave.WaveHandleResult.Done -> {
+                clearWaveSuggestionDraft()
+                true
+            }
+            com.finora.app.features.wave.WaveHandleResult.AlreadyHandled -> {
+                clearWaveSuggestionDraft()
+                _event.emit(TransactionEvent.Message("Suggestion déjà traitée"))
+                false
+            }
+        }
+    }
+
     fun forceSaveTransaction(transaction: Transaction, waveSuggestionId: Long? = null) {
         viewModelScope.launch {
-            repository.insertTransaction(transaction)
-            if (waveSuggestionId != null) {
-                waveSuggestionRepository.accept(waveSuggestionId)
-            }
+            if (!persistNewTransaction(transaction, waveSuggestionId)) return@launch
             maybeLearnCategory(transaction = transaction, allowLearning = true)
         }
     }
 
     fun forceSaveAfterRisk(transaction: Transaction, waveSuggestionId: Long? = null) {
         viewModelScope.launch {
-            repository.insertTransaction(transaction)
-            if (waveSuggestionId != null) {
-                waveSuggestionRepository.accept(waveSuggestionId)
-            }
+            if (!persistNewTransaction(transaction, waveSuggestionId)) return@launch
             transaction.normalizedMerchant?.let { merchant ->
                 preferenceManager.addCoPilotRiskOverrideMerchant(merchant)
             }
@@ -294,7 +361,18 @@ class TransactionsViewModel @Inject constructor(
                 merchant = normalizedMerchant.displayName,
                 normalizedMerchant = normalizedMerchant.normalizedKey
             )
-            repository.updateTransaction(updated)
+            // A recurring rule has at most one occurrence per timestamp (unique index).
+            val ruleId = updated.recurringRuleId
+            if (ruleId != null && repository.existsRecurringOccurrence(ruleId, updated.occurredAt, updated.id)) {
+                _event.emit(TransactionEvent.Message(RECURRING_DATE_CONFLICT_MESSAGE))
+                return@launch
+            }
+            try {
+                repository.updateTransaction(updated)
+            } catch (e: android.database.sqlite.SQLiteConstraintException) {
+                _event.emit(TransactionEvent.Message(RECURRING_DATE_CONFLICT_MESSAGE))
+                return@launch
+            }
 
             val merchantKey = updated.normalizedMerchant?.trim()?.lowercase().orEmpty()
             if (merchantKey.isNotBlank()) {
@@ -312,10 +390,33 @@ class TransactionsViewModel @Inject constructor(
         }
     }
 
+    private val _lastDeleted = MutableStateFlow<Transaction?>(null)
+    /** Last deleted transaction, restorable with [undoDelete]. */
+    val lastDeleted: StateFlow<Transaction?> = _lastDeleted.asStateFlow()
+
+    private val _deletedEvents = MutableSharedFlow<Transaction>(extraBufferCapacity = 4)
+    /** Emits each deleted transaction: show "Transaction supprimée" + "Annuler" -> [undoDelete]. */
+    val deletedEvents: SharedFlow<Transaction> = _deletedEvents
+
+    /** Deletes and emits on [deletedEvents]; [undoDelete] restores it with the same id. */
     fun deleteTransaction(transaction: Transaction) {
         viewModelScope.launch {
             repository.deleteTransaction(transaction)
+            _lastDeleted.value = transaction
+            _deletedEvents.emit(transaction)
         }
+    }
+
+    fun undoDelete(transaction: Transaction? = _lastDeleted.value) {
+        val toRestore = transaction ?: return
+        _lastDeleted.value = null
+        viewModelScope.launch {
+            repository.insertTransaction(toRestore) // same id, same recurring slot
+        }
+    }
+
+    fun clearUndo() {
+        _lastDeleted.value = null
     }
 
     fun saveTemplate(
@@ -364,11 +465,13 @@ class TransactionsViewModel @Inject constructor(
                 _event.emit(TransactionEvent.Message("Aucune ligne valide"))
                 return@launch
             }
-            val knownTransactions = repository.getAllTransactions().first().toMutableList()
+            val parsedRows = lines.map { parseBulkLine(it) }
+            val earliest = parsedRows.mapNotNull { it?.occurredAt }.minOrNull() ?: System.currentTimeMillis()
+            // Duplicate detection only needs rows near the imported dates, not the whole table.
+            val knownTransactions = repository.getTransactionsSince(earliest - 72 * 3600 * 1000L).toMutableList()
             var inserted = 0
             var skipped = 0
-            lines.forEach { line ->
-                val parsed = parseBulkLine(line)
+            parsedRows.forEach { parsed ->
                 if (parsed == null) {
                     skipped++
                     return@forEach
@@ -421,6 +524,11 @@ class TransactionsViewModel @Inject constructor(
 
     fun clearCategorySuggestion() {
         _categorySuggestion.value = null
+    }
+
+    companion object {
+        const val RECURRING_DATE_CONFLICT_MESSAGE = "Une occurrence existe déjà à cette date"
+        const val PAGING_ERROR_MESSAGE = "Chargement impossible. Réessayez."
     }
 
     private data class BulkRow(
