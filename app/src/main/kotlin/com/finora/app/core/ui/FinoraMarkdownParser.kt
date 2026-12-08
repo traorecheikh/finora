@@ -6,7 +6,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
-import com.finora.app.ui.theme.FinoraBlue
 
 /**
  * A simplified Markdown parser for Finora Assistant.
@@ -16,7 +15,7 @@ object FinoraMarkdownParser {
 
     @Composable
     fun parse(text: String): AnnotatedString {
-        val primaryColor = FinoraBlue
+        val primaryColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
         val boldStyle = SpanStyle(fontWeight = FontWeight.Bold, color = primaryColor)
         
         return buildAnnotatedString {

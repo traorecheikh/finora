@@ -1,57 +1,65 @@
 package com.finora.app.features.transactions
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.finora.app.core.ui.CategoryIcon
+import com.finora.app.core.ui.FinoraAmountField
 import com.finora.app.core.ui.FinoraBottomSheet
 import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraConfirmDialog
+import com.finora.app.core.ui.FinoraEmptyState
+import com.finora.app.core.ui.FinoraLoading
 import com.finora.app.core.ui.FinoraTextField
+import com.finora.app.core.ui.FinoraTimePickerDialog
+import com.finora.app.core.ui.formatDateFr
+import com.finora.app.core.ui.formatDateTimeFr
+import com.finora.app.core.ui.rememberUndoSnackbar
 import com.finora.app.core.util.formatFcfa
-import com.finora.app.core.util.toMoneyAmountOrNull
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.usecase.category.CategorySuggestion
 import com.finora.app.domain.usecase.transaction.DuplicateMatch
-import com.finora.app.ui.theme.FinoraBlue
-import com.finora.app.ui.theme.FinoraGreen
-import com.finora.app.ui.theme.FinoraRed
-import java.text.SimpleDateFormat
-import java.util.*
+import com.finora.app.ui.theme.negative
+import com.finora.app.ui.theme.positive
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+private enum class Period { All, Month, Week }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,7 +68,12 @@ fun TransactionsScreen(
     transactionId: Long? = null,
     categoryId: Long? = null,
     viewModel: TransactionsViewModel = hiltViewModel(),
-    onNavigateToDetail: (Long) -> Unit = {}
+    onNavigateToDetail: (Long) -> Unit = {},
+    /** Set by the detail screen: delete this id here so "Annuler" is offered. */
+    pendingDeleteId: Long? = null,
+    onPendingDeleteHandled: () -> Unit = {},
+    flashMessage: String? = null,
+    onFlashShown: () -> Unit = {},
 ) {
     val transactions = viewModel.transactions.collectAsLazyPagingItems()
     val categories by viewModel.categories.collectAsState()
@@ -68,40 +81,58 @@ fun TransactionsScreen(
     val categorySuggestion by viewModel.categorySuggestion.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedCategoryId by viewModel.selectedCategoryId.collectAsState()
-    val dateRange by viewModel.dateRange.collectAsState()
     val waveSuggestionDraft by viewModel.waveSuggestionDraft.collectAsState()
-    var showAddSheet by remember { mutableStateOf(false) }
-    var showBulkSheet by remember { mutableStateOf(false) }
+    val wavePrefill by viewModel.waveDraftPrefill.collectAsState()
+    val pagingError by viewModel.pagingError.collectAsState()
+    var period by rememberSaveable { mutableStateOf(Period.All) }
+    var showAddSheet by rememberSaveable { mutableStateOf(false) }
+    var showBulkSheet by rememberSaveable { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<Transaction?>(null) }
     var consumedRouteTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var duplicatePending by remember { mutableStateOf<Triple<Transaction, DuplicateMatch, Pair<Long?, Long?>>?>(null) }
     var balanceRiskPending by remember { mutableStateOf<Triple<Transaction, Long, Pair<Long?, Long?>>?>(null) }
-    var transactionToDelete by remember { mutableStateOf<Transaction?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val undo = rememberUndoSnackbar(snackbarHostState)
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(categoryId) {
-        if (categoryId != null) viewModel.selectCategory(categoryId)
-    }
-
+    LaunchedEffect(categoryId) { if (categoryId != null) viewModel.selectCategory(categoryId) }
     LaunchedEffect(transactionId) {
         if (transactionId != null && consumedRouteTransactionId != transactionId) {
             editingTransaction = viewModel.getTransactionById(transactionId)
             consumedRouteTransactionId = transactionId
         }
     }
-
-    LaunchedEffect(waveSuggestionId) {
-        if (waveSuggestionId != null) {
-            viewModel.loadWaveSuggestion(waveSuggestionId)
+    LaunchedEffect(waveSuggestionId) { if (waveSuggestionId != null) viewModel.loadWaveSuggestion(waveSuggestionId) }
+    LaunchedEffect(waveSuggestionDraft) { if (waveSuggestionDraft != null) showAddSheet = true }
+    LaunchedEffect(transactions.loadState) { viewModel.onPagingLoadStateChanged(transactions.loadState) }
+    LaunchedEffect(period) {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val start = when (period) {
+            Period.All -> null
+            Period.Month -> today.withDayOfMonth(1)
+            Period.Week -> today.minusDays(6)
+        }
+        viewModel.setDateRange(start?.let {
+            it.atStartOfDay(zone).toInstant().toEpochMilli() to today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        })
+    }
+    LaunchedEffect(pendingDeleteId) {
+        val id = pendingDeleteId ?: return@LaunchedEffect
+        onPendingDeleteHandled()
+        viewModel.getTransactionById(id)?.let(viewModel::deleteTransaction)
+    }
+    LaunchedEffect(flashMessage) {
+        val message = flashMessage ?: return@LaunchedEffect
+        onFlashShown()
+        snackbarHostState.showSnackbar(message)
+    }
+    LaunchedEffect(Unit) {
+        viewModel.deletedEvents.collect { tx ->
+            undo.show(this, "Supprimée", onUndo = { viewModel.undoDelete(tx) }, onExpire = { viewModel.clearUndo() })
         }
     }
-
-    LaunchedEffect(waveSuggestionDraft) {
-        if (waveSuggestionDraft != null) {
-            showAddSheet = true
-        }
-    }
-
     LaunchedEffect(Unit) {
         viewModel.event.collectLatest { event ->
             when (event) {
@@ -109,58 +140,57 @@ fun TransactionsScreen(
                     duplicatePending = Triple(event.pending, event.match, event.waveSuggestionId to event.fee)
                 is TransactionEvent.BalanceRiskDetected ->
                     balanceRiskPending = Triple(event.pending, event.projectedBalance, event.waveSuggestionId to event.fee)
-                is TransactionEvent.Message ->
-                    snackbarHostState.showSnackbar(event.text)
+                is TransactionEvent.Message -> snackbarHostState.showSnackbar(event.text)
             }
         }
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showAddSheet = true },
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Ajouter") },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            )
+        }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.padding(innerPadding).fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 100.dp),
-            verticalArrangement = Arrangement.spacedBy(0.dp)
+            contentPadding = PaddingValues(bottom = 100.dp)
         ) {
             item(key = "header") {
                 Column {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp, 16.dp, 16.dp, 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Transactions",
+                            "Opérations",
                             style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f).semantics { heading() }
                         )
-                        val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-                        IconButton(
-                            onClick = { 
-                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                showAddSheet = true 
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(FinoraBlue.copy(alpha = 0.1f), CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Ajouter",
-                                tint = FinoraBlue
-                            )
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "Plus d'actions")
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Ajouter plusieurs") },
+                                    onClick = { menuOpen = false; showBulkSheet = true }
+                                )
+                            }
                         }
                     }
                     FinoraTextField(
                         value = searchQuery,
                         onValueChange = { viewModel.setSearchQuery(it) },
-                        placeholder = "Rechercher transactions, marchands, notes…",
+                        placeholder = "Rechercher",
                         leadingIcon = Icons.Rounded.Search,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        shape = RoundedCornerShape(16.dp),
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { viewModel.setSearchQuery("") }) {
@@ -169,51 +199,30 @@ fun TransactionsScreen(
                             }
                         }
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedCategoryId == null,
-                            onClick = { viewModel.selectCategory(null) },
-                            label = { Text("Toutes") }
-                        )
+                    ChipRow {
+                        listOf(Period.All to "Tout", Period.Month to "Ce mois", Period.Week to "7 jours").forEach { (p, label) ->
+                            FilterChip(selected = period == p, onClick = { period = p }, label = { Text(label) })
+                        }
+                        VerticalDivider(Modifier.height(32.dp).padding(horizontal = 4.dp))
                         categories.values.forEach { category ->
                             FilterChip(
                                 selected = selectedCategoryId == category.id,
-                                onClick = { viewModel.selectCategory(category.id) },
+                                onClick = { viewModel.selectCategory(if (selectedCategoryId == category.id) null else category.id) },
                                 label = { Text(category.name) },
-                                leadingIcon = {
-                                    CategoryIcon(category.icon, null, modifier = Modifier.size(18.dp))
-                                }
+                                leadingIcon = { CategoryIcon(category.icon, null, modifier = Modifier.size(18.dp)) }
                             )
                         }
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = { showBulkSheet = true }) {
-                            Text("Saisie groupée")
-                        }
-                    }
                     if (templates.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        ChipRow {
                             templates.take(8).forEach { template ->
                                 AssistChip(
-                                    onClick = { viewModel.applyTemplate(template) },
-                                    label = { Text(template.name) }
+                                    onClick = {
+                                        viewModel.applyTemplate(template)
+                                        scope.launch { snackbarHostState.showSnackbar("${template.name} ajouté") }
+                                    },
+                                    label = { Text(template.name) },
+                                    leadingIcon = { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)) }
                                 )
                             }
                         }
@@ -221,79 +230,80 @@ fun TransactionsScreen(
                 }
             }
 
-            if (transactions.loadState.refresh is LoadState.Loading) {
-                item(key = "loading") {
-                    Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = FinoraBlue)
+            val refresh = transactions.loadState.refresh
+            when {
+                pagingError != null -> item(key = "error") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(pagingError.orEmpty(), color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { viewModel.clearPagingError(); transactions.retry() }) { Text("Réessayer") }
                     }
                 }
-            } else if (transactions.loadState.refresh is LoadState.NotLoading && transactions.itemCount == 0) {
-                item(key = "empty") {
-                    Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Aucune transaction", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            TextButton(onClick = { showAddSheet = true }) {
-                                Text("Ajouter une transaction")
-                            }
-                        }
-                    }
-                }
-            } else {
-                item(key = "tx_spacer_top") { Spacer(modifier = Modifier.height(8.dp)) }
-                items(
-                    count = transactions.itemCount,
-                    key = transactions.itemKey { it.id }
-                ) { index ->
-                    val transaction = transactions[index] ?: return@items
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        TransactionCard(
-                            transaction = transaction,
-                            category = categories[transaction.categoryId],
-                            onEdit = { onNavigateToDetail(it.id) },
-                            onDelete = { transactionToDelete = transaction }
+                refresh is LoadState.Loading && transactions.itemCount == 0 -> item(key = "loading") { FinoraLoading() }
+                refresh is LoadState.NotLoading && transactions.itemCount == 0 -> item(key = "empty") {
+                    val filtered = searchQuery.isNotBlank() || selectedCategoryId != null || period != Period.All
+                    if (filtered) {
+                        FinoraEmptyState(icon = Icons.Rounded.Search, title = "Aucun résultat")
+                    } else {
+                        FinoraEmptyState(
+                            icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                            title = "Aucune opération",
+                            actionLabel = "Ajouter",
+                            onAction = { showAddSheet = true }
                         )
                     }
                 }
-                if (transactions.loadState.append is LoadState.Loading) {
-                    item(key = "paging_append_loading") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = FinoraBlue)
+                else -> {
+                    items(count = transactions.itemCount, key = transactions.itemKey { it.id }) { index ->
+                        val transaction = transactions[index] ?: return@items
+                        SwipeToDeleteRow(onDelete = { viewModel.deleteTransaction(transaction) }) {
+                            TransactionCard(
+                                transaction = transaction,
+                                category = categories[transaction.categoryId],
+                                onEdit = { onNavigateToDetail(it.id) },
+                                onDelete = { viewModel.deleteTransaction(transaction) }
+                            )
+                        }
+                    }
+                    if (transactions.loadState.append is LoadState.Loading) {
+                        item(key = "append") {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Add Sheet
         if (showAddSheet) {
             AddTransactionSheet(
                 categories = categories.values.toList(),
                 categorySuggestion = categorySuggestion,
                 waveSuggestionDraft = waveSuggestionDraft,
+                wavePrefill = wavePrefill,
                 onMerchantChanged = { viewModel.onMerchantDraftChanged(it) },
                 onDismiss = {
                     viewModel.clearCategorySuggestion()
                     viewModel.clearWaveSuggestionDraft()
                     showAddSheet = false
                 },
-                onSaveTemplate = { name, amount, type, categoryId, merchant, note ->
-                    viewModel.saveTemplate(name, amount, type, categoryId, merchant, note)
+                onSaveTemplate = { name, amount, type, catId, merchant, note ->
+                    viewModel.saveTemplate(name, amount, type, catId, merchant, note)
                 },
-                onAdd = { amount, type, categoryId, merchant, note, date ->
+                onAdd = { amount, type, catId, merchant, note, date ->
                     viewModel.addTransaction(
-                        amount = amount, 
-                        type = type, 
-                        categoryId = categoryId, 
-                        merchant = merchant, 
-                        note = note, 
+                        amount = amount,
+                        type = type,
+                        categoryId = catId,
+                        merchant = merchant,
+                        note = note,
                         occurredAt = date,
                         waveSuggestionId = waveSuggestionDraft?.id,
-                        fee = waveSuggestionDraft?.fee
+                        // Fee is stored as metadata only; the amount already includes it.
+                        fee = wavePrefill?.fee ?: waveSuggestionDraft?.fee
                     )
                     viewModel.clearCategorySuggestion()
                     viewModel.clearWaveSuggestionDraft()
@@ -302,85 +312,48 @@ fun TransactionsScreen(
             )
         }
 
-        // Edit Sheet
         editingTransaction?.let { tx ->
             AddTransactionSheet(
                 categories = categories.values.toList(),
                 initialTransaction = tx,
                 onDismiss = { editingTransaction = null },
-                onAdd = { amount, type, categoryId, merchant, note, date ->
-                    viewModel.updateTransaction(tx.copy(
-                        amountPositive = amount, type = type, categoryId = categoryId ?: tx.categoryId,
-                        merchant = merchant, note = note, occurredAt = date
-                    ))
+                onAdd = { amount, type, catId, merchant, note, date ->
+                    viewModel.updateTransaction(
+                        tx.copy(
+                            amountPositive = amount, type = type, categoryId = catId ?: tx.categoryId,
+                            merchant = merchant, note = note, occurredAt = date
+                        )
+                    )
                     editingTransaction = null
                 }
             )
         }
 
-        // Duplicate proposal dialog
         duplicatePending?.let { (pending, match, waveData) ->
-            AlertDialog(
-                onDismissRequest = { duplicatePending = null },
-                title = { Text("Transaction similaire détectée") },
-                text = {
-                    Text(
-                        "Confiance ${match.confidencePercent}%: une transaction de ${match.existing.amountPositive.formatFcfa()} semble similaire. Voulez-vous quand même l'enregistrer ?"
-                    )
+            FinoraConfirmDialog(
+                title = "Déjà enregistrée ?",
+                body = "${match.existing.amountPositive.formatFcfa()}, ${match.existing.occurredAt.formatDateFr()}",
+                confirmLabel = "Enregistrer",
+                destructive = false,
+                onConfirm = {
+                    viewModel.forceSaveTransaction(pending, waveData.first)
+                    duplicatePending = null
                 },
-                confirmButton = {
-                    Button(onClick = {
-                        viewModel.forceSaveTransaction(pending, waveData.first)
-                        duplicatePending = null
-                    }) { Text("Enregistrer quand même") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { duplicatePending = null }) { Text("Annuler") }
-                }
+                onDismiss = { duplicatePending = null }
             )
         }
 
         balanceRiskPending?.let { (pending, projectedBalance, waveData) ->
-            AlertDialog(
-                onDismissRequest = { balanceRiskPending = null },
-                title = { Text("Alerte assistant") },
-                text = {
-                    Text(
-                        "Cette dépense peut ramener votre solde à ${projectedBalance.formatFcfa()}. Continuer ?"
-                    )
+            FinoraConfirmDialog(
+                title = "Solde négatif",
+                body = "Solde après : ${projectedBalance.formatFcfa()}",
+                confirmLabel = "Continuer",
+                destructive = false,
+                onConfirm = {
+                    viewModel.forceSaveAfterRisk(pending, waveData.first)
+                    balanceRiskPending = null
                 },
-                confirmButton = {
-                    Button(onClick = {
-                        viewModel.forceSaveAfterRisk(pending, waveData.first)
-                        balanceRiskPending = null
-                    }) { Text("Continuer") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { balanceRiskPending = null }) { Text("Annuler") }
-                }
-            )
-        }
-
-        transactionToDelete?.let { tx ->
-            AlertDialog(
-                onDismissRequest = { transactionToDelete = null },
-                title = { Text("Supprimer la transaction ?") },
-                text = {
-                    Text(
-                        "Cette action est irréversible. ${tx.amountPositive.formatFcfa()} sera supprimé."
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            viewModel.deleteTransaction(tx)
-                            transactionToDelete = null
-                        }
-                    ) { Text("Supprimer") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { transactionToDelete = null }) { Text("Annuler") }
-                }
+                onDismiss = { balanceRiskPending = null }
             )
         }
 
@@ -397,74 +370,82 @@ fun TransactionsScreen(
 }
 
 @Composable
+private fun ChipRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+/** Swipe left to delete; undo is offered by the caller's snackbar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeToDeleteRow(onDelete: () -> Unit, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState(confirmValueChange = {
+        if (it == SwipeToDismissBoxValue.EndToStart) { onDelete(); true } else false
+    })
+    SwipeToDismissBox(
+        state = state,
+        enableDismissFromStartToEnd = false,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        backgroundContent = {
+            Box(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(16.dp)).padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+    ) { content() }
+}
+
+@Composable
 fun TransactionCard(
     transaction: Transaction,
     category: Category?,
     onEdit: (Transaction) -> Unit,
     onDelete: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.FRENCH) }
-    val amountColor = if (transaction.type == TransactionType.INCOME) FinoraGreen else FinoraRed
-
+    val income = transaction.type == TransactionType.INCOME
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = MaterialTheme.shapes.medium,
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+        shape = RoundedCornerShape(16.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onEdit(transaction) }
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .semantics { customActions = listOf(CustomAccessibilityAction("Supprimer") { onDelete(); true }) }
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                CategoryIcon(
-                    iconPath = category?.icon,
-                    contentDescription = "Catégorie ${category?.name ?: "Autre"}",
-                    modifier = Modifier.size(40.dp)
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Column {
-                    Text(
-                        text = transaction.merchant ?: category?.name ?: "Autre",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    transaction.note?.takeIf { it.isNotEmpty() }?.let { note ->
-                        Text(
-                            text = note,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                    Text(
-                        text = dateFormat.format(Date(transaction.occurredAt)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
+            CategoryIcon(iconPath = category?.icon, contentDescription = null, modifier = Modifier.size(40.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = (if (transaction.type == TransactionType.EXPENSE) "- " else "+ ") + transaction.amountPositive.formatFcfa(),
+                    transaction.merchant?.takeIf { it.isNotBlank() } ?: category?.name ?: "Opération",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = amountColor
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Supprimer",
-                        modifier = Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    transaction.occurredAt.formatDateTimeFr(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+            Text(
+                (if (income) "+ " else "- ") + transaction.amountPositive.formatFcfa(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (income) MaterialTheme.colorScheme.positive else MaterialTheme.colorScheme.negative
+            )
         }
     }
 }
@@ -475,172 +456,104 @@ fun AddTransactionSheet(
     categories: List<Category>,
     categorySuggestion: CategorySuggestion? = null,
     waveSuggestionDraft: com.finora.app.domain.model.WaveSuggestion? = null,
+    wavePrefill: WaveDraftPrefill? = null,
     onMerchantChanged: ((String) -> Unit)? = null,
     initialTransaction: Transaction? = null,
     onDismiss: () -> Unit,
     onSaveTemplate: ((name: String, amount: Long, type: TransactionType, categoryId: Long?, merchant: String?, note: String?) -> Unit)? = null,
     onAdd: (amount: Long, type: TransactionType, categoryId: Long?, merchant: String?, note: String?, occurredAt: Long) -> Unit
 ) {
-    var amount by remember(initialTransaction, waveSuggestionDraft) { 
-        mutableStateOf(initialTransaction?.amountPositive?.toString() ?: waveSuggestionDraft?.amount?.toString() ?: "") 
+    val zone = ZoneId.systemDefault()
+    val formKey = initialTransaction?.id ?: waveSuggestionDraft?.id ?: 0L
+    val startAt = initialTransaction?.occurredAt ?: waveSuggestionDraft?.detectedAt
+    // Wave: the prefill total already includes the fee; never add it again.
+    val initialAmount = initialTransaction?.amountPositive?.toString()
+        ?: (wavePrefill?.totalAmount ?: waveSuggestionDraft?.amount)?.toString()
+        ?: ""
+    val initialType = initialTransaction?.type ?: waveSuggestionDraft?.type ?: TransactionType.EXPENSE
+    val initialMerchant = initialTransaction?.merchant ?: waveSuggestionDraft?.counterparty ?: ""
+    val initialNote = initialTransaction?.note ?: ""
+
+    var amount by rememberSaveable(formKey) { mutableStateOf(initialAmount) }
+    var amountError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
+    var type by rememberSaveable(formKey) { mutableStateOf(initialType) }
+    var merchant by rememberSaveable(formKey) { mutableStateOf(initialMerchant) }
+    var note by rememberSaveable(formKey) { mutableStateOf(initialNote) }
+    var date by rememberSaveable(formKey) {
+        mutableStateOf(startAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: LocalDate.now(zone))
     }
-    var type by remember(initialTransaction, waveSuggestionDraft) { 
-        mutableStateOf(initialTransaction?.type ?: waveSuggestionDraft?.type ?: TransactionType.EXPENSE) 
+    var minuteOfDay by rememberSaveable(formKey) {
+        val t = startAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime() } ?: LocalTime.now(zone)
+        mutableStateOf(t.hour * 60 + t.minute)
     }
-    var merchant by remember(initialTransaction, waveSuggestionDraft) { 
-        mutableStateOf(initialTransaction?.merchant ?: waveSuggestionDraft?.counterparty ?: "") 
-    }
-    var note by remember(initialTransaction, waveSuggestionDraft) { 
-        mutableStateOf(initialTransaction?.note ?: waveSuggestionDraft?.let { "Wave: ${it.counterparty}" } ?: "") 
-    }
-    var selectedDate by remember(initialTransaction, waveSuggestionDraft) {
-        mutableStateOf(
-            if (initialTransaction != null)
-                Instant.ofEpochMilli(initialTransaction.occurredAt).atZone(ZoneId.systemDefault()).toLocalDate()
-            else if (waveSuggestionDraft != null)
-                Instant.ofEpochMilli(waveSuggestionDraft.detectedAt).atZone(ZoneId.systemDefault()).toLocalDate()
-            else java.time.LocalDate.now()
-        )
-    }
-    val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
-    val initialTime = remember(initialTransaction, waveSuggestionDraft) {
-        when {
-            initialTransaction != null -> Instant.ofEpochMilli(initialTransaction.occurredAt).atZone(ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0)
-            waveSuggestionDraft != null -> Instant.ofEpochMilli(waveSuggestionDraft.detectedAt).atZone(ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0)
-            else -> LocalTime.now().withSecond(0).withNano(0)
-        }
-    }
-    var selectedTimeText by remember(initialTransaction, waveSuggestionDraft) {
-        mutableStateOf(initialTime.format(timeFormatter))
-    }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var templateName by remember { mutableStateOf("") }
+    var categoryId by rememberSaveable(formKey) { mutableStateOf(initialTransaction?.categoryId) }
+    var userCategoryLocked by rememberSaveable(formKey) { mutableStateOf(initialTransaction != null) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
     var categoryExpanded by remember { mutableStateOf(false) }
-    var userCategoryLocked by remember { mutableStateOf(initialTransaction != null) }
-    var selectedCategory by remember(categories, initialTransaction) {
-        mutableStateOf(
-            if (initialTransaction != null) categories.firstOrNull { it.id == initialTransaction.categoryId }
-            else null // Do not default to the first category! Let the ViewModel handle fallback/suggestions.
-        )
-    }
-    val suggestedCategory = categorySuggestion?.let { suggestion ->
-        categories.firstOrNull { it.id == suggestion.categoryId }?.let { suggestion to it }
-    }
+    val selectedCategory = categories.firstOrNull { it.id == categoryId }
+    val isDirty = amount != initialAmount || merchant != initialMerchant || note != initialNote || type != initialType
 
     LaunchedEffect(categorySuggestion?.categoryId, categorySuggestion?.action, userCategoryLocked) {
         if (initialTransaction != null || userCategoryLocked) return@LaunchedEffect
         val suggestion = categorySuggestion ?: return@LaunchedEffect
-        if (suggestion.action == SuggestionAction.AUTO_PREFILL) {
-            selectedCategory = categories.firstOrNull { it.id == suggestion.categoryId } ?: selectedCategory
-        }
+        if (suggestion.action == SuggestionAction.AUTO_PREFILL) categoryId = suggestion.categoryId
     }
+
+    fun amountProblem(): String? = if ((amount.toLongOrNull() ?: 0L) <= 0L) "Saisissez un montant" else null
 
     FinoraBottomSheet(
         onDismissRequest = onDismiss,
-        title = if (initialTransaction != null) "Modifier la transaction" else "Nouvelle transaction"
+        title = if (initialTransaction != null) "Modifier" else "Nouvelle opération",
+        isDirty = isDirty
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
+            modifier = Modifier.verticalScroll(rememberScrollState()).imePadding()
         ) {
-            // Type Selection (Segmented Control style)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    .padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val expenseSelected = type == TransactionType.EXPENSE
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (expenseSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
-                        .clickable { type = TransactionType.EXPENSE },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "Dépense",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (expenseSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (expenseSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (!expenseSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
-                        .clickable { type = TransactionType.INCOME },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "Revenu",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (!expenseSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (!expenseSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(TransactionType.EXPENSE to "Dépense", TransactionType.INCOME to "Revenu").forEachIndexed { i, (t, label) ->
+                    SegmentedButton(
+                        selected = type == t,
+                        onClick = { type = t },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2)
+                    ) { Text(label) }
                 }
             }
 
-            // Amount Input
-            FinoraTextField(
+            FinoraAmountField(
                 value = amount,
-                onValueChange = { amount = it },
+                onValueChange = { amount = it; if (amountError != null) amountError = amountProblem() },
                 label = "Montant",
-                placeholder = "0",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-                textStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                error = amountError,
+                onBlur = { if (amount.isNotEmpty()) amountError = amountProblem() },
             )
+            wavePrefill?.takeIf { it.fee > 0 }?.let {
+                Text(
+                    "Frais Wave inclus : ${it.fee.formatFcfa()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-            // Category Dropdown
             ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = it }) {
-                Box(modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)) {
-                    FinoraTextField(
-                        value = selectedCategory?.name ?: "Sans catégorie",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = "Catégorie",
-                        leadingIcon = null,
-                        leadingIconComposable = {
-                            if (selectedCategory != null) {
-                                CategoryIcon(
-                                    iconPath = selectedCategory?.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                
-                ExposedDropdownMenu(
-                    expanded = categoryExpanded,
-                    onDismissRequest = { categoryExpanded = false },
-                    modifier = Modifier.background(MaterialTheme.colorScheme.surface)
-                ) {
+                OutlinedTextField(
+                    value = selectedCategory?.name ?: "Automatique",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Catégorie") },
+                    leadingIcon = selectedCategory?.let { { CategoryIcon(it.icon, null, Modifier.size(24.dp)) } },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                )
+                ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
                     categories.forEach { cat ->
                         DropdownMenuItem(
-                            leadingIcon = {
-                                CategoryIcon(
-                                    iconPath = cat.icon,
-                                    contentDescription = cat.name,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
+                            leadingIcon = { CategoryIcon(cat.icon, null, Modifier.size(20.dp)) },
                             text = { Text(cat.name) },
                             onClick = {
-                                selectedCategory = cat
+                                categoryId = cat.id
                                 userCategoryLocked = true
                                 categoryExpanded = false
                             }
@@ -648,225 +561,117 @@ fun AddTransactionSheet(
                     }
                 }
             }
-
-            if (initialTransaction == null && suggestedCategory != null) {
-                val (suggestion, category) = suggestedCategory
-                val hint = when (suggestion.action) {
-                    SuggestionAction.AUTO_PREFILL ->
-                        "Catégorie pré-remplie: ${category.name} (${suggestion.confidencePercent}% de confiance)."
-                    SuggestionAction.ASK_CONFIRMATION ->
-                        "Suggestion: ${category.name} (${suggestion.confidencePercent}% de confiance)."
-                    SuggestionAction.NO_GUESS -> null
-                }
-                if (hint != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = hint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (suggestion.action == SuggestionAction.ASK_CONFIRMATION) {
-                            TextButton(
-                                onClick = {
-                                    selectedCategory = category
-                                    userCategoryLocked = true
-                                }
-                            ) { Text("Appliquer") }
-                        }
-                    }
+            val suggested = categorySuggestion
+                ?.takeIf { initialTransaction == null && it.action == SuggestionAction.ASK_CONFIRMATION && it.categoryId != categoryId }
+                ?.let { s -> categories.firstOrNull { it.id == s.categoryId } }
+            if (suggested != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Suggérée : ${suggested.name}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { categoryId = suggested.id; userCategoryLocked = true }) { Text("Appliquer") }
                 }
             }
 
-            // Merchant & Note
+            OutlinedTextField(
+                value = merchant,
+                onValueChange = { merchant = it; onMerchantChanged?.invoke(it) },
+                label = { Text("Nom (facultatif)") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FinoraTextField(
-                    value = merchant,
-                    onValueChange = {
-                        merchant = it
-                        onMerchantChanged?.invoke(it)
-                    },
-                    label = "Marchand",
-                    placeholder = "Optionnel",
-                    modifier = Modifier.weight(1f)
-                )
-                
-                // Date Picker Trigger
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Date",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .clickable { showDatePicker = true }
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = selectedDate.format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale.FRENCH)),
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
-                }
+                PickerField("Date", date.atStartOfDay(zone).toInstant().toEpochMilli().formatDateFr(), Modifier.weight(1f)) { showDatePicker = true }
+                PickerField("Heure", "%02d:%02d".format(minuteOfDay / 60, minuteOfDay % 60), Modifier.weight(1f)) { showTimePicker = true }
             }
-            
-            FinoraTextField(
+
+            OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
-                label = "Note",
-                placeholder = "Optionnel",
+                label = { Text("Note (facultatif)") },
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
-
-            FinoraTextField(
-                value = selectedTimeText,
-                onValueChange = { selectedTimeText = it },
-                label = "Heure (HH:mm)",
-                placeholder = "09:30",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            val amountValue = amount.toMoneyAmountOrNull()
-            if (initialTransaction == null && onSaveTemplate != null) {
-                FinoraTextField(
-                    value = templateName,
-                    onValueChange = { templateName = it },
-                    label = "Nom du modèle",
-                    placeholder = "Ex: Transport quotidien",
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(
-                    onClick = {
-                        val validAmount = amountValue ?: return@OutlinedButton
-                        val autoName = templateName.ifBlank {
-                            merchant.ifBlank { 
-                                val catName = selectedCategory?.name ?: if (type == TransactionType.EXPENSE) "Dépense" else "Revenu"
-                                "$catName ${validAmount.formatFcfa()}" 
-                            }
-                        }
-                        onSaveTemplate(
-                            autoName,
-                            validAmount,
-                            type,
-                            selectedCategory?.id,
-                            merchant.ifBlank { null },
-                            note.ifBlank { null }
-                        )
-                    },
-                    enabled = amountValue != null && amountValue > 0L,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Enregistrer comme modèle")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            val isValidAmount = amountValue != null && amountValue > 0L
-            val parsedTime = runCatching { LocalTime.parse(selectedTimeText, timeFormatter) }.getOrNull()
-            if (!isValidAmount && amount.isNotEmpty()) {
-                Text(
-                    text = "Montant invalide ou manquant",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                )
-            }
-            if (parsedTime == null) {
-                Text(
-                    text = "Heure invalide (HH:mm)",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                )
-            }
 
             FinoraButton(
                 onClick = {
-                    amountValue?.let { a ->
-                        if (a > 0L) {
-                            val chosenTime = parsedTime ?: return@let
-                            val ms = selectedDate.atTime(chosenTime).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                            onAdd(a, type, selectedCategory?.id, merchant.ifBlank { null }, note.ifBlank { null }, ms)
-                        }
-                    }
+                    amountError = amountProblem()
+                    val a = amount.toLongOrNull() ?: return@FinoraButton
+                    if (amountError != null) return@FinoraButton
+                    val ms = date.atTime(minuteOfDay / 60, minuteOfDay % 60).atZone(zone).toInstant().toEpochMilli()
+                    onAdd(a, type, categoryId, merchant.ifBlank { null }, note.ifBlank { null }, ms)
                 },
-                text = if (initialTransaction != null) "Modifier" else "Ajouter",
-                enabled = isValidAmount && parsedTime != null
+                text = if (initialTransaction != null) "Enregistrer" else "Ajouter"
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            if (initialTransaction == null && onSaveTemplate != null) {
+                TextButton(
+                    onClick = {
+                        amountError = amountProblem()
+                        val a = amount.toLongOrNull()?.takeIf { it > 0 } ?: return@TextButton
+                        val name = merchant.ifBlank { selectedCategory?.name ?: a.formatFcfa() }
+                        onSaveTemplate(name, a, type, categoryId, merchant.ifBlank { null }, note.ifBlank { null })
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("Créer un modèle") }
+            }
         }
     }
 
     if (showDatePicker) {
-        key(showDatePicker, selectedDate) {
-            val datePickerState = rememberDatePickerState(
-                initialSelectedDateMillis = selectedDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            )
-            DatePickerDialog(
-                onDismissRequest = { showDatePicker = false },
-                confirmButton = {
-                    TextButton(onClick = {
-                        datePickerState.selectedDateMillis?.let { ms ->
-                            selectedDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
-                        }
-                        showDatePicker = false
-                    }) { Text("OK") }
-                },
-                dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Annuler") } }
-            ) { DatePicker(state = datePickerState) }
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = date.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let {
+                        date = Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                    }
+                    showDatePicker = false
+                }) { Text("Choisir") }
+            },
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Annuler") } }
+        ) { DatePicker(state = pickerState) }
+    }
+    if (showTimePicker) {
+        FinoraTimePickerDialog(
+            initialHour = minuteOfDay / 60,
+            initialMinute = minuteOfDay % 60,
+            onConfirm = { h, m -> minuteOfDay = h * 60 + m; showTimePicker = false },
+            onDismiss = { showTimePicker = false }
+        )
+    }
+}
+
+@Composable
+private fun PickerField(label: String, value: String, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedCard(onClick = onClick, modifier = modifier.heightIn(min = 56.dp), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BulkTransactionSheet(
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit
 ) {
-    var rawLines by remember { mutableStateOf("") }
-    FinoraBottomSheet(
-        onDismissRequest = onDismiss,
-        title = "Saisie groupée"
-    ) {
+    var rawLines by rememberSaveable { mutableStateOf("") }
+    FinoraBottomSheet(onDismissRequest = onDismiss, title = "Ajouter plusieurs", isDirty = rawLines.isNotBlank()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                "Format par ligne: montant;type;marchand;note;yyyy-MM-dd",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                "Exemple: 500;depense;Bus;Trajet matin;2026-02-22",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FinoraTextField(
+            OutlinedTextField(
                 value = rawLines,
                 onValueChange = { rawLines = it },
-                label = "Lignes",
-                placeholder = "Une transaction par ligne",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp)
+                label = { Text("Une ligne par opération") },
+                placeholder = { Text("5000;dépense;Boutique") },
+                minLines = 5,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp)
             )
-            FinoraButton(
-                onClick = { onSubmit(rawLines) },
-                text = "Importer",
-                enabled = rawLines.isNotBlank()
-            )
+            FinoraButton(onClick = { if (rawLines.isNotBlank()) onSubmit(rawLines) }, text = "Importer")
         }
     }
 }

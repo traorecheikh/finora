@@ -133,6 +133,11 @@ class RootViewModel @Inject constructor(
     fun appEnteredForeground() {
         val bgTime = backgroundTimestamp
         backgroundTimestamp = null
+        // Hide content synchronously until the lock is re-evaluated, so the first frame
+        // after returning from background never shows balances while the check is pending.
+        if (bgTime != null && _lockState.value == AppLockState.Unlocked) {
+            _lockState.value = AppLockState.Unknown
+        }
         viewModelScope.launch { evaluateLock(cameFromBackgroundMs = bgTime) }
     }
 

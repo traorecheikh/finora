@@ -1,6 +1,5 @@
 package com.finora.app.features.transactions
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -8,266 +7,172 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Wallet
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.CategoryIcon
-import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraConfirmDialog
+import com.finora.app.core.ui.FinoraLoading
+import com.finora.app.core.ui.FinoraTopBar
+import com.finora.app.core.ui.formatDateTimeFr
 import com.finora.app.core.util.formatFcfa
 import com.finora.app.domain.model.TransactionType
-import com.finora.app.ui.theme.FinoraBlue
-import com.finora.app.ui.theme.FinoraGreen
-import com.finora.app.ui.theme.FinoraRed
-import java.text.SimpleDateFormat
-import java.util.*
+import com.finora.app.ui.theme.negative
+import com.finora.app.ui.theme.positive
 import kotlinx.coroutines.flow.collectLatest
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * [onDeleteRequested]: when set, the previous screen deletes and offers "Annuler".
+ * [onDoneWithMessage]: leaves the screen and shows the message on the previous one.
+ */
 @Composable
 fun TransactionDetailScreen(
     transactionId: Long,
     viewModel: TransactionDetailViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit,
-    onNavigateToEdit: (Long) -> Unit
+    onNavigateToEdit: (Long) -> Unit,
+    onDeleteRequested: ((Long) -> Unit)? = null,
+    onDoneWithMessage: (String) -> Unit = { onNavigateBack() },
 ) {
     val state by viewModel.uiState.collectAsState()
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(transactionId) {
-        viewModel.loadTransaction(transactionId)
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.events.collectLatest { msg -> snackbarHostState.showSnackbar(msg) }
-    }
+    LaunchedEffect(transactionId) { viewModel.loadTransaction(transactionId) }
+    LaunchedEffect(Unit) { viewModel.events.collectLatest { snackbarHostState.showSnackbar(it) } }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour")
-                    }
-                },
-                actions = {
+            FinoraTopBar(title = "", onBack = onNavigateBack) {
+                if (state.transaction != null) {
                     IconButton(onClick = { onNavigateToEdit(transactionId) }) {
-                        Icon(Icons.Rounded.Edit, "Modifier")
+                        Icon(Icons.Rounded.Edit, contentDescription = "Modifier")
                     }
-                    IconButton(onClick = { showDeleteDialog = true }) {
-                        Icon(Icons.Rounded.Delete, "Supprimer", tint = FinoraRed)
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "Plus d'actions")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Dupliquer") },
+                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                                onClick = {
+                                    menuOpen = false
+                                    viewModel.duplicateTransaction()
+                                    onDoneWithMessage("Dupliquée")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Créer un modèle") },
+                                leadingIcon = { Icon(Icons.Rounded.Save, null) },
+                                onClick = { menuOpen = false; viewModel.saveAsTemplate() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Rendre mensuelle") },
+                                leadingIcon = { Icon(Icons.Rounded.Repeat, null) },
+                                onClick = { menuOpen = false; viewModel.convertToRecurring() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Supprimer", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    menuOpen = false
+                                    if (onDeleteRequested != null) onDeleteRequested(transactionId) else confirmDelete = true
+                                }
+                            )
+                        }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-            )
+                }
+            }
         }
     ) { padding ->
-        if (state.isLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = FinoraBlue)
+        val tx = state.transaction
+        when {
+            state.isLoading -> FinoraLoading(Modifier.padding(padding))
+            tx == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                Text("Introuvable", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        } else if (state.transaction == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Transaction introuvable")
-            }
-        } else {
-            val tx = state.transaction!!
-            val amountColor = if (tx.type == TransactionType.INCOME) FinoraGreen else FinoraRed
-            val dateFormat = SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.getDefault())
-
-            Column(
+            else -> Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
                     .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Large Hero Header
-                Column(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clip(CircleShape)
-                            .background(FinoraBlue.copy(alpha = 0.1f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CategoryIcon(state.category?.icon, null, modifier = Modifier.size(48.dp))
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        tx.merchant ?: state.category?.name ?: "Autre",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        state.category?.name ?: "Sans catégorie",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = (if (tx.type == TransactionType.EXPENSE) "- " else "+ ") + tx.amountPositive.formatFcfa(),
-                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Black),
-                        color = amountColor
-                    )
+                    CategoryIcon(state.category?.icon, null, modifier = Modifier.size(40.dp))
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Detail Cards
+                Text(
+                    tx.merchant?.takeIf { it.isNotBlank() } ?: state.category?.name ?: "Opération",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                val income = tx.type == TransactionType.INCOME
+                Text(
+                    (if (income) "+ " else "- ") + tx.amountPositive.formatFcfa(),
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (income) MaterialTheme.colorScheme.positive else MaterialTheme.colorScheme.negative
+                )
+                Spacer(Modifier.height(16.dp))
                 Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        DetailItem(
-                            icon = Icons.Rounded.History,
-                            label = "Date de l'opération",
-                            value = dateFormat.format(Date(tx.occurredAt)).replaceFirstChar { it.uppercase() }
-                        )
-                        
-                        DetailItem(
-                            icon = Icons.Rounded.Wallet,
-                            label = "Source",
-                            value = when(tx.source) {
-                                "wave" -> "Wave Money"
-                                "manual" -> "Saisie manuelle"
-                                else -> tx.source.replaceFirstChar { it.uppercase() }
-                            }
-                        )
-
-                        tx.note?.let {
-                            DetailItem(
-                                icon = Icons.Rounded.Edit,
-                                label = "Note / Commentaire",
-                                value = it
-                            )
-                        }
-
-                        // Metadata (Fees)
-                        tx.metadata?.get("fee_amount")?.let { fee ->
-                            DetailItem(
-                                icon = Icons.Rounded.History,
-                                label = "Frais de transaction",
-                                value = fee.toLong().formatFcfa(),
-                                valueColor = FinoraRed
-                            )
-                        }
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        state.category?.let { DetailItem("Catégorie", it.name) }
+                        DetailItem("Date", tx.occurredAt.formatDateTimeFr())
+                        tx.metadata?.get("fee_amount")?.toLongOrNull()?.let { DetailItem("Frais", it.formatFcfa()) }
+                        tx.note?.takeIf { it.isNotBlank() }?.let { DetailItem("Note", it) }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // Actions Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.duplicateTransaction()
-                            onNavigateBack()
-                        },
-                        modifier = Modifier.weight(1f).height(56.dp),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Dupliquer")
-                    }
-                    Button(
-                        onClick = { viewModel.saveAsTemplate() },
-                        modifier = Modifier.weight(1f).height(56.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = FinoraBlue)
-                    ) {
-                        Icon(Icons.Rounded.Save, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Modèle")
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = { viewModel.convertToRecurring() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(Icons.Rounded.History, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Convertir en récurrent")
-                }
-                
-                Spacer(modifier = Modifier.height(40.dp))
             }
         }
     }
 
-    if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Supprimer cette transaction ?") },
-            text = { Text("Cette action est irréversible.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.deleteTransaction()
-                    onNavigateBack()
-                }) { Text("Supprimer", color = FinoraRed) }
+    if (confirmDelete) {
+        FinoraConfirmDialog(
+            title = "Supprimer ?",
+            confirmLabel = "Supprimer",
+            destructive = true,
+            onConfirm = {
+                confirmDelete = false
+                viewModel.deleteTransaction()
+                onNavigateBack()
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("Annuler") }
-            }
+            onDismiss = { confirmDelete = false }
         )
     }
 }
 
 @Composable
-private fun DetailItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    value: String,
-    valueColor: Color = MaterialTheme.colorScheme.onSurface
-) {
-    Row(verticalAlignment = Alignment.Top) {
-        Icon(
-            icon, 
-            null, 
-            modifier = Modifier.size(20.dp).padding(top = 2.dp), 
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-        )
-        Spacer(modifier = Modifier.width(16.dp))
-        Column {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = valueColor)
-        }
+private fun DetailItem(label: String, value: String) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
     }
 }

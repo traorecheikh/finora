@@ -22,28 +22,21 @@ data class RecurringRule(
     val promotionEventsJson: String? = null,
     val categoryId: Long? = null,
     val isActive: Boolean = true,
-    val debtId: Long? = null
+    val debtId: Long? = null,
+    /**
+     * Day-of-month the schedule is anchored on (1..31; 31 = last day of the month), so a rule on
+     * the 31st falls on Feb 28 and comes back to Mar 31 instead of drifting. Null = derive it from
+     * [nextDate] (see [effectiveAnchorDay]). Set it from the date the user picked.
+     */
+    val anchorDay: Int? = null
 )
 
 /**
- * Day-of-month the rule was originally scheduled on (1..31, 31 = month-end).
- *
- * The schema has no anchor column, so the processor stores the anchor in the sub-second part of
- * [RecurringRule.nextDate]: start-of-day + anchorDay milliseconds. Every reader converts nextDate
- * to a LocalDate, so those few milliseconds are invisible elsewhere. A nextDate written by the UI
- * (exact start of day, or a picker timestamp) falls back to [Cadence.defaultAnchorDay].
+ * Anchor day used for scheduling: [RecurringRule.anchorDay], else derived from nextDate's day
+ * ([Cadence.defaultAnchorDay]: a last-day-of-month date means month-end, i.e. 31).
  */
-fun RecurringRule.anchorDay(zoneId: ZoneId = ZoneId.systemDefault()): Int {
-    val date = runCatching { Instant.ofEpochMilli(nextDate).atZone(zoneId).toLocalDate() }.getOrNull()
-        ?: return 1
-    val startOfDay = runCatching { date.atStartOfDay(zoneId).toInstant().toEpochMilli() }.getOrNull()
-    val offset = startOfDay?.let { nextDate - it }
-    return if (offset != null && offset in 1L..31L) offset.toInt() else Cadence.defaultAnchorDay(date)
-}
-
-/** Encodes [date] as a rule nextDate carrying [anchorDay] (see [anchorDay]). */
-fun encodeRuleNextDate(date: LocalDate, anchorDay: Int, zoneId: ZoneId = ZoneId.systemDefault()): Long =
-    date.atStartOfDay(zoneId).toInstant().toEpochMilli() + anchorDay.coerceIn(1, 31)
+fun RecurringRule.effectiveAnchorDay(zoneId: ZoneId = ZoneId.systemDefault()): Int =
+    anchorDay?.coerceIn(1, 31) ?: nextLocalDate(zoneId)?.let(Cadence::defaultAnchorDay) ?: 1
 
 fun RecurringRule.nextLocalDate(zoneId: ZoneId = ZoneId.systemDefault()): LocalDate? =
     runCatching { Instant.ofEpochMilli(nextDate).atZone(zoneId).toLocalDate() }.getOrNull()
@@ -57,7 +50,7 @@ fun RecurringRule.calculateNextOccurrence(from: LocalDate): LocalDate? {
     if (!isActive) return null
     val zoneId = ZoneId.systemDefault()
     val current = nextLocalDate(zoneId) ?: return null
-    val next = cadence.firstOnOrAfter(current, from, anchorDay(zoneId))
+    val next = cadence.firstOnOrAfter(current, from, effectiveAnchorDay(zoneId))
     echeanceDate?.let {
         val echeance = Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate()
         if (next.isAfter(echeance)) return null

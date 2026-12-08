@@ -23,14 +23,16 @@ data class OnboardingRuleDraft(
     val type: String,
     val amountPositive: Long,
     val cadence: String,
-    val nextDate: Long
+    val nextDate: Long,
+    val anchorDay: Int? = null
 ) {
     fun toRule(): RecurringRule = RecurringRule(
         label = label,
         type = TransactionType.valueOf(type),
         amountPositive = amountPositive,
         cadence = Cadence.from(cadence),
-        nextDate = nextDate
+        nextDate = nextDate,
+        anchorDay = anchorDay
     )
 
     companion object {
@@ -39,7 +41,8 @@ data class OnboardingRuleDraft(
             type = rule.type.name,
             amountPositive = rule.amountPositive,
             cadence = rule.cadence.key,
-            nextDate = rule.nextDate
+            nextDate = rule.nextDate,
+            anchorDay = rule.anchorDay
         )
     }
 }

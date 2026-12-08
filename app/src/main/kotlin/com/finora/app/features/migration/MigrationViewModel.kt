@@ -89,7 +89,7 @@ class MigrationViewModel @Inject constructor(
 
                 // The import replaces all data: keep a safety snapshot of what exists now.
                 createSnapshotUseCase(SnapshotKind.SAFETY).getOrElse {
-                    throw MigrationException("Import annulé : impossible de sauvegarder tes données actuelles.")
+                    throw MigrationException("Import annulé : sauvegarde impossible.")
                 }
 
                 val paydayFallback = preferenceManager.paydayDay.first()
@@ -150,7 +150,8 @@ class MigrationViewModel @Inject constructor(
                     amountPositive = job.amount,
                     cadence = Cadence.MONTHLY,
                     nextDate = nextPayday(today, payDay).atStartOfDay(zone).toInstant().toEpochMilli(),
-                    isActive = job.isActive
+                    isActive = job.isActive,
+                    anchorDay = payDay.coerceIn(1, 31)
                 )
                 database.recurringRuleDao().insertRule(rule)
             }

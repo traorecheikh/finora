@@ -43,7 +43,8 @@ data class RecurringRuleSnapshot(
     val hypothesisAnnualGrowthRatePct: Double? = null,
     val promotionEventsJson: String? = null,
     val categoryId: Long? = null,
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    val anchorDay: Int? = null
 )
 
 @Serializable

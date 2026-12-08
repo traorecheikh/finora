@@ -66,7 +66,8 @@ class SettingsViewModel @Inject constructor(
     private val waveBookingService: com.finora.app.features.wave.WaveBookingService,
     private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
-    private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
+    private val sanitizeMerchantUseCase: SanitizeMerchantUseCase,
+    private val importJsonUseCase: com.finora.app.domain.usecase.imports.ImportJsonUseCase
 ) : ViewModel() {
 
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
@@ -258,7 +259,7 @@ class SettingsViewModel @Inject constructor(
             _backupState.value = BackupUiState.Working
             createSnapshotUseCase()
                 .onSuccess { _backupState.value = BackupUiState.Done("Sauvegarde créée.") }
-                .onFailure { _backupState.value = BackupUiState.Failed("La sauvegarde a échoué. Réessaie.") }
+                .onFailure { _backupState.value = BackupUiState.Failed("Sauvegarde échouée. Réessayez.") }
         }
     }
 
@@ -305,6 +306,31 @@ class SettingsViewModel @Inject constructor(
             BackupUiState.Failed((e as? RestoreException)?.userMessage ?: RestoreSnapshotUseCase.MSG_FAILED)
         }
     )
+
+    /** Imports a JSON transaction file picked with ACTION_OPEN_DOCUMENT (all-or-nothing). */
+    fun importJsonFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _backupState.value = BackupUiState.Working
+            val content = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                }.getOrNull()
+            }
+            _backupState.value = if (content == null) {
+                BackupUiState.Failed("Fichier illisible.")
+            } else {
+                importJsonUseCase(content).fold(
+                    onSuccess = { BackupUiState.Done("${it.importedCount} transactions importées.") },
+                    onFailure = { e ->
+                        BackupUiState.Failed(
+                            if (e is com.finora.app.domain.usecase.imports.ImportTooLargeException) "Fichier trop gros."
+                            else "Fichier non reconnu."
+                        )
+                    }
+                )
+            }
+        }
+    }
 
     /** Suggested name for ACTION_CREATE_DOCUMENT when exporting a snapshot. */
     fun suggestedSnapshotFileName(): String =

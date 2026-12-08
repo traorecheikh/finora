@@ -13,20 +13,24 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
-    primary = FinoraBlue, // In dark mode, maybe lighter? Actually let's keep brand identity.
-    onPrimary = Color.White,
-    primaryContainer = FinoraPurple,
-    onPrimaryContainer = Color.White,
-    secondary = FinoraGreen,
-    onSecondary = Color.White,
-    tertiary = FinoraOrange,
+    primary = DarkPrimary,
+    onPrimary = FinoraBlue,
+    primaryContainer = Color(0xFF334155),
+    onPrimaryContainer = DarkOnSurface,
+    secondary = FinoraGreenDark,
+    onSecondary = FinoraBlue,
+    tertiary = FinoraOrangeDark,
     background = DarkBackground,
     surface = DarkSurface,
     onBackground = DarkOnSurface,
     onSurface = DarkOnSurface,
     surfaceVariant = Color(0xFF334155), // Slate 700
     onSurfaceVariant = DarkOnSurfaceVariant,
-    error = FinoraRed
+    outline = Color(0xFF64748B),
+    error = FinoraRedDark,
+    onError = FinoraBlue,
+    errorContainer = Color(0xFF4C0519),
+    onErrorContainer = Color(0xFFFFE4E6)
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -43,7 +47,9 @@ private val LightColorScheme = lightColorScheme(
     onSurface = LightOnSurface,
     surfaceVariant = Color(0xFFF1F5F9), // Slate 100
     onSurfaceVariant = LightOnSurfaceVariant,
-    error = FinoraRed
+    error = FinoraRed,
+    errorContainer = Color(0xFFFFE4E6),
+    onErrorContainer = Color(0xFF881337)
 )
 
 @Composable

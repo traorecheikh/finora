@@ -5,6 +5,7 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.time.ZoneId
 import com.finora.app.data.local.dao.BudgetDao
 import com.finora.app.data.local.dao.CategoryDao
 import com.finora.app.data.local.dao.DebtDao
@@ -38,7 +39,7 @@ import com.finora.app.domain.model.WaveSuggestion
         HealthScoreHistory::class,
         Debt::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -402,6 +403,18 @@ abstract class FinoraDatabase : RoomDatabase() {
         val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 ensureFullSchema(database, nowMs = System.currentTimeMillis())
+            }
+        }
+
+        /**
+         * Gives recurring rules a real anchorDay column. The anchor used to be encoded in the
+         * milliseconds of nextDate (start of day + 1..31 ms); it is moved to the column and nextDate
+         * is stripped back to start of day. Other rules get the anchor their nextDate implied.
+         */
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.addColumnIfMissing("recurring_rules", "anchorDay", "INTEGER")
+                RecurringAnchorBackfill.apply(database, ZoneId.systemDefault())
             }
         }
 

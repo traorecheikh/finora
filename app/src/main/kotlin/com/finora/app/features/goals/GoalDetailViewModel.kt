@@ -22,6 +22,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.finora.app.core.util.formatFcfa
 
 data class GoalDetailUiState(
     val goalId: Long = 0L,
@@ -82,12 +83,12 @@ class GoalDetailViewModel @Inject constructor(
         val remaining2 = (goal.targetAmount - allocatedToThisGoal).coerceAtLeast(0L)
         val projectedLabel = when {
             !hasValidTarget -> "Montant cible manquant"
-            isCompleted -> "Objectif atteint !"
-            monthlySurplus <= 0 -> "Impossible avec le surplus actuel"
+            isCompleted -> "Atteint"
+            monthlySurplus <= 0 -> "Non estimable"
             else -> {
                 val months = kotlin.math.ceil(remaining2.toDouble() / monthlySurplus.toDouble()).toLong().coerceAtLeast(1L)
                 val completionDate = today.plusMonths(months)
-                "Estimé: ${completionDate.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${completionDate.year}"
+                completionDate.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.FRENCH))
             }
         }
         val requiredMonthly = if (!isCompleted) {
@@ -101,17 +102,16 @@ class GoalDetailViewModel @Inject constructor(
 
         val streak = GoalAllocation.effectiveStreak(goal, YearMonth.now(zoneId))
         val streakLabel = when {
-            streak == 0 -> "Pas encore de streak"
-            streak == 1 -> "1 mois consécutif"
-            else -> "$streak mois consécutifs 🔥"
+            streak == 0 -> ""
+            streak == 1 -> "1 mois d'affilée"
+            else -> "$streak mois d'affilée"
         }
+        val gap = (requiredMonthly - monthlySurplus).formatFcfa()
         val nextAction = when {
-            isCompleted -> "Maintenir ce niveau et lancer le prochain objectif."
-            monthlySurplus <= 0 -> "Réduire les dépenses fixes ou augmenter les revenus ce mois."
-            requiredMonthly > monthlySurplus && goal.kind == GoalKind.DEBT ->
-                "Augmenter le remboursement mensuel d'environ ${(requiredMonthly - monthlySurplus)} FCFA."
-            requiredMonthly > monthlySurplus -> "Augmenter l'épargne mensuelle d'environ ${(requiredMonthly - monthlySurplus)} FCFA."
-            else -> "Conserver la trajectoire actuelle, vous êtes dans les temps."
+            isCompleted -> ""
+            monthlySurplus <= 0 -> "Dépenses supérieures aux revenus ce mois"
+            requiredMonthly > monthlySurplus -> "Mettez $gap de plus par mois"
+            else -> "Vous êtes dans les temps"
         }
         val savingsDefinition = if (goal.kind == GoalKind.DEBT) {
             "Ici, l'épargne nette correspond au cash disponible mensuel pouvant servir au remboursement."

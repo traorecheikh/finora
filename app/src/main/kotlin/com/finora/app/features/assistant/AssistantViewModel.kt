@@ -40,10 +40,6 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.finora.app.ui.theme.FinoraBlue
-import com.finora.app.ui.theme.FinoraGreen
-import com.finora.app.ui.theme.FinoraOrange
-import com.finora.app.ui.theme.FinoraRed
 
 data class Message(val text: String, val isFromUser: Boolean, val timestamp: Long = System.currentTimeMillis())
 enum class AssistantMode { ANALYSE, PATRIMOINE }
@@ -205,7 +201,7 @@ class AssistantViewModel @Inject constructor(
         val spendingDist = if (exp30 > 0) {
             tx30.filter { it.type == TransactionType.EXPENSE }.groupBy { it.categoryId }.map { (id, list) ->
                 val amt = list.sumOf { it.amountPositive }
-                CategorySpend(catMap[id]?.name ?: "Autre", amt, catMap[id]?.color?.let { Color(it) } ?: FinoraBlue, amt.toFloat() / exp30.toFloat())
+                CategorySpend(catMap[id]?.name ?: "Autre", amt, catMap[id]?.color?.let { Color(it) } ?: Color(0xFF64748B), amt.toFloat() / exp30.toFloat())
             }.sortedByDescending { it.amount }.take(5)
         } else emptyList()
 

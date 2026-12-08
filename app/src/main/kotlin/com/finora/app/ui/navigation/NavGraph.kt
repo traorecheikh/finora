@@ -22,6 +22,12 @@ import com.finora.app.features.transactions.TransactionDetailScreen
 import com.finora.app.features.migration.MigrationScreen
 import com.finora.app.features.wave.WaveInboxScreen
 import kotlinx.serialization.Serializable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.navigation.NavDestination.Companion.hasRoute
+
+private const val KEY_PENDING_DELETE = "pendingDeleteTransactionId"
+private const val KEY_FLASH = "flashMessage"
 
 sealed interface Screen {
     @Serializable data object Onboarding : Screen
@@ -82,27 +88,49 @@ fun FinoraNavHost(
                     navController.navigate(Screen.Assistant(initialPrompt = prompt))
                 },
                 onNavigateToDebts = { navController.navigate(Screen.Debts) },
-                onNavigateToInsights = { navController.navigate(Screen.Insights) }
+                onNavigateToInsights = { navController.navigate(Screen.Insights) },
+                onNavigateToBudgets = { navController.navigate(Screen.Budgets) }
             )
         }
-        composable<Screen.Transactions> {
-            val transactionsRoute: Screen.Transactions = it.toRoute()
+        composable<Screen.Transactions> { entry ->
+            val transactionsRoute: Screen.Transactions = entry.toRoute()
+            val handle = entry.savedStateHandle
+            val pendingDeleteId by handle.getStateFlow<Long?>(KEY_PENDING_DELETE, null).collectAsState()
+            val flashMessage by handle.getStateFlow<String?>(KEY_FLASH, null).collectAsState()
             TransactionsScreen(
                 waveSuggestionId = transactionsRoute.waveSuggestionId,
                 transactionId = transactionsRoute.transactionId,
                 categoryId = transactionsRoute.categoryId,
                 onNavigateToDetail = { id ->
                     navController.navigate(Screen.TransactionDetail(transactionId = id))
-                }
+                },
+                pendingDeleteId = pendingDeleteId,
+                onPendingDeleteHandled = { handle[KEY_PENDING_DELETE] = null },
+                flashMessage = flashMessage,
+                onFlashShown = { handle[KEY_FLASH] = null }
             )
         }
         composable<Screen.TransactionDetail> {
             val detailRoute: Screen.TransactionDetail = it.toRoute()
+            val previous = navController.previousBackStackEntry
+            val returnsToJournal = previous?.destination?.hasRoute(Screen.Transactions::class) == true
             TransactionDetailScreen(
                 transactionId = detailRoute.transactionId,
                 onNavigateBack = { navController.navigateUp() },
                 onNavigateToEdit = { id ->
-                    navController.navigate(Screen.Transactions(transactionId = id))
+                    // Edit in the journal already below instead of stacking a second one.
+                    navController.navigate(Screen.Transactions(transactionId = id)) {
+                        if (returnsToJournal) popUpTo<Screen.Transactions> { inclusive = true }
+                    }
+                },
+                // The journal deletes and offers "Annuler"; without it the detail deletes itself.
+                onDeleteRequested = if (returnsToJournal) { id ->
+                    previous?.savedStateHandle?.set(KEY_PENDING_DELETE, id)
+                    navController.navigateUp()
+                } else null,
+                onDoneWithMessage = { message ->
+                    if (returnsToJournal) previous?.savedStateHandle?.set(KEY_FLASH, message)
+                    navController.navigateUp()
                 }
             )
         }
@@ -143,7 +171,8 @@ fun FinoraNavHost(
                 onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
                 onNavigateToCategories = { navController.navigate(Screen.Categories) },
                 onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) },
-                onNavigateToDataHealth = { navController.navigate(Screen.DataHealth) }
+                onNavigateToDataHealth = { navController.navigate(Screen.DataHealth) },
+                onNavigateToMigration = { navController.navigate(Screen.Migration) }
             )
         }
         composable<Screen.DataHealth> {
@@ -153,6 +182,7 @@ fun FinoraNavHost(
         }
         composable<Screen.Insights> {
             com.finora.app.features.insights.InsightsScreen(
+                onNavigateBack = { navController.navigateUp() },
                 onNavigateToTransactions = { navController.navigate(Screen.Transactions()) },
                 onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
                 onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },

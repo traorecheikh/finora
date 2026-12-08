@@ -9,7 +9,7 @@ import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.promotionEvents
-import com.finora.app.domain.model.anchorDay
+import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.model.firstOnOrAfter
 import com.finora.app.domain.model.nextLocalDate
 import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
@@ -42,7 +42,7 @@ class ComputeForecastUseCase @Inject constructor() {
         val recurringNetByDate = mutableMapOf<LocalDate, Long>()
         recurringRules.filter { it.isActive }.forEach { rule ->
             // Stale or corrupt nextDate (even epoch 0) is jumped to today in O(1), never dropped.
-            val anchor = rule.anchorDay(zoneId)
+            val anchor = rule.effectiveAnchorDay(zoneId)
             val start = rule.nextLocalDate(zoneId) ?: return@forEach
             var nextDate = rule.cadence.firstOnOrAfter(start, today, anchor)
             val echeanceDate = rule.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
@@ -193,7 +193,7 @@ class ComputeForecastUseCase @Inject constructor() {
             val problemDate = lowestPoint.date
             val relevantRules = recurringRules.filter { it.isActive && it.type == TransactionType.EXPENSE }
             relevantRules.forEach { rule ->
-                val anchor = rule.anchorDay(zoneId)
+                val anchor = rule.effectiveAnchorDay(zoneId)
                 val start = rule.nextLocalDate(zoneId) ?: return@forEach
                 var occurrenceDate = rule.cadence.firstOnOrAfter(start, today, anchor)
                 var guard = 0
@@ -334,7 +334,7 @@ fun computeHypothetical5yProjection(
     val recurringNetByDate = mutableMapOf<LocalDate, Double>()
 
     recurringRules.filter { it.isActive && it.type == TransactionType.INCOME }.forEach { rule ->
-        val anchor = rule.anchorDay(zoneId)
+        val anchor = rule.effectiveAnchorDay(zoneId)
         var occurrence = rule.cadence.firstOnOrAfter(rule.nextLocalDate(zoneId) ?: return@forEach, today, anchor)
 
         var amount = rule.amountPositive.toDouble()
@@ -361,7 +361,7 @@ fun computeHypothetical5yProjection(
     }
 
     recurringRules.filter { it.isActive && it.type == TransactionType.EXPENSE }.forEach { rule ->
-        val anchor = rule.anchorDay(zoneId)
+        val anchor = rule.effectiveAnchorDay(zoneId)
         var occurrence = rule.cadence.firstOnOrAfter(rule.nextLocalDate(zoneId) ?: return@forEach, today, anchor)
         var guard = 0
         while (!occurrence.isAfter(endHorizon) && guard < 4000) {

@@ -22,14 +22,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.finora.app.ui.theme.FinoraBlue
-
 import androidx.compose.ui.graphics.drawscope.Stroke
-import com.finora.app.ui.theme.FinoraGreen
-import com.finora.app.ui.theme.FinoraOrange
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.finora.app.ui.theme.warning
 
 /**
- * A dual-axis progress ring for Pathways.
+ * A dual progress ring for goals.
  * Outer ring = Financial progress (balance vs target)
  * Inner ring = Time progress (time elapsed vs deadline)
  */
@@ -40,8 +39,8 @@ fun FinoraDualRing(
     modifier: Modifier = Modifier,
     size: androidx.compose.ui.unit.Dp = 80.dp,
     strokeWidth: androidx.compose.ui.unit.Dp = 8.dp,
-    progressColor: Color = FinoraBlue,
-    timeColor: Color = FinoraOrange
+    progressColor: Color = MaterialTheme.colorScheme.primary,
+    timeColor: Color = MaterialTheme.colorScheme.warning
 ) {
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
         androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
@@ -143,6 +142,7 @@ fun FinoraTextField(
                 .fillMaxWidth()
                 .clip(shape)
                 .background(containerColor)
+                .semantics { (label ?: placeholder)?.let { contentDescription = it } }
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             enabled = enabled,
             readOnly = readOnly,
@@ -152,7 +152,7 @@ fun FinoraTextField(
             singleLine = singleLine,
             maxLines = maxLines,
             visualTransformation = visualTransformation,
-            cursorBrush = SolidColor(FinoraBlue),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             decorationBox = { innerTextField ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -186,63 +186,17 @@ fun FinoraTextField(
 }
 
 /**
- * A modern bottom sheet wrapper that replaces standard Alerts.
- * Features:
- * - Clean header with title and close button
- * - Drag handle
- * - Proper padding and spacing
+ * Bottom sheet with title and close button. Pass [isDirty] for forms: closing then asks
+ * before discarding input (see [GuardedBottomSheet]).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FinoraBottomSheet(
     onDismissRequest: () -> Unit,
     title: String? = null,
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    isDirty: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 48.dp) // Extra padding for navigation bar
-        ) {
-            if (title != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                    )
-                    IconButton(
-                        onClick = onDismissRequest,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
-                    ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Fermer",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-            content()
-        }
-    }
+    GuardedBottomSheet(isDirty = isDirty, onDismiss = onDismissRequest, title = title, content = content)
 }
 
 @Composable
@@ -251,14 +205,14 @@ fun FinoraButton(
     text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    containerColor: Color = FinoraBlue,
-    contentColor: Color = Color.White
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary
 ) {
     Button(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp),
+            .heightIn(min = 56.dp),
         enabled = enabled,
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
@@ -285,7 +239,7 @@ fun FinoraMenuOption(
 ) {
     androidx.compose.material3.Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         shape = RoundedCornerShape(16.dp),
         color = Color.Transparent
     ) {
@@ -325,7 +279,7 @@ fun FinoraIconButton(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
     iconColor: Color = MaterialTheme.colorScheme.onSurface,
-    size: androidx.compose.ui.unit.Dp = 44.dp,
+    size: androidx.compose.ui.unit.Dp = 48.dp,
     iconSize: androidx.compose.ui.unit.Dp = 24.dp
 ) {
     androidx.compose.material3.Surface(

@@ -6,6 +6,7 @@ import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.PromotionEvent
 import com.finora.app.domain.model.RecurringRule
+import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.toPromotionEventsJson
@@ -85,7 +86,8 @@ class RecurringRulesViewModel @Inject constructor(
                     promotionEventsJson = promotionEvents.toPromotionEventsJson(),
                     categoryId = categoryId,
                     isActive = true,
-                    debtId = debtId
+                    debtId = debtId,
+                    anchorDay = resolvedDate.dayOfMonth
                 )
             )
         }
@@ -147,7 +149,8 @@ class RecurringRulesViewModel @Inject constructor(
                 ),
                 force = true
             )
-            repository.insertRecurringRule(rule)
+            // Edits keep the stored anchor; a rule saved before the anchor existed gets one now.
+            repository.insertRecurringRule(rule.copy(anchorDay = rule.effectiveAnchorDay()))
         }
     }
 
@@ -196,14 +199,15 @@ class RecurringRulesViewModel @Inject constructor(
 
                 val scheduledDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
                 val baseDate = if (scheduledDate.isAfter(today)) scheduledDate else today
-                var nextDate = rule.cadence.advance(baseDate)
+                val anchor = rule.effectiveAnchorDay(zoneId)
+                var nextDate = rule.cadence.advance(baseDate, anchor)
                 var guard = 0
                 while (!nextDate.isAfter(today) && guard < 100) {
-                    nextDate = rule.cadence.advance(nextDate)
+                    nextDate = rule.cadence.advance(nextDate, anchor)
                     guard++
                 }
                 repository.insertRecurringRule(
-                    rule.copy(nextDate = nextDate.atStartOfDay(zoneId).toInstant().toEpochMilli())
+                    rule.copy(nextDate = nextDate.atStartOfDay(zoneId).toInstant().toEpochMilli(), anchorDay = anchor)
                 )
                 FinanceDebugLogger.logCalc(
                     "recurring.vm.triggerNow.ok",

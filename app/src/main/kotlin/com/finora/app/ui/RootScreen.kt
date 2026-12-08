@@ -3,7 +3,6 @@ package com.finora.app.ui
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,8 +40,14 @@ import androidx.navigation.compose.rememberNavController
 import androidx.fragment.app.FragmentActivity
 import com.finora.app.ui.navigation.FinoraNavHost
 import com.finora.app.ui.navigation.Screen
-import com.finora.app.ui.theme.FinoraBlue
-import com.finora.app.ui.theme.FinoraGreen
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.navigation.NavHostController
 
 data class TopLevelRoute<T : Any>(
     val name: String,
@@ -50,60 +55,22 @@ data class TopLevelRoute<T : Any>(
     val icon: ImageVector,
 )
 
-// 5 Top-level routes as per PRD
 val TOP_LEVEL_ROUTES = listOf(
-    TopLevelRoute("Accueil",      Screen.Home,         Icons.Rounded.Home),
-    TopLevelRoute("Journal",      Screen.Transactions(), Icons.AutoMirrored.Rounded.List),
-    TopLevelRoute("Assistant",    Screen.Assistant(),    Icons.Rounded.Analytics),
-    TopLevelRoute("Objectifs",    Screen.Goals,        Icons.Rounded.Flag),
-    TopLevelRoute("Profil",       Screen.Settings,     Icons.Rounded.Settings),
+    TopLevelRoute("Accueil", Screen.Home, Icons.Rounded.Home),
+    TopLevelRoute("Opérations", Screen.Transactions(), Icons.AutoMirrored.Rounded.List),
+    TopLevelRoute("Assistant", Screen.Assistant(), Icons.Rounded.Analytics),
+    TopLevelRoute("Objectifs", Screen.Goals, Icons.Rounded.Flag),
+    TopLevelRoute("Réglages", Screen.Settings, Icons.Rounded.Settings),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
     val isOnboardingCompleted by viewModel.isOnboardingCompleted.collectAsState()
-    val requiresAppUnlock by viewModel.requiresAppUnlock.collectAsState()
+    val lockState by viewModel.lockState.collectAsState()
     val isBottomBarVisible by viewModel.isBottomBarVisible.collectAsState()
     val waveEditRequestId by viewModel.waveEditRequestId.collectAsState()
     val deeplinkTarget by viewModel.deeplinkTarget.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
-
-    if (isOnboardingCompleted == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-
-    val navController = rememberNavController()
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = navBackStackEntry?.destination
-
-    val showBottomBar = isBottomBarVisible && TOP_LEVEL_ROUTES.any { route ->
-        currentDestination?.hierarchy?.any { it.hasRoute(route.route::class) } == true
-    }
-
-    val startDestination: Screen =
-        if (isOnboardingCompleted == true) Screen.Home else Screen.Onboarding
-
-    LaunchedEffect(waveEditRequestId) {
-        waveEditRequestId?.let { id ->
-            navController.navigate(Screen.Transactions(waveSuggestionId = id))
-            viewModel.clearWaveEditRequest()
-        }
-    }
-
-    LaunchedEffect(deeplinkTarget) {
-        deeplinkTarget?.let { route ->
-            navController.navigate(route) {
-                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
-            viewModel.clearDeepLink()
-        }
-    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -117,48 +84,106 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Hoisted so the back stack survives while the app is hidden (Unknown) or locked.
+    val navController = rememberNavController()
+    val unlocked = lockState == AppLockState.Unlocked
+    // App content is composed only after the first unlock of this process; afterwards it stays
+    // composed (state kept) but is covered and removed from accessibility while not Unlocked.
+    var contentStarted by remember { mutableStateOf(false) }
+    if (unlocked && isOnboardingCompleted != null) contentStarted = true
+
     Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                if (showBottomBar) {
-                    Box(
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .padding(bottom = 8.dp, start = 8.dp, end = 8.dp)
-                            .fillMaxWidth()
-                    ) {
-                        GlassBottomNavigation(
-                            currentDestination = currentDestination,
-                            onNavigate = { route ->
-                                val isSelected = currentDestination?.hierarchy?.any { it.hasRoute(route::class) } == true
-                                if (isSelected) return@GlassBottomNavigation
-                                navController.navigate(route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        )
-                    }
-                }
+        if (contentStarted && isOnboardingCompleted != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (unlocked) Modifier else Modifier.clearAndSetSemantics { })
+            ) {
+                AppContent(
+                    navController = navController,
+                    onboardingCompleted = isOnboardingCompleted == true,
+                    isBottomBarVisible = isBottomBarVisible,
+                    onToggleBottomBar = viewModel::setBottomBarVisible,
+                )
             }
-        ) { innerPadding ->
-            FinoraNavHost(
-                navController    = navController,
-                startDestination = startDestination,
-                modifier         = Modifier.padding(innerPadding),
-                onToggleBottomBar = viewModel::setBottomBarVisible
-            )
+            LaunchedEffect(waveEditRequestId, unlocked) {
+                val id = waveEditRequestId ?: return@LaunchedEffect
+                if (!unlocked) return@LaunchedEffect
+                navController.navigate(Screen.Transactions(waveSuggestionId = id))
+                viewModel.clearWaveEditRequest()
+            }
+            LaunchedEffect(deeplinkTarget, unlocked) {
+                val route = deeplinkTarget ?: return@LaunchedEffect
+                if (!unlocked) return@LaunchedEffect
+                navController.navigate(route) {
+                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+                viewModel.clearDeepLink()
+            }
         }
 
-        if (isOnboardingCompleted == true && requiresAppUnlock) {
-            AppLockOverlay(
-                onAuthenticated = { viewModel.markAppUnlocked() }
-            )
+        if (!unlocked || isOnboardingCompleted == null) {
+            // Consume Back so nothing navigates underneath the cover.
+            BackHandler(enabled = contentStarted) { }
+            if (lockState == AppLockState.Locked) {
+                AppLockOverlay(onAuthenticated = { viewModel.markAppUnlocked() })
+            } else {
+                // Unknown: plain opaque surface while the lock is checked.
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
+            }
         }
+    }
+}
+
+@Composable
+private fun AppContent(
+    navController: NavHostController,
+    onboardingCompleted: Boolean,
+    isBottomBarVisible: Boolean,
+    onToggleBottomBar: (Boolean) -> Unit,
+) {
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+    val showBottomBar = isBottomBarVisible && TOP_LEVEL_ROUTES.any { route ->
+        currentDestination?.hierarchy?.any { it.hasRoute(route.route::class) } == true
+    }
+    // Fixed at first composition: switching start destination would reset the graph.
+    val startDestination: Screen = remember { if (onboardingCompleted) Screen.Home else Screen.Onboarding }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            if (showBottomBar) {
+                Box(
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = 8.dp, start = 8.dp, end = 8.dp)
+                        .fillMaxWidth()
+                ) {
+                    GlassBottomNavigation(
+                        currentDestination = currentDestination,
+                        onNavigate = { route ->
+                            val isSelected = currentDestination?.hierarchy?.any { it.hasRoute(route::class) } == true
+                            if (isSelected) return@GlassBottomNavigation
+                            navController.navigate(route) {
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        FinoraNavHost(
+            navController = navController,
+            startDestination = startDestination,
+            modifier = Modifier.padding(innerPadding),
+            onToggleBottomBar = onToggleBottomBar
+        )
     }
 }
 
@@ -167,40 +192,25 @@ fun GlassBottomNavigation(
     currentDestination: androidx.navigation.NavDestination?,
     onNavigate: (Any) -> Unit
 ) {
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(72.dp)
-            .shadow(
-                elevation = 12.dp,
-                shape = RoundedCornerShape(24.dp),
-                spotColor = Color.Black.copy(alpha = 0.2f)
-            )
-            .background(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(24.dp)
-            ),
-        contentAlignment = Alignment.Center
+            .heightIn(min = 72.dp)
+            .shadow(elevation = 12.dp, shape = RoundedCornerShape(24.dp), spotColor = Color.Black.copy(alpha = 0.2f))
+            .background(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(24.dp))
+            .selectableGroup()
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceAround
-        ) {
-            TOP_LEVEL_ROUTES.forEach { route ->
-                val selected = currentDestination?.hierarchy?.any {
-                    it.hasRoute(route.route::class)
-                } == true
-                
-                NavBarItem(
-                    selected = selected,
-                    icon = route.icon,
-                    label = route.name,
-                    onClick = { onNavigate(route.route) }
-                )
-            }
+        TOP_LEVEL_ROUTES.forEach { route ->
+            val selected = currentDestination?.hierarchy?.any { it.hasRoute(route.route::class) } == true
+            NavBarItem(
+                selected = selected,
+                icon = route.icon,
+                label = route.name,
+                onClick = { onNavigate(route.route) },
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -210,30 +220,36 @@ fun NavBarItem(
     selected: Boolean,
     icon: ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 12.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (selected) FinoraGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier.size(24.dp)
-        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) FinoraGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            color = color,
+            maxLines = 1
         )
     }
 }
@@ -244,30 +260,33 @@ private fun AppLockOverlay(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
-    val allowedAuthenticators =
+    // BIOMETRIC_STRONG | DEVICE_CREDENTIAL is not a supported combination below API 30
+    // (canAuthenticate returns BIOMETRIC_ERROR_UNSUPPORTED on API 28-29), which would lock
+    // PIN users out for good. Below API 30 use BIOMETRIC_WEAK | DEVICE_CREDENTIAL instead.
+    val allowedAuthenticators = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
         BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    } else {
+        BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    }
     val latestOnAuthenticated = rememberUpdatedState(onAuthenticated)
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    fun canAuthenticate(): Boolean {
-        if (activity == null) return false
-        return BiometricManager.from(context)
-            .canAuthenticate(allowedAuthenticators) == BiometricManager.BIOMETRIC_SUCCESS
-    }
-
     fun promptAuth() {
-        val hostActivity = activity ?: run {
-            errorMessage = "Authentification indisponible."
+        val hostActivity = activity
+        if (hostActivity == null) {
+            errorMessage = "Déverrouillage indisponible"
             return
         }
-        if (!canAuthenticate()) {
-            errorMessage = "Aucune méthode biométrique ou code appareil disponible."
+        if (BiometricManager.from(context).canAuthenticate(allowedAuthenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            // The device cannot authenticate at all (unsupported combination, hardware error, …).
+            // Never lock the user out of their own data: let them in.
+            errorMessage = null
+            latestOnAuthenticated.value()
             return
         }
-        val executor = ContextCompat.getMainExecutor(context)
         val biometricPrompt = BiometricPrompt(
             hostActivity,
-            executor,
+            ContextCompat.getMainExecutor(context),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     errorMessage = null
@@ -275,20 +294,15 @@ private fun AppLockOverlay(
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
-                        errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
-                        errorCode != BiometricPrompt.ERROR_CANCELED
-                    ) {
-                        errorMessage = errString.toString()
-                    } else {
-                        errorMessage = "Authentification annulée. Touchez Déverrouiller pour réessayer."
-                    }
+                    errorMessage = if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                        errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.ERROR_CANCELED
+                    ) null else errString.toString()
                 }
             }
         )
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Déverrouiller Finora")
-            .setSubtitle("Session verrouillée par sécurité")
             .setAllowedAuthenticators(allowedAuthenticators)
             .build()
         biometricPrompt.authenticate(promptInfo)
@@ -299,10 +313,7 @@ private fun AppLockOverlay(
         onDispose { }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background.copy(alpha = 0.98f)
-    ) {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -312,32 +323,23 @@ private fun AppLockOverlay(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Lock,
-                contentDescription = "Session verrouillée",
-                tint = FinoraBlue,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(56.dp)
             )
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                "Session verrouillée",
+                "Verrouillé",
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                "Authentifiez-vous pour reprendre l'accès à vos données.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (errorMessage != null) {
+            errorMessage?.let {
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    errorMessage!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
-            Spacer(modifier = Modifier.height(20.dp))
-            Button(onClick = { promptAuth() }) {
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(onClick = { promptAuth() }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Déverrouiller")
             }
         }

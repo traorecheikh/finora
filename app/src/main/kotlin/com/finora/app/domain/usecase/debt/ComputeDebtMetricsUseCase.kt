@@ -3,7 +3,7 @@ package com.finora.app.domain.usecase.debt
 import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.RecurringRule
-import com.finora.app.domain.model.anchorDay
+import com.finora.app.domain.model.effectiveAnchorDay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -110,7 +110,7 @@ class ComputeDebtMetricsUseCase @Inject constructor() {
 
     /** Date of the payment [steps] occurrences after [first]; null if it is beyond the calendar. */
     private fun payoffDateAfter(first: LocalDate, rule: RecurringRule, steps: Long): LocalDate? = runCatching {
-        val anchor = rule.anchorDay()
+        val anchor = rule.effectiveAnchorDay()
         when (rule.cadence) {
             Cadence.DAILY -> first.plusDays(steps)
             Cadence.WEEKLY -> first.plusWeeks(steps)

@@ -4,8 +4,7 @@ import com.finora.app.core.debug.FinanceDebugLogger
 import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
-import com.finora.app.domain.model.anchorDay
-import com.finora.app.domain.model.encodeRuleNextDate
+import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.model.firstOnOrAfter
 import com.finora.app.domain.model.nextLocalDate
 import com.finora.app.domain.repository.DebtRepository
@@ -29,8 +28,8 @@ import javax.inject.Inject
  *   payment is capped to what is left) and stops, deactivated, once the debt is paid off.
  * - Catch-up is unbounded in count but limited to [MAX_BACKFILL_DAYS]: older occurrences come from
  *   a corrupt date or a clock jump and are skipped rather than flooding the ledger.
- * - The rule is re-read before writing, and only its nextDate/isActive are changed, so an edit made
- *   while the worker runs is not overwritten.
+ * - The rule is re-read before writing, and only its nextDate/isActive (and a missing anchorDay)
+ *   are changed, so an edit made while the worker runs is not overwritten.
  */
 class ProcessRecurringRulesUseCase @Inject constructor(
     private val recurringRuleRepository: RecurringRuleRepository,
@@ -87,7 +86,7 @@ class ProcessRecurringRulesUseCase @Inject constructor(
         alreadyBooked: Set<LocalDate>,
         findDebt: suspend () -> Debt?
     ) {
-        val anchor = snapshot.anchorDay(zoneId)
+        val anchor = snapshot.effectiveAnchorDay(zoneId)
         val start = snapshot.nextLocalDate(zoneId) ?: return
         val echeance = snapshot.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
         val debt = findDebt()
@@ -137,12 +136,14 @@ class ProcessRecurringRulesUseCase @Inject constructor(
             debtRepository.updateProgress(debt.id, remaining, remaining == 0L)
         }
 
-        val newNextDate = encodeRuleNextDate(date, anchor, zoneId)
+        val newNextDate = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
         // Re-read once more and only touch the scheduling fields.
         val latest = currentRule(snapshot.id) ?: return
         if (latest.nextDate != snapshot.nextDate) return
         val updated = latest.copy(
             nextDate = newNextDate,
+            // Persist the anchor so the next run keeps the 31st after a Feb 28 occurrence.
+            anchorDay = latest.anchorDay ?: anchor,
             isActive = latest.isActive && !deactivate
         )
         if (updated != latest) recurringRuleRepository.insertRecurringRule(updated)

@@ -6,7 +6,7 @@ import com.finora.app.domain.model.BudgetStatus
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
-import com.finora.app.domain.model.anchorDay
+import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.model.firstOnOrAfter
 import com.finora.app.domain.model.nextLocalDate
 import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
@@ -96,7 +96,7 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
             .filter { it.isActive && it.type == TransactionType.EXPENSE && it.amountPositive > 0L }
             .sumOf { rule ->
                 val start = rule.nextLocalDate(zoneId) ?: return@sumOf 0L
-                val anchor = rule.anchorDay(zoneId)
+                val anchor = rule.effectiveAnchorDay(zoneId)
                 val echeance = rule.echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
                 var nextDate = rule.cadence.firstOnOrAfter(start, now, anchor)
                 var total = 0L

@@ -114,7 +114,8 @@ class DebtsViewModel @Inject constructor(
                         cadence = selectedPlan.cadence,
                         nextDate = nextDateMs,
                         categoryId = categoryId,
-                        isActive = true
+                        isActive = true,
+                        anchorDay = resolvedStart.dayOfMonth
                     )
                 )
             }
@@ -148,7 +149,8 @@ class DebtsViewModel @Inject constructor(
                         nextDate = resolvedStart.atStartOfDay(zoneId).toInstant().toEpochMilli(),
                         categoryId = categoryId,
                         isActive = true,
-                        debtId = debtId
+                        debtId = debtId,
+                        anchorDay = resolvedStart.dayOfMonth
                     )
                 )
             }

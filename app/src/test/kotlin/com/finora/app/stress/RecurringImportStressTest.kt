@@ -2,7 +2,6 @@ package com.finora.app.stress
 
 import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.RecurringRule
-import com.finora.app.domain.model.anchorDay
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
 import com.finora.app.domain.usecase.imports.ImportJsonUseCase
@@ -282,7 +281,19 @@ class RecurringImportStressTest {
         uc(); uc()
         val days = tx.rows.map { d(it.occurredAt) }.filter { it.year == 2026 && it.monthValue <= 6 }.sorted()
         assertEquals(listOf(31, 28, 31, 30, 31, 30), days.map { it.dayOfMonth })
-        // The anchor survives in the stored nextDate, so a later run (e.g. after a Feb 28 booking) keeps the 31st.
-        assertEquals(31, rr.flow.value.single().anchorDay(zone))
+        // The anchor is persisted in its own column, and nextDate is a plain start of day.
+        val stored = rr.flow.value.single()
+        assertEquals(31, stored.anchorDay)
+        assertEquals(d(stored.nextDate).atStartOfDay(zone).toInstant().toEpochMilli(), stored.nextDate)
+    }
+
+    @Test fun `31st anchor survives nextDate normalized to start of day`() = runBlocking {
+        // e.g. a date picker or restore rewrites nextDate to Feb 28 00:00: the column keeps the 31st.
+        val rule = RecurringRule(id = 13, label = "Loyer", type = TransactionType.EXPENSE, amountPositive = 1_000, cadence = Cadence.MONTHLY,
+            nextDate = LocalDate.of(2026, 2, 28).atStartOfDay(zone).toInstant().toEpochMilli(), anchorDay = 31)
+        val tx = FakeTxRepo(); val rr = FakeRuleRepo(listOf(rule))
+        ProcessRecurringRulesUseCase(rr, tx, ResolveDefaultCategoryIdUseCase(FakeCategoryRepo()), FakeDebtRepo()).invoke()
+        val days = tx.rows.map { d(it.occurredAt) }.filter { it.year == 2026 && it.monthValue <= 5 }.sorted()
+        assertEquals(listOf(28, 31, 30, 31), days.map { it.dayOfMonth })
     }
 }

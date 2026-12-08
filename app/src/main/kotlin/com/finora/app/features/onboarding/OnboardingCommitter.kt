@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.finora.app.data.local.FinoraDatabase
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.RecurringRule
+import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.RecurringRuleRepository
@@ -13,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -75,9 +77,10 @@ internal object OnboardingMath {
      */
     fun firstDueAfterToday(rule: RecurringRule, today: LocalDate, zoneId: ZoneId): Long {
         var date = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+        val anchor = rule.effectiveAnchorDay(zoneId)
         var guard = 0
         while (!date.isAfter(today) && guard < 5000) {
-            date = rule.cadence.advance(date)
+            date = rule.cadence.advance(date, anchor)
             guard++
         }
         return date.atStartOfDay(zoneId).toInstant().toEpochMilli()
@@ -97,6 +100,10 @@ class OnboardingCommitter @Inject constructor(
     private val database: FinoraDatabase
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile private var dataCommitted = false
+
+    private data class RuleKey(val label: String, val type: Any, val amount: Long, val cadence: Any)
 
     private val _state = MutableStateFlow<OnboardingCommitState>(OnboardingCommitState.Idle)
     val state: StateFlow<OnboardingCommitState> = _state.asStateFlow()
@@ -135,13 +142,27 @@ class OnboardingCommitter @Inject constructor(
         val rules = input.recurringRules.map { rule ->
             rule.copy(
                 categoryId = rule.categoryId ?: resolveDefaultCategoryIdUseCase(rule.label),
-                nextDate = OnboardingMath.firstDueAfterToday(rule, today, zoneId)
+                nextDate = OnboardingMath.firstDueAfterToday(rule, today, zoneId),
+                // Anchor on the day the user picked, before nextDate is moved past today.
+                anchorDay = rule.effectiveAnchorDay(zoneId)
             )
         }
 
-        database.withTransaction {
-            opening.forEach { transactionRepository.insertTransaction(it) }
-            rules.forEach { recurringRuleRepository.insertRecurringRule(it) }
+        if (!dataCommitted) {
+            // A retry after a failed preference write, or a second pass after process death,
+            // must not book the opening balance and rules twice: replace earlier onboarding
+            // opening rows and skip rules that already exist.
+            val previousOpening = transactionRepository.getTransactionsSince(0L).filter { it.source == "initial" }
+            val existingRuleKeys = recurringRuleRepository.getAllRecurringRules().first()
+                .map { RuleKey(it.label, it.type, it.amountPositive, it.cadence) }
+                .toSet()
+            val newRules = rules.filter { RuleKey(it.label, it.type, it.amountPositive, it.cadence) !in existingRuleKeys }
+            database.withTransaction {
+                previousOpening.forEach { transactionRepository.deleteTransaction(it) }
+                opening.forEach { transactionRepository.insertTransaction(it) }
+                newRules.forEach { recurringRuleRepository.insertRecurringRule(it) }
+            }
+            dataCommitted = true
         }
 
         preferenceManager.setLastUnlockEpochMs(nowMs)

@@ -39,3 +39,53 @@ fun CategoryIcon(
         )
     }
 }
+
+/** French label for a category icon asset ("icons/rent.png" -> "Loyer"), for pickers and TalkBack. */
+fun categoryIconLabel(iconPath: String?): String {
+    val key = iconPath?.substringAfterLast('/')?.substringBeforeLast('.') ?: return "Autre"
+    return CATEGORY_ICON_LABELS[key] ?: key.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+val CATEGORY_ICON_LABELS: Map<String, String> = mapOf(
+    "beauty" to "Beauté",
+    "bills" to "Factures",
+    "bonus" to "Prime",
+    "business" to "Activité",
+    "charity" to "Dons",
+    "clothing" to "Vêtements",
+    "education" to "Études",
+    "entertainment" to "Loisirs",
+    "family" to "Famille",
+    "fingerprint" to "Personnel",
+    "fitness" to "Sport",
+    "food" to "Repas",
+    "freelance" to "Freelance",
+    "gift" to "Cadeaux",
+    "groceries" to "Courses",
+    "health" to "Santé",
+    "insurance" to "Assurance",
+    "investment" to "Placements",
+    "maintenance" to "Entretien",
+    "other" to "Autre",
+    "pets" to "Animaux",
+    "refund" to "Remboursement",
+    "rent" to "Loyer",
+    "rental" to "Location",
+    "restaurant" to "Restaurant",
+    "salary" to "Salaire",
+    "shopping" to "Achats",
+    "subscriptions" to "Abonnements",
+    "tech" to "High-tech",
+    "transport" to "Transport",
+    "travel" to "Voyages",
+    "utilities" to "Eau et électricité",
+    "apple_music" to "Apple Music",
+    "chatgpt" to "ChatGPT",
+    "claude" to "Claude",
+    "disney" to "Disney+",
+    "gemini" to "Gemini",
+    "icloud" to "iCloud",
+    "netflix" to "Netflix",
+    "spotify" to "Spotify",
+    "youtube" to "YouTube",
+)

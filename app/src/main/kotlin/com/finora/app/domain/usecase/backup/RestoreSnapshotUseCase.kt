@@ -5,6 +5,7 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.finora.app.data.local.Converters
 import com.finora.app.data.local.FinoraDatabase
+import com.finora.app.data.local.RecurringAnchorBackfill
 import com.finora.app.domain.model.FinoraSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
+import java.time.ZoneId
 import javax.inject.Inject
 
 /** Restore failure with a short French message for the UI. */
@@ -58,7 +60,20 @@ class RestoreSnapshotUseCase @Inject constructor(
             }
 
             val restored = database.withTransaction {
-                apply(database.openHelper.writableDatabase, plan)
+                val db = database.openHelper.writableDatabase
+                apply(db, plan).also {
+                    // Snapshots from schema <= 16 have no anchorDay (and may carry it encoded in
+                    // nextDate's milliseconds): move it into the column, as MIGRATION_16_17 does.
+                    RecurringAnchorBackfill.apply(db, ZoneId.systemDefault())
+                    if (plan.schemaVersion == 0) {
+                        // v1 snapshots don't hold debts: debts are kept, but rules were re-created
+                        // with new ids. Drop links that now point nowhere so debts stay consistent.
+                        db.execSQL(
+                            "UPDATE debts SET recurringRuleId = NULL WHERE recurringRuleId IS NOT NULL " +
+                                "AND recurringRuleId NOT IN (SELECT id FROM recurring_rules)"
+                        )
+                    }
+                }
             }
             Result.success(RestoreSummary(restored, safety))
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -208,6 +223,7 @@ class RestoreSnapshotUseCase @Inject constructor(
                     put("promotionEventsJson", it.promotionEventsJson)
                     put("categoryId", it.categoryId)
                     put("isActive", if (it.isActive) 1 else 0)
+                    put("anchorDay", it.anchorDay)
                 }
             },
             "budgets" to s.budgets.map {

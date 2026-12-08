@@ -118,9 +118,13 @@ class TransactionDetailViewModel @Inject constructor(
         viewModelScope.launch {
             val zoneId = ZoneId.systemDefault()
             val today = LocalDate.now(zoneId)
-            var next = Instant.ofEpochMilli(tx.occurredAt).atZone(zoneId).toLocalDate()
+            val first = Instant.ofEpochMilli(tx.occurredAt).atZone(zoneId).toLocalDate()
+            // Step from the original date so a 31st stays on the 31st (clamped per month).
+            var months = 0L
+            var next = first
             while (!next.isAfter(today)) {
-                next = next.plusMonths(1)
+                months++
+                next = first.plusMonths(months)
             }
             recurringRuleRepository.insertRecurringRule(
                 RecurringRule(
@@ -130,7 +134,8 @@ class TransactionDetailViewModel @Inject constructor(
                     cadence = Cadence.MONTHLY,
                     nextDate = next.atStartOfDay(zoneId).toInstant().toEpochMilli(),
                     categoryId = tx.categoryId,
-                    isActive = true
+                    isActive = true,
+                    anchorDay = first.dayOfMonth
                 )
             )
             _events.send("Règle récurrente créée")

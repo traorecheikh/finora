@@ -90,12 +90,12 @@ class GoalsViewModel @Inject constructor(
             val fraction = progress?.fraction ?: 0f
             val validTarget = progress?.hasValidTarget ?: (goal.targetAmount > 0L)
             if (effectiveGoal.isCompleted && effectiveGoal.kind == GoalKind.DEBT) {
-                GoalWithEta(effectiveGoal, 0.0, "Dette remboursée ! 🎉", false, progressFraction = fraction, hasValidTarget = validTarget)
+                GoalWithEta(effectiveGoal, 0.0, "Dette remboursée", false, progressFraction = fraction, hasValidTarget = validTarget)
             } else if (effectiveGoal.isCompleted) {
-                GoalWithEta(effectiveGoal, 0.0, "Fortune validée ! ✨", false, progressFraction = fraction, hasValidTarget = validTarget)
+                GoalWithEta(effectiveGoal, 0.0, "Objectif atteint", false, progressFraction = fraction, hasValidTarget = validTarget)
             } else {
                 val goalSim = simulation?.goalResults?.find { it.goalId == goal.id }
-                val dateLabel = goalSim?.estimatedDateLabel ?: "Calcul en cours..."
+                val dateLabel = goalSim?.estimatedDateLabel ?: "Calcul…"
                 val reachDate = goalSim?.estimatedDate
 
                 val deadlineDate = goal.deadline?.let { dlMs ->
@@ -104,7 +104,7 @@ class GoalsViewModel @Inject constructor(
 
                 val deadlineStatus = deadlineDate?.let { dl ->
                     if (dl.isBefore(today)) {
-                        "⚠ Échéance dépassée le ${dl.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))}"
+                        "Échéance dépassée le ${dl.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))}"
                     } else {
                         "Échéance: ${dl.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))}"
                     }
@@ -112,9 +112,9 @@ class GoalsViewModel @Inject constructor(
 
                 val actionableLine = goalSim?.let { gs ->
                     if (gs.monthlySavingsDelta > 0L) {
-                        "⚠ Augmentez votre épargne de ${gs.monthlySavingsDelta.formatFcfa()}/mois pour tenir l'échéance."
+                        "Épargnez ${gs.monthlySavingsDelta.formatFcfa()} de plus par mois"
                     } else if (gs.confidenceScore > 0.7f && deadlineDate != null && !deadlineDate.isBefore(today) && reachDate != null && !reachDate.isAfter(deadlineDate)) {
-                        "Trajectoire optimale maintenue."
+                        "Dans les temps"
                     } else null
                 } ?: ""
 

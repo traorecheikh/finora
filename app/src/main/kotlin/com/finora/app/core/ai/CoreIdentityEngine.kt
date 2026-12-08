@@ -2,6 +2,7 @@ package com.finora.app.core.ai
 
 import android.content.Context
 import com.finora.app.core.util.formatFcfa
+import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.TransactionRepository
@@ -133,12 +134,13 @@ class CoreIdentityEngine @Inject constructor(
         val incomeByDay = LongArray(horizonDays + 2)
         incomeRules.forEach { rule ->
             var ruleDate = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+            val anchor = rule.effectiveAnchorDay(zoneId)
             var safety = 0
             while (safety++ < 1000) {
                 val dayOffset = (ruleDate.toEpochDay() - now.toEpochDay()).toInt()
                 if (dayOffset > horizonDays) break
                 if (dayOffset in 1..horizonDays) incomeByDay[dayOffset] += rule.amountPositive
-                ruleDate = rule.cadence.advance(ruleDate)
+                ruleDate = rule.cadence.advance(ruleDate, anchor)
             }
         }
 
