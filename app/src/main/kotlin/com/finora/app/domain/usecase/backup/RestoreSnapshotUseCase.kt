@@ -63,7 +63,7 @@ class RestoreSnapshotUseCase @Inject constructor(
                 val db = database.openHelper.writableDatabase
                 apply(db, plan).also {
                     // Snapshots from schema <= 16 have no anchorDay (and may carry it encoded in
-                    // nextDate's milliseconds): move it into the column, as MIGRATION_16_17 does.
+                    // nextDate's milliseconds): move it into the column, as the old 16→17 migration did.
                     RecurringAnchorBackfill.apply(db, ZoneId.systemDefault())
                     if (plan.schemaVersion == 0) {
                         // v1 snapshots don't hold debts: debts are kept, but rules were re-created
@@ -116,7 +116,7 @@ class RestoreSnapshotUseCase @Inject constructor(
         var total = 0
         for ((table, rows) in plan.rows) {
             if (table !in existing) {
-                if (rows.isEmpty()) continue
+                if (rows.isEmpty() || table in RETIRED_TABLES) continue
                 throw RestoreException(MSG_INVALID)
             }
             val columns = tableColumns(db, table)
@@ -255,6 +255,8 @@ class RestoreSnapshotUseCase @Inject constructor(
     companion object {
         /** Marker: wipe every user table present in the database. */
         private val ALL_TABLES: List<String> = listOf("*")
+        /** Tables older snapshots may hold that no longer exist; their rows are dropped. */
+        private val RETIRED_TABLES = setOf("transaction_templates")
         private val TIMESTAMP_COLUMNS = setOf("createdAt", "updatedAt", "lastUsedAt", "recordedAt")
 
         const val MSG_UNREADABLE = "Impossible de lire ce fichier de sauvegarde."

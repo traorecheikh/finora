@@ -8,7 +8,6 @@ import com.finora.app.data.local.dao.DebtDao
 import com.finora.app.data.local.dao.MerchantCategoryLearningDao
 import com.finora.app.data.local.dao.RecurringRuleDao
 import com.finora.app.data.local.dao.TransactionDao
-import com.finora.app.data.local.dao.TransactionTemplateDao
 import com.finora.app.domain.model.BudgetScope
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.MerchantCategoryLearning
@@ -22,7 +21,6 @@ class CategoryRepositoryImpl @Inject constructor(
     private val database: FinoraDatabase,
     private val transactionDao: TransactionDao,
     private val recurringRuleDao: RecurringRuleDao,
-    private val templateDao: TransactionTemplateDao,
     private val debtDao: DebtDao,
     private val budgetDao: BudgetDao,
     private val learningDao: MerchantCategoryLearningDao
@@ -42,11 +40,9 @@ class CategoryRepositoryImpl @Inject constructor(
 
             val txIds = transactionDao.getIdsByCategory(categoryId)
             val ruleIds = recurringRuleDao.getIdsByCategory(categoryId)
-            val templateIds = templateDao.getIdsByCategory(categoryId)
             val debtIds = debtDao.getIdsByCategory(categoryId)
             txIds.chunked(CHUNK).forEach { transactionDao.setCategoryForIds(it, targetCategoryId) }
             if (ruleIds.isNotEmpty()) recurringRuleDao.setCategoryForIds(ruleIds, targetCategoryId)
-            if (templateIds.isNotEmpty()) templateDao.setCategoryForIds(templateIds, targetCategoryId)
             if (debtIds.isNotEmpty()) debtDao.setCategoryForIds(debtIds, targetCategoryId)
 
             // Budgets
@@ -88,7 +84,6 @@ class CategoryRepositoryImpl @Inject constructor(
                 isMerge = isMerge,
                 transactionIds = txIds,
                 ruleIds = ruleIds,
-                templateIds = templateIds,
                 debtIds = debtIds,
                 movedBudgetIds = toMove.map { it.id },
                 deletedBudgets = toDelete,
@@ -104,7 +99,6 @@ class CategoryRepositoryImpl @Inject constructor(
             dao.insertCategory(removal.category)
             removal.transactionIds.chunked(CHUNK).forEach { transactionDao.setCategoryForIds(it, id) }
             if (removal.ruleIds.isNotEmpty()) recurringRuleDao.setCategoryForIds(removal.ruleIds, id)
-            if (removal.templateIds.isNotEmpty()) templateDao.setCategoryForIds(removal.templateIds, id)
             if (removal.debtIds.isNotEmpty()) debtDao.setCategoryForIds(removal.debtIds, id)
             if (removal.movedBudgetIds.isNotEmpty()) budgetDao.setCategoryForIds(removal.movedBudgetIds, id)
             removal.deletedBudgets.forEach { budgetDao.insertBudget(it) }

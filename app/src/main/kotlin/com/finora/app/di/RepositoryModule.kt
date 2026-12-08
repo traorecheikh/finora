@@ -6,7 +6,6 @@ import com.finora.app.data.repository.GoalRepositoryImpl
 import com.finora.app.data.repository.MerchantCategoryLearningRepositoryImpl
 import com.finora.app.data.repository.RecurringRuleRepositoryImpl
 import com.finora.app.data.repository.TransactionRepositoryImpl
-import com.finora.app.data.repository.TransactionTemplateRepositoryImpl
 import com.finora.app.data.repository.WaveSuggestionRepositoryImpl
 import com.finora.app.domain.repository.BudgetRepository
 import com.finora.app.domain.repository.CategoryRepository
@@ -14,7 +13,6 @@ import com.finora.app.domain.repository.GoalRepository
 import com.finora.app.domain.repository.MerchantCategoryLearningRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
-import com.finora.app.domain.repository.TransactionTemplateRepository
 import com.finora.app.domain.repository.WaveSuggestionRepository
 import dagger.Binds
 import dagger.Module
@@ -55,12 +53,6 @@ abstract class RepositoryModule {
     abstract fun bindCategoryRepository(
         impl: CategoryRepositoryImpl
     ): CategoryRepository
-
-    @Binds
-    @Singleton
-    abstract fun bindTransactionTemplateRepository(
-        impl: TransactionTemplateRepositoryImpl
-    ): TransactionTemplateRepository
 
     @Binds
     @Singleton

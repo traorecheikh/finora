@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "database": {
-    "version": 16,
-    "identityHash": "0b8e5ea51e73e94c887fc7c2fb1f20f8",
+    "version": 18,
+    "identityHash": "6516a18bd3828c4f7f2139ae242b9abd",
     "entities": [
       {
         "tableName": "transactions",
@@ -175,7 +175,7 @@
       },
       {
         "tableName": "recurring_rules",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `label` TEXT NOT NULL, `type` TEXT NOT NULL, `amountPositive` INTEGER NOT NULL, `cadence` TEXT NOT NULL, `nextDate` INTEGER NOT NULL, `echeanceDate` INTEGER, `hypothesisAnnualGrowthRatePct` REAL, `promotionEventsJson` TEXT, `categoryId` INTEGER, `isActive` INTEGER NOT NULL, `debtId` INTEGER)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `label` TEXT NOT NULL, `type` TEXT NOT NULL, `amountPositive` INTEGER NOT NULL, `cadence` TEXT NOT NULL, `nextDate` INTEGER NOT NULL, `echeanceDate` INTEGER, `hypothesisAnnualGrowthRatePct` REAL, `promotionEventsJson` TEXT, `categoryId` INTEGER, `isActive` INTEGER NOT NULL, `debtId` INTEGER, `anchorDay` INTEGER)",
         "fields": [
           {
             "fieldPath": "id",
@@ -242,6 +242,11 @@
           {
             "fieldPath": "debtId",
             "columnName": "debtId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "anchorDay",
+            "columnName": "anchorDay",
             "affinity": "INTEGER"
           }
         ],
@@ -380,89 +385,6 @@
             "id"
           ]
         }
-      },
-      {
-        "tableName": "transaction_templates",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `amountPositive` INTEGER NOT NULL, `type` TEXT NOT NULL, `categoryId` INTEGER, `merchant` TEXT, `note` TEXT, `usageCount` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "name",
-            "columnName": "name",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "amountPositive",
-            "columnName": "amountPositive",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "type",
-            "columnName": "type",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "categoryId",
-            "columnName": "categoryId",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "merchant",
-            "columnName": "merchant",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "note",
-            "columnName": "note",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "usageCount",
-            "columnName": "usageCount",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAt",
-            "columnName": "updatedAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": true,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_transaction_templates_updatedAt",
-            "unique": false,
-            "columnNames": [
-              "updatedAt"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_transaction_templates_updatedAt` ON `${TABLE_NAME}` (`updatedAt`)"
-          },
-          {
-            "name": "index_transaction_templates_categoryId",
-            "unique": false,
-            "columnNames": [
-              "categoryId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_transaction_templates_categoryId` ON `${TABLE_NAME}` (`categoryId`)"
-          }
-        ]
       },
       {
         "tableName": "merchant_category_learning",
@@ -732,7 +654,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0b8e5ea51e73e94c887fc7c2fb1f20f8')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6516a18bd3828c4f7f2139ae242b9abd')"
     ]
   }
 }

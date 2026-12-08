@@ -12,7 +12,6 @@ import com.finora.app.data.local.dao.GoalDao
 import com.finora.app.data.local.dao.MerchantCategoryLearningDao
 import com.finora.app.data.local.dao.RecurringRuleDao
 import com.finora.app.data.local.dao.TransactionDao
-import com.finora.app.data.local.dao.TransactionTemplateDao
 import com.finora.app.data.local.dao.WaveSuggestionDao
 import dagger.Module
 import dagger.Provides
@@ -29,25 +28,8 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): FinoraDatabase {
         return Room.databaseBuilder(context, FinoraDatabase::class.java, "finora_db")
-            .addMigrations(
-                FinoraDatabase.MIGRATION_1_2,
-                FinoraDatabase.MIGRATION_2_3,
-                FinoraDatabase.MIGRATION_3_4,
-                FinoraDatabase.MIGRATION_4_5,
-                FinoraDatabase.MIGRATION_5_6,
-                FinoraDatabase.MIGRATION_6_7,
-                FinoraDatabase.MIGRATION_7_8,
-                FinoraDatabase.MIGRATION_8_9,
-                FinoraDatabase.MIGRATION_9_10,
-                FinoraDatabase.MIGRATION_8_10,
-                FinoraDatabase.MIGRATION_10_11,
-                FinoraDatabase.MIGRATION_11_12,
-                FinoraDatabase.MIGRATION_12_13,
-                FinoraDatabase.MIGRATION_13_14,
-                FinoraDatabase.MIGRATION_14_15,
-                FinoraDatabase.MIGRATION_15_16,
-                FinoraDatabase.MIGRATION_16_17
-            )
+            // Pre-release app: no upgrade path from older installs; an old database is rebuilt.
+            .fallbackToDestructiveMigration(dropAllTables = true)
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     super.onCreate(db)
@@ -106,9 +88,6 @@ object DatabaseModule {
 
     @Provides @Singleton
     fun provideCategoryDao(db: FinoraDatabase): CategoryDao = db.categoryDao()
-
-    @Provides @Singleton
-    fun provideTransactionTemplateDao(db: FinoraDatabase): TransactionTemplateDao = db.transactionTemplateDao()
 
     @Provides @Singleton
     fun provideMerchantCategoryLearningDao(db: FinoraDatabase): MerchantCategoryLearningDao =

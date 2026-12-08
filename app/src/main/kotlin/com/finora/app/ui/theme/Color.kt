@@ -99,36 +99,3 @@ val ColorScheme.onFocus: Color get() = FinoraOnFocus
 val ColorScheme.divider: Color get() = palette.divider
 /** Pressed state for rows and secondary buttons. */
 val ColorScheme.surfacePressed: Color get() = palette.surfacePressed
-
-// ---------------------------------------------------------------------------------------
-// Deprecated names kept so un-migrated screens still compile. Do not use in new code.
-// ---------------------------------------------------------------------------------------
-
-@Deprecated("Use MaterialTheme.colorScheme.primary", ReplaceWith("MaterialTheme.colorScheme.primary"))
-val FinoraBlue = FinoraLightPalette.ink
-@Deprecated("Use MaterialTheme.colorScheme.positive", ReplaceWith("MaterialTheme.colorScheme.positive"))
-val FinoraGreen = FinoraLightPalette.green
-@Deprecated("Use MaterialTheme.colorScheme.negative", ReplaceWith("MaterialTheme.colorScheme.negative"))
-val FinoraRed = FinoraLightPalette.red
-@Deprecated("No orange in Finora. Use MaterialTheme.colorScheme.warning", ReplaceWith("MaterialTheme.colorScheme.warning"))
-val FinoraOrange = FinoraLightPalette.textMuted
-@Deprecated("Use MaterialTheme.colorScheme.positive", ReplaceWith("MaterialTheme.colorScheme.positive"))
-val FinoraGreenDark = FinoraDarkPalette.green
-@Deprecated("Use MaterialTheme.colorScheme.negative", ReplaceWith("MaterialTheme.colorScheme.negative"))
-val FinoraRedDark = FinoraDarkPalette.red
-@Deprecated("Use MaterialTheme.colorScheme.warning", ReplaceWith("MaterialTheme.colorScheme.warning"))
-val FinoraOrangeDark = FinoraDarkPalette.textMuted
-
-@Deprecated("Use MaterialTheme.colorScheme.background") val LightBackground = FinoraLightPalette.background
-@Deprecated("Use MaterialTheme.colorScheme.surface") val LightSurface = FinoraLightPalette.background
-@Deprecated("Use MaterialTheme.colorScheme.onSurface") val LightOnSurface = FinoraLightPalette.text
-@Deprecated("Use MaterialTheme.colorScheme.onSurfaceVariant") val LightOnSurfaceVariant = FinoraLightPalette.textMuted
-@Deprecated("Use MaterialTheme.colorScheme.background") val DarkBackground = FinoraDarkPalette.background
-@Deprecated("Use MaterialTheme.colorScheme.surface") val DarkSurface = FinoraDarkPalette.background
-@Deprecated("Use MaterialTheme.colorScheme.onSurface") val DarkOnSurface = FinoraDarkPalette.text
-@Deprecated("Use MaterialTheme.colorScheme.onSurfaceVariant") val DarkOnSurfaceVariant = FinoraDarkPalette.textMuted
-@Deprecated("Use MaterialTheme.colorScheme.primary") val DarkPrimary = FinoraDarkPalette.ink
-
-@Deprecated("Use MaterialTheme.colorScheme.positive") val Positive = FinoraLightPalette.green
-@Deprecated("Use MaterialTheme.colorScheme.negative") val Negative = FinoraLightPalette.red
-@Deprecated("Use MaterialTheme.colorScheme.warning") val Warning = FinoraLightPalette.textMuted

@@ -12,7 +12,6 @@ data class CategoryRemoval(
     val isMerge: Boolean,
     val transactionIds: List<Long>,
     val ruleIds: List<Long>,
-    val templateIds: List<Long>,
     val debtIds: List<Long>,
     val movedBudgetIds: List<Long>,
     val deletedBudgets: List<Budget>,
