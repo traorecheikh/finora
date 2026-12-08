@@ -2,52 +2,78 @@ package com.finora.app.ui
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.rounded.Analytics
-import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import androidx.fragment.app.FragmentActivity
-import com.finora.app.ui.navigation.FinoraNavHost
-import com.finora.app.ui.navigation.Screen
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavDestination
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.LocalAmountsHidden
+import com.finora.app.core.ui.finoraFocus
+import com.finora.app.ui.navigation.FinoraNavHost
+import com.finora.app.ui.navigation.Screen
+import com.finora.app.ui.theme.FinoraBorder
+import com.finora.app.ui.theme.FinoraSpacing
+import com.finora.app.ui.theme.pressScale
 
 data class TopLevelRoute<T : Any>(
     val name: String,
@@ -55,13 +81,15 @@ data class TopLevelRoute<T : Any>(
     val icon: ImageVector,
 )
 
+/** Three tabs only. Réglages opens from Accueil; Bilan and Assistant are pushed screens. */
 val TOP_LEVEL_ROUTES = listOf(
     TopLevelRoute("Accueil", Screen.Home, Icons.Rounded.Home),
     TopLevelRoute("Opérations", Screen.Transactions(), Icons.AutoMirrored.Rounded.List),
-    TopLevelRoute("Assistant", Screen.Assistant(), Icons.Rounded.Analytics),
-    TopLevelRoute("Objectifs", Screen.Goals, Icons.Rounded.Flag),
-    TopLevelRoute("Réglages", Screen.Settings, Icons.Rounded.Settings),
+    TopLevelRoute("Plans", Screen.Plans, Icons.Rounded.Checklist),
 )
+
+private const val UNLOCK_TITLE = "Déverrouiller Finora"
+private const val UNLOCK_UNAVAILABLE = "Déverrouillage indisponible"
 
 @Composable
 fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
@@ -70,6 +98,7 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
     val isBottomBarVisible by viewModel.isBottomBarVisible.collectAsState()
     val waveEditRequestId by viewModel.waveEditRequestId.collectAsState()
     val deeplinkTarget by viewModel.deeplinkTarget.collectAsState()
+    val amountsHidden by viewModel.amountsHidden.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner) {
@@ -99,12 +128,14 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
                     .fillMaxSize()
                     .then(if (unlocked) Modifier else Modifier.clearAndSetSemantics { })
             ) {
-                AppContent(
-                    navController = navController,
-                    onboardingCompleted = isOnboardingCompleted == true,
-                    isBottomBarVisible = isBottomBarVisible,
-                    onToggleBottomBar = viewModel::setBottomBarVisible,
-                )
+                CompositionLocalProvider(LocalAmountsHidden provides amountsHidden) {
+                    AppContent(
+                        navController = navController,
+                        onboardingCompleted = isOnboardingCompleted == true,
+                        isBottomBarVisible = isBottomBarVisible,
+                        onToggleBottomBar = viewModel::setBottomBarVisible,
+                    )
+                }
             }
             LaunchedEffect(waveEditRequestId, unlocked) {
                 val id = waveEditRequestId ?: return@LaunchedEffect
@@ -113,6 +144,7 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
                 viewModel.clearWaveEditRequest()
             }
             LaunchedEffect(deeplinkTarget, unlocked) {
+                // The forecast now lives in Bilan.
                 val route = deeplinkTarget ?: return@LaunchedEffect
                 if (!unlocked) return@LaunchedEffect
                 navController.navigate(route) {
@@ -156,25 +188,18 @@ private fun AppContent(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showBottomBar) {
-                Box(
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(bottom = 8.dp, start = 8.dp, end = 8.dp)
-                        .fillMaxWidth()
-                ) {
-                    GlassBottomNavigation(
-                        currentDestination = currentDestination,
-                        onNavigate = { route ->
-                            val isSelected = currentDestination?.hierarchy?.any { it.hasRoute(route::class) } == true
-                            if (isSelected) return@GlassBottomNavigation
-                            navController.navigate(route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                FinoraBottomBar(
+                    currentDestination = currentDestination,
+                    onNavigate = { route ->
+                        val isSelected = currentDestination?.hierarchy?.any { it.hasRoute(route::class) } == true
+                        if (isSelected) return@FinoraBottomBar
+                        navController.navigate(route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
                         }
-                    )
-                }
+                    }
+                )
             }
         }
     ) { innerPadding ->
@@ -187,69 +212,66 @@ private fun AppContent(
     }
 }
 
+/**
+ * Three tabs, labels always visible. Selected = ink text with a 4dp ink underline; others muted.
+ * No ripple, no animation (tabs are switched many times a day); press scale only.
+ */
 @Composable
-fun GlassBottomNavigation(
-    currentDestination: androidx.navigation.NavDestination?,
-    onNavigate: (Any) -> Unit
+private fun FinoraBottomBar(
+    currentDestination: NavDestination?,
+    onNavigate: (Any) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 72.dp)
-            .shadow(elevation = 12.dp, shape = RoundedCornerShape(24.dp), spotColor = Color.Black.copy(alpha = 0.2f))
-            .background(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(24.dp))
-            .selectableGroup()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TOP_LEVEL_ROUTES.forEach { route ->
-            val selected = currentDestination?.hierarchy?.any { it.hasRoute(route.route::class) } == true
-            NavBarItem(
-                selected = selected,
-                icon = route.icon,
-                label = route.name,
-                onClick = { onNavigate(route.route) },
-                modifier = Modifier.weight(1f)
-            )
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            TOP_LEVEL_ROUTES.forEach { route ->
+                val selected = currentDestination?.hierarchy?.any { it.hasRoute(route.route::class) } == true
+                NavBarItem(
+                    selected = selected,
+                    icon = route.icon,
+                    label = route.name,
+                    onClick = { onNavigate(route.route) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
 
 @Composable
-fun NavBarItem(
+private fun NavBarItem(
     selected: Boolean,
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val cs = MaterialTheme.colorScheme
+    val color = if (selected) cs.primary else cs.onSurfaceVariant
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .heightIn(min = 56.dp)
-            .padding(vertical = 6.dp),
+            .heightIn(min = 64.dp)
+            .pressScale(interaction)
+            .finoraFocus(cornerRadius = 0.dp)
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(top = FinoraSpacing.s),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.spacedBy(FinoraSpacing.xs),
     ) {
+        Icon(imageVector = icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        Text(text = label, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
         Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = color,
-            maxLines = 1
+            Modifier
+                .width(32.dp)
+                .height(FinoraBorder.bar)
+                .background(if (selected) cs.primary else Color.Transparent)
         )
     }
 }
@@ -286,7 +308,7 @@ private fun AppLockOverlay(
     fun promptAuth() {
         val hostActivity = activity
         if (hostActivity == null) {
-            errorMessage = "Déverrouillage indisponible"
+            errorMessage = UNLOCK_UNAVAILABLE
             return
         }
         if (BiometricManager.from(context).canAuthenticate(allowedAuthenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
@@ -295,11 +317,11 @@ private fun AppLockOverlay(
             // overlay (RootViewModel unlocks them), so nobody is locked out and nothing fails open.
             val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
             @Suppress("DEPRECATION")
-            val intent = keyguard?.createConfirmDeviceCredentialIntent("Déverrouiller Finora", null)
+            val intent = keyguard?.createConfirmDeviceCredentialIntent(UNLOCK_TITLE, null)
             if (intent != null) {
                 credentialLauncher.launch(intent)
             } else {
-                errorMessage = "Déverrouillage indisponible"
+                errorMessage = UNLOCK_UNAVAILABLE
             }
             return
         }
@@ -321,7 +343,7 @@ private fun AppLockOverlay(
             }
         )
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Déverrouiller Finora")
+            .setTitle(UNLOCK_TITLE)
             .setAllowedAuthenticators(allowedAuthenticators)
             .build()
         biometricPrompt.authenticate(promptInfo)
@@ -334,9 +356,7 @@ private fun AppLockOverlay(
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
+            modifier = Modifier.fillMaxSize().padding(FinoraSpacing.l),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -344,23 +364,20 @@ private fun AppLockOverlay(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(56.dp)
+                modifier = Modifier.size(48.dp)
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(Modifier.height(FinoraSpacing.m))
             Text(
                 "Verrouillé",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.semantics { heading() }
             )
             errorMessage?.let {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(FinoraSpacing.s))
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
             }
-            Spacer(modifier = Modifier.height(24.dp))
-            Button(onClick = { promptAuth() }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Déverrouiller")
-            }
+            Spacer(Modifier.height(FinoraSpacing.l))
+            FinoraButton(onClick = { promptAuth() }, text = "Déverrouiller", fullWidth = false)
         }
     }
 }

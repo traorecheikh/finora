@@ -12,8 +12,6 @@ import com.finora.app.domain.repository.*
 import com.finora.app.domain.usecase.forecast.ComputeForecastUseCase
 import com.finora.app.domain.usecase.health.ComputeHealthScoreUseCase
 import com.finora.app.domain.usecase.health.ComputeSpendingCapacityUseCase
-import com.finora.app.domain.usecase.insight.GenerateInsightsUseCase
-import com.finora.app.domain.usecase.insight.Insight
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
@@ -51,7 +49,8 @@ data class HomeUiState(
     val nextDebtPaymentDate: java.time.LocalDate? = null,
     val nextDebtPaymentAmount: Long = 0L,
     val overallDebtProgress: Float = 0f,
-    val insights: List<Insight> = emptyList(),
+    /** Probable double entries of the last 30 days (background check, see PossibleDuplicates). */
+    val duplicateCount: Int = 0,
     /** False until the first real computation: show placeholders, not "0 FCFA / 0 jours". */
     val isLoaded: Boolean = false
 )
@@ -88,7 +87,7 @@ class HomeViewModel @Inject constructor(
     private val computeSpendingCapacityUseCase: ComputeSpendingCapacityUseCase,
     private val predictSalaryUseCase: com.finora.app.domain.usecase.forecast.PredictSalaryUseCase,
     private val healthScoreHistoryRepository: com.finora.app.domain.repository.HealthScoreHistoryRepository,
-    private val generateInsightsUseCase: GenerateInsightsUseCase
+    private val detectDuplicatesUseCase: com.finora.app.domain.usecase.transaction.DetectDuplicatesUseCase
 ) : ViewModel() {
 
     private val historyStartMs: Long = LocalDate.now(ZoneId.systemDefault())
@@ -340,14 +339,21 @@ class HomeViewModel @Inject constructor(
         )
     }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
 
+    private val duplicateCount: Flow<Int> = transactionRepository
+        .observeTransactionsSince(System.currentTimeMillis() - com.finora.app.features.transactions.PossibleDuplicates.LOOKBACK_MS)
+        .distinctUntilChanged()
+        .debounce(500)
+        .map { com.finora.app.features.transactions.PossibleDuplicates.find(it, detectDuplicatesUseCase).size }
+        .onStart { emit(0) }
+
     val uiState: StateFlow<HomeUiState> = combine(
         computedState,
         healthScoreHistoryRepository.getAllHistory().distinctUntilChanged(),
-        generateInsightsUseCase().distinctUntilChanged()
-    ) { state, history, insights ->
+        duplicateCount
+    ) { state, history, duplicates ->
         state.copy(
             healthScoreHistory = history.take(30).reversed(),
-            insights = insights.take(5)
+            duplicateCount = duplicates
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 

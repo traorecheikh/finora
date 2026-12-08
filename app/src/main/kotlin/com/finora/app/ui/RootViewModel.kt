@@ -66,6 +66,11 @@ class RootViewModel @Inject constructor(
     private val _lockUnavailableOnDevice = MutableStateFlow(false)
     val lockUnavailableOnDevice: StateFlow<Boolean> = _lockUnavailableOnDevice.asStateFlow()
 
+    /** "Masquer les montants": provided once as LocalAmountsHidden so every MoneyText obeys. */
+    val amountsHidden: StateFlow<Boolean> = preferenceManager.isBalanceVisible
+        .map { !it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     private val _isBottomBarVisible = MutableStateFlow(true)
     val isBottomBarVisible: StateFlow<Boolean> = _isBottomBarVisible.asStateFlow()
 

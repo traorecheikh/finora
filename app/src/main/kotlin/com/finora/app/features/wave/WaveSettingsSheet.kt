@@ -4,17 +4,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.finora.app.core.ui.FinoraBottomSheet
 import com.finora.app.core.ui.FinoraButton
-import com.finora.app.ui.theme.positive
+import com.finora.app.core.ui.FinoraButtonVariant
+import com.finora.app.core.ui.FinoraTag
+import com.finora.app.core.ui.FinoraTextButton
+import com.finora.app.ui.theme.FinoraSpacing
 
 /**
  * Wave connection sheet. Bulk accept/ignore live in the Wave inbox (confirmation + undo);
@@ -34,37 +34,28 @@ fun WaveSettingsSheet(
     onNavigateToInbox: () -> Unit
 ) {
     FinoraBottomSheet(onDismissRequest = onDismiss, title = "Wave") {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(FinoraSpacing.m)) {
             if (isConnected) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.positive)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Connecté", style = MaterialTheme.typography.titleMedium)
-                }
+                FinoraTag("Connecté")
                 Text(
                     "$acceptedCount ajoutées · $pendingCount à valider",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 if (pendingCount > 0) {
                     FinoraButton(onClick = onNavigateToInbox, text = "Voir les opérations")
                 }
                 if (!canPostNotifications) {
-                    OutlinedButton(onClick = onRequestPostNotificationsPermission, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Activer les alertes")
-                    }
+                    FinoraButton(
+                        onClick = onRequestPostNotificationsPermission,
+                        text = "Activer les alertes",
+                        variant = FinoraButtonVariant.Secondary
+                    )
                 }
-                TextButton(onClick = onOpenSystemSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Gérer l'accès")
-                }
+                FinoraTextButton(text = "Gérer l'accès", onClick = onOpenSystemSettings)
             } else {
-                Text("Finora lit vos notifications Wave et vous propose chaque opération.")
-                Text(
-                    "Tout reste sur votre téléphone.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FinoraButton(onClick = onOpenSystemSettings, text = "Activer")
+                Text("Finora lit vos notifications Wave, sur votre téléphone uniquement.")
+                FinoraButton(onClick = onOpenSystemSettings, text = "Autoriser l'accès")
             }
         }
     }

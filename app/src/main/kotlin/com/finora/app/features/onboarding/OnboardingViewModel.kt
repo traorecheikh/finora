@@ -56,6 +56,8 @@ data class OnboardingDraft(
     val balanceText: String = "",
     val lastSalaryBalanceText: String = "",
     val payday: Int = 1,
+    /** Payday as typed (validated on "Continuer"). */
+    val paydayText: String = "",
     val rules: List<OnboardingRuleDraft> = emptyList()
 ) {
     val pendingRules: List<RecurringRule> get() = rules.map { it.toRule() }
@@ -91,6 +93,10 @@ class OnboardingViewModel @Inject constructor(
     fun setBalanceText(text: String) = update { it.copy(balanceText = text) }
     fun setLastSalaryBalanceText(text: String) = update { it.copy(lastSalaryBalanceText = text) }
     fun setPayday(day: Int) = update { it.copy(payday = day.coerceIn(1, 31)) }
+    fun setPaydayText(text: String) = update { d ->
+        val clean = text.filter(Char::isDigit).take(2)
+        d.copy(paydayText = clean, payday = clean.toIntOrNull()?.takeIf { it in 1..31 } ?: d.payday)
+    }
     fun addRule(rule: RecurringRule) = update { it.copy(rules = it.rules + OnboardingRuleDraft.from(rule)) }
     fun removeRuleAt(index: Int) = update { d -> d.copy(rules = d.rules.filterIndexed { i, _ -> i != index }) }
 

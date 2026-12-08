@@ -1,43 +1,71 @@
 package com.finora.app.features.wave
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Wallet
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.finora.app.BuildConfig
+import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraButtonVariant
 import com.finora.app.core.ui.FinoraConfirmDialog
 import com.finora.app.core.ui.FinoraEmptyState
+import com.finora.app.core.ui.FinoraIconButton
+import com.finora.app.core.ui.FinoraMenuOption
+import com.finora.app.core.ui.FinoraRow
+import com.finora.app.core.ui.FinoraSnackbarHost
+import com.finora.app.core.ui.FinoraTextButton
+import com.finora.app.core.ui.FinoraTone
 import com.finora.app.core.ui.FinoraTopBar
+import com.finora.app.core.ui.InsetText
+import com.finora.app.core.ui.MoneyText
 import com.finora.app.core.ui.formatDateTimeFr
 import com.finora.app.core.ui.rememberUndoSnackbar
-import com.finora.app.core.util.formatFcfa
+import com.finora.app.core.ui.formatFcfaFr
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.WaveSuggestion
-import com.finora.app.ui.theme.negative
-import com.finora.app.ui.theme.positive
+import com.finora.app.ui.theme.FinoraDuration
+import com.finora.app.ui.theme.FinoraEasing
+import com.finora.app.ui.theme.FinoraSpacing
+import com.finora.app.ui.theme.LocalReducedMotion
 
-private enum class BulkAction { Accept, Ignore }
-
-private const val ACCEPT = "Valider"
+private const val ACCEPT = "Ajouter"
 private const val IGNORE = "Ignorer"
 
 @Composable
@@ -46,12 +74,22 @@ fun WaveInboxScreen(
     onNavigateBack: () -> Unit,
     onNavigateToEdit: (Long) -> Unit
 ) {
+    val context = LocalContext.current
     val suggestions by viewModel.pendingSuggestions.collectAsState()
     val inFlight by viewModel.inFlightIds.collectAsState()
-    var bulk by rememberSaveable { mutableStateOf<BulkAction?>(null) }
+    // Saved as Boolean? (true = accept all, false = ignore all) so it survives rotation.
+    var bulkAccept by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
+    var connected by remember { mutableStateOf(true) }
     val snackbarHostState = remember { SnackbarHostState() }
     val undo = rememberUndoSnackbar(snackbarHostState)
+    val reduced = LocalReducedMotion.current
+
+    // Re-check on every resume: the user comes back from the system settings page.
+    LifecycleResumeEffect(Unit) {
+        connected = isWaveListenerEnabled(context)
+        onPauseOrDispose { }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -67,21 +105,24 @@ fun WaveInboxScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { FinoraSnackbarHost(snackbarHostState) },
         topBar = {
             FinoraTopBar(title = "Wave", onBack = onNavigateBack) {
                 if (suggestions.size > 1 || BuildConfig.DEBUG) {
                     Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Options")
-                        }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        FinoraIconButton(onClick = { menuOpen = true }, icon = Icons.Rounded.MoreVert, contentDescription = "Options")
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                        ) {
                             if (suggestions.size > 1) {
-                                DropdownMenuItem(text = { Text("Tout valider") }, onClick = { menuOpen = false; bulk = BulkAction.Accept })
-                                DropdownMenuItem(text = { Text("Tout ignorer") }, onClick = { menuOpen = false; bulk = BulkAction.Ignore })
+                                FinoraMenuOption("Tout ajouter", Icons.Rounded.Check) { menuOpen = false; bulkAccept = true }
+                                FinoraMenuOption("Tout ignorer", Icons.Rounded.Close) { menuOpen = false; bulkAccept = false }
                             }
                             if (BuildConfig.DEBUG) {
-                                DropdownMenuItem(text = { Text("Simuler") }, onClick = { menuOpen = false; viewModel.simulateWaveSuggestion() })
+                                FinoraMenuOption("Simuler", Icons.Rounded.Add) { menuOpen = false; viewModel.simulateWaveSuggestion() }
                             }
                         }
                     }
@@ -89,143 +130,121 @@ fun WaveInboxScreen(
             }
         }
     ) { padding ->
-        if (suggestions.isEmpty()) {
-            FinoraEmptyState(icon = Icons.Rounded.Wallet, title = "Aucune opération", modifier = Modifier.padding(padding))
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(suggestions, key = { it.id }) { suggestion ->
-                    WaveSuggestionItem(
-                        suggestion = suggestion,
-                        bookedAmount = viewModel.bookedAmountFor(suggestion),
-                        busy = suggestion.id in inFlight,
-                        onAccept = { viewModel.accept(suggestion.id) },
-                        onIgnore = { viewModel.ignore(suggestion.id) },
-                        onEdit = { onNavigateToEdit(suggestion.id) }
-                    )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(bottom = FinoraSpacing.l),
+        ) {
+            if (!connected) {
+                item(key = "permission") {
+                    Column(
+                        Modifier.padding(FinoraSpacing.m),
+                        verticalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
+                    ) {
+                        InsetText("Autorisez Finora à lire vos notifications Wave")
+                        FinoraButton(onClick = { openNotificationListenerSettings(context) }, text = "Autoriser l'accès")
+                    }
                 }
+            }
+            if (suggestions.isEmpty()) {
+                item(key = "empty") {
+                    FinoraEmptyState(icon = Icons.Rounded.Wallet, title = "Aucune opération Wave à valider")
+                }
+            }
+            items(suggestions, key = { it.id }) { suggestion ->
+                WaveSuggestionRow(
+                    suggestion = suggestion,
+                    bookedAmount = viewModel.bookedAmountFor(suggestion),
+                    busy = suggestion.id in inFlight,
+                    onAccept = { viewModel.accept(suggestion.id) },
+                    onIgnore = { viewModel.ignore(suggestion.id) },
+                    onEdit = { onNavigateToEdit(suggestion.id) },
+                    // Accept/ignore happen several times a day: no entrance, only a short
+                    // collapse of the handled row (fade + others slide up), fade only when reduced.
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = null,
+                        placementSpec = if (reduced) snap() else tween(FinoraDuration.SMALL, easing = FinoraEasing.Out),
+                        fadeOutSpec = tween(
+                            if (reduced) FinoraDuration.REDUCED_FADE else FinoraDuration.SMALL,
+                            easing = FinoraEasing.Out,
+                        ),
+                    ),
+                )
             }
         }
     }
 
-    bulk?.let { action ->
-        val count = suggestions.size
+    bulkAccept?.let { accept ->
         val total = suggestions.sumOf { viewModel.bookedAmountFor(it) }
-        val accept = action == BulkAction.Accept
+        val verb = if (accept) ACCEPT else IGNORE
         FinoraConfirmDialog(
-            title = if (accept) "Valider $count opérations ?" else "Ignorer $count opérations ?",
-            body = total.formatFcfa(),
-            confirmLabel = if (accept) ACCEPT else IGNORE,
+            title = "$verb ${suggestions.size} opérations ?",
+            body = "Total : ${total.formatFcfaFr()}",
+            confirmLabel = verb,
             destructive = !accept,
             onConfirm = {
-                bulk = null
+                bulkAccept = null
                 if (accept) viewModel.acceptAll() else viewModel.ignoreAll()
             },
-            onDismiss = { bulk = null }
+            onDismiss = { bulkAccept = null }
         )
     }
 }
 
-/** Swipe right to accept, left to ignore; both can be undone from the snackbar. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** One Wave suggestion: tap the row to edit it, or use the two buttons. */
 @Composable
-fun WaveSuggestionItem(
-    suggestion: WaveSuggestion,
-    bookedAmount: Long = suggestion.amount,
-    busy: Boolean = false,
-    onAccept: () -> Unit,
-    onIgnore: () -> Unit,
-    onEdit: () -> Unit
-) {
-    val dismissState = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-        if (!busy) when (value) {
-            SwipeToDismissBoxValue.StartToEnd -> onAccept()
-            SwipeToDismissBoxValue.EndToStart -> onIgnore()
-            SwipeToDismissBoxValue.Settled -> Unit
-        }
-        false // the row leaves the list when the suggestion is handled
-    })
-    SwipeToDismissBox(
-        state = dismissState,
-        gesturesEnabled = !busy,
-        backgroundContent = {
-            val (color, alignment, icon) = when (dismissState.targetValue) {
-                SwipeToDismissBoxValue.StartToEnd -> Triple(MaterialTheme.colorScheme.positive, Alignment.CenterStart, Icons.Rounded.Check)
-                SwipeToDismissBoxValue.EndToStart -> Triple(MaterialTheme.colorScheme.negative, Alignment.CenterEnd, Icons.Rounded.Close)
-                SwipeToDismissBoxValue.Settled -> Triple(MaterialTheme.colorScheme.surface, Alignment.Center, null)
-            }
-            Box(
-                Modifier.fillMaxSize().background(color.copy(alpha = 0.2f), RoundedCornerShape(20.dp)).padding(horizontal = 24.dp),
-                contentAlignment = alignment
-            ) {
-                icon?.let { Icon(it, contentDescription = null, tint = color) }
-            }
-        }
-    ) {
-        WaveSuggestionCard(suggestion, bookedAmount, busy, onAccept, onIgnore, onEdit)
-    }
-}
-
-@Composable
-fun WaveSuggestionCard(
+fun WaveSuggestionRow(
     suggestion: WaveSuggestion,
     bookedAmount: Long,
     busy: Boolean,
     onAccept: () -> Unit,
     onIgnore: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val income = suggestion.type == TransactionType.INCOME
-    Card(
-        modifier = Modifier.fillMaxWidth().semantics {
+    Column(
+        modifier.fillMaxWidth().semantics {
             customActions = listOf(
                 CustomAccessibilityAction(ACCEPT) { onAccept(); true },
                 CustomAccessibilityAction(IGNORE) { onIgnore(); true },
             )
-        },
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        }
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(suggestion.counterparty, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        suggestion.detectedAt.formatDateTimeFr(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+        FinoraRow(onClick = onEdit, onClickLabel = "Modifier", showDivider = false) {
+            Column(Modifier.weight(1f)) {
                 Text(
-                    (if (income) "+ " else "- ") + bookedAmount.formatFcfa(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (income) MaterialTheme.colorScheme.positive else MaterialTheme.colorScheme.negative
+                    suggestion.counterparty,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    suggestion.detectedAt.formatDateTimeFr(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconButton(onClick = onIgnore, enabled = !busy) {
-                    Icon(Icons.Rounded.Close, contentDescription = IGNORE)
-                }
-                IconButton(onClick = onEdit, enabled = !busy) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Modifier")
-                }
-                Button(
-                    onClick = onAccept,
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(ACCEPT)
-                    }
-                }
-            }
+            MoneyText(
+                amount = bookedAmount,
+                tone = if (income) FinoraTone.Positive else FinoraTone.Negative,
+                style = MaterialTheme.typography.titleSmall,
+            )
         }
+        Row(
+            Modifier.fillMaxWidth().padding(start = FinoraSpacing.m, end = FinoraSpacing.m, bottom = FinoraSpacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
+        ) {
+            FinoraButton(
+                onClick = onAccept,
+                text = ACCEPT,
+                enabled = !busy,
+                variant = FinoraButtonVariant.Primary,
+                fullWidth = false,
+            )
+            FinoraTextButton(text = IGNORE, onClick = onIgnore, enabled = !busy)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }

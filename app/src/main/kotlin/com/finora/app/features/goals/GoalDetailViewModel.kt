@@ -151,6 +151,23 @@ class GoalDetailViewModel @Inject constructor(
         if (amount <= 0L) null else GoalAllocation.withdraw(goal, amount)
     }
 
+    private val _deleted = MutableStateFlow(false)
+    /** True once the goal is deleted: the screen closes. */
+    val deleted: StateFlow<Boolean> = _deleted
+
+    fun deleteGoal() {
+        if (busy.value) return
+        busy.value = true
+        viewModelScope.launch {
+            try {
+                goalRepository.getGoalById(goalId)?.let { goalRepository.deleteGoal(it) }
+                _deleted.value = true
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
     private fun mutate(transform: (Goal) -> Goal?) {
         if (busy.value) return
         busy.value = true

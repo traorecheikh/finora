@@ -64,7 +64,7 @@ class WaveInboxViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 when (val result = waveBookingService.accept(suggestionId)) {
-                    is WaveHandleResult.Done -> publishUndo(WaveUndoToken(WaveUndoToken.Kind.ACCEPTED, listOf(result)), "Transaction ajoutée")
+                    is WaveHandleResult.Done -> publishUndo(WaveUndoToken(WaveUndoToken.Kind.ACCEPTED, listOf(result)), "Opération ajoutée")
                     WaveHandleResult.AlreadyHandled -> _events.emit(WaveInboxEvent.Message("Déjà traitée"))
                 }
             } finally {
@@ -78,7 +78,7 @@ class WaveInboxViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 when (val result = waveBookingService.ignore(suggestionId)) {
-                    is WaveHandleResult.Done -> publishUndo(WaveUndoToken(WaveUndoToken.Kind.IGNORED, listOf(result)), "Suggestion ignorée")
+                    is WaveHandleResult.Done -> publishUndo(WaveUndoToken(WaveUndoToken.Kind.IGNORED, listOf(result)), "Opération ignorée")
                     WaveHandleResult.AlreadyHandled -> _events.emit(WaveInboxEvent.Message("Déjà traitée"))
                 }
             } finally {
@@ -99,7 +99,7 @@ class WaveInboxViewModel @Inject constructor(
                 }
             }
             if (done.isNotEmpty()) {
-                publishUndo(WaveUndoToken(WaveUndoToken.Kind.IGNORED, done), "${done.size} suggestions ignorées")
+                publishUndo(WaveUndoToken(WaveUndoToken.Kind.IGNORED, done), "${done.size} opérations ignorées")
             }
         }
     }
@@ -117,7 +117,7 @@ class WaveInboxViewModel @Inject constructor(
                 }
             }
             if (done.isNotEmpty()) {
-                publishUndo(WaveUndoToken(WaveUndoToken.Kind.ACCEPTED, done), "${done.size} transactions ajoutées")
+                publishUndo(WaveUndoToken(WaveUndoToken.Kind.ACCEPTED, done), "${done.size} opérations ajoutées")
             }
         }
     }

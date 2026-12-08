@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
 import java.time.ZoneId
 import javax.inject.Inject
 
@@ -75,11 +76,20 @@ class BudgetViewModel @Inject constructor(
     /** Emits each deleted budget: show "Budget supprimé" + "Annuler" -> [undoDelete]. */
     val deletedEvents: SharedFlow<Budget> = _deletedEvents.asSharedFlow()
 
+    /** Set while an insert runs, so a double tap cannot create the budget twice. */
+    private val adding = AtomicBoolean(false)
+
     fun addBudget(period: BudgetPeriod, scope: BudgetScope, categoryId: Long?, limitAmount: Long, rolloverPolicy: RolloverPolicy) {
+        if (scope == BudgetScope.CATEGORY && categoryId == null) return
+        if (!adding.compareAndSet(false, true)) return
         viewModelScope.launch {
-            budgetRepository.insertBudget(
-                Budget(period = period, scope = scope, categoryId = if (scope == BudgetScope.CATEGORY) categoryId else null, limitAmount = limitAmount, rolloverPolicy = rolloverPolicy)
-            )
+            try {
+                budgetRepository.insertBudget(
+                    Budget(period = period, scope = scope, categoryId = if (scope == BudgetScope.CATEGORY) categoryId else null, limitAmount = limitAmount, rolloverPolicy = rolloverPolicy)
+                )
+            } finally {
+                adding.set(false)
+            }
         }
     }
 
@@ -99,6 +109,7 @@ class BudgetViewModel @Inject constructor(
     }
 
     fun updateBudget(budget: Budget) {
+        if (budget.scope == BudgetScope.CATEGORY && budget.categoryId == null) return
         viewModelScope.launch { budgetRepository.insertBudget(budget) }
     }
 }

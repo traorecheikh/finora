@@ -168,7 +168,7 @@ class PreferenceManager @Inject constructor(
     suspend fun setInsightAnomalyRulesEnabled(enabled: Boolean) = context.dataStore.edit { it[INSIGHT_ANOMALY_RULES_ENABLED] = enabled }
     suspend fun setInsightLifestyleInflationEnabled(enabled: Boolean) = context.dataStore.edit { it[INSIGHT_LIFESTYLE_INFLATION_ENABLED] = enabled }
     suspend fun setInsightGhostSubscriptionEnabled(enabled: Boolean) = context.dataStore.edit { it[INSIGHT_GHOST_SUBSCRIPTION_ENABLED] = enabled }
-    suspend fun setPaydayDay(day: Int) = context.dataStore.edit { it[PAYDAY_DAY] = day.coerceIn(1, 28) }
+    suspend fun setPaydayDay(day: Int) = context.dataStore.edit { it[PAYDAY_DAY] = day.coerceIn(1, 31) }
     suspend fun setBalanceVisible(visible: Boolean) = context.dataStore.edit { it[IS_BALANCE_VISIBLE] = visible }
     suspend fun setForecastHorizonDays(days: Int) = context.dataStore.edit { it[FORECAST_HORIZON_DAYS] = days }
     suspend fun setForecastConservatism(value: Float) = context.dataStore.edit { it[FORECAST_CONSERVATISM] = value }

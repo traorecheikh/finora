@@ -91,6 +91,16 @@ class DebtDetailViewModel @Inject constructor(
         }
     }
 
+    /** Marks the debt as settled without booking any payment; stops its repayment rule. */
+    fun markCompleted(debt: Debt) {
+        viewModelScope.launch {
+            debtRepository.updateProgress(debt.id, 0L, true)
+            uiState.value.recurringRule?.takeIf { it.id == debt.recurringRuleId }?.let {
+                recurringRuleRepository.insertRecurringRule(it.copy(isActive = false))
+            }
+        }
+    }
+
     /**
      * Deletes the debt and its repayment rule. Booked payments are kept in the
      * history (they are real money moves) but unlinked from the debt.

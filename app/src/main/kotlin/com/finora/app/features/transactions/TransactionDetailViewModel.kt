@@ -6,11 +6,9 @@ import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
-import com.finora.app.domain.model.TransactionTemplate
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
-import com.finora.app.domain.repository.TransactionTemplateRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
@@ -30,7 +28,6 @@ data class TransactionDetailUiState(
 class TransactionDetailViewModel @Inject constructor(
     private val repository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
-    private val templateRepository: TransactionTemplateRepository,
     private val recurringRuleRepository: RecurringRuleRepository
 ) : ViewModel() {
 
@@ -92,24 +89,6 @@ class TransactionDetailViewModel @Inject constructor(
                 )
             )
             _events.send("Transaction dupliquée")
-        }
-    }
-
-    fun saveAsTemplate() {
-        val tx = _uiState.value.transaction ?: return
-        val name = tx.merchant ?: _uiState.value.category?.name ?: "Modèle"
-        viewModelScope.launch {
-            templateRepository.insertTemplate(
-                TransactionTemplate(
-                    name = name,
-                    amountPositive = tx.amountPositive,
-                    type = tx.type,
-                    categoryId = tx.categoryId,
-                    merchant = tx.merchant,
-                    note = tx.note
-                )
-            )
-            _events.send("Modèle \"$name\" enregistré")
         }
     }
 

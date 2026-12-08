@@ -1,118 +1,161 @@
 package com.finora.app.features.goals
 
-import androidx.compose.foundation.layout.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraButtonVariant
+import com.finora.app.core.ui.FinoraConfirmDialog
+import com.finora.app.core.ui.FinoraEmptyState
+import com.finora.app.core.ui.FinoraLoading
+import com.finora.app.core.ui.FinoraTextButton
+import com.finora.app.core.ui.FinoraTopBar
+import com.finora.app.core.ui.MoneyText
+import com.finora.app.core.ui.QuestionPage
+import com.finora.app.core.ui.SummaryList
+import com.finora.app.core.ui.SummaryRow
 import com.finora.app.core.ui.formatFcfaFr
-import com.finora.app.domain.model.GoalKind
+import com.finora.app.features.flow.FlowSteps
+import com.finora.app.features.flow.progressLabel
+import com.finora.app.features.flow.ENTER_AMOUNT
+import com.finora.app.features.flow.QuestionAmountField
+import com.finora.app.features.flow.ThinProgressBar
+import com.finora.app.core.util.toMoneyAmountOrNull
+import com.finora.app.ui.theme.FinoraSpacing
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
-import com.finora.app.ui.theme.warning
-import com.finora.app.ui.theme.negative
-import com.finora.app.ui.theme.positive
 
-private const val ADD = "Ajouter"
-private const val WITHDRAW = "Retirer"
+private const val DETAIL = 0
+private const val ADD = 1
+private const val WITHDRAW = 2
+private const val ADD_LABEL = "Ajouter"
+private const val WITHDRAW_LABEL = "Retirer"
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GoalDetailScreen(
     onNavigateBack: () -> Unit,
     viewModel: GoalDetailViewModel = hiltViewModel()
 ) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
-    var dialog by rememberSaveable { mutableStateOf<String?>(null) }
+    val deleted by viewModel.deleted.collectAsStateWithLifecycle()
+    var step by rememberSaveable { mutableIntStateOf(DETAIL) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(
-        topBar = {
-            com.finora.app.core.ui.FinoraTopBar(title = ui.goalName, onBack = onNavigateBack)
+    LaunchedEffect(deleted) { if (deleted) onNavigateBack() }
+    BackHandler(enabled = step != DETAIL) { step = DETAIL }
+
+    FlowSteps(step) { page ->
+        if (page != DETAIL) {
+            MoveMoneyPage(
+                adding = page == ADD,
+                maxWithdraw = ui.contributedAmount,
+                onBack = { step = DETAIL },
+                onConfirm = { amount ->
+                    if (page == ADD) viewModel.contribute(amount) else viewModel.withdraw(amount)
+                    step = DETAIL
+                },
+            )
+            return@FlowSteps
         }
-    ) { padding ->
-        when {
-            ui.isLoading -> com.finora.app.core.ui.FinoraLoading(Modifier.padding(padding))
-            ui.goalId == 0L -> Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Objectif introuvable", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            else -> Column(
-                Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (ui.hasValidTarget) {
-                            Text(
-                                "${ui.currentAmount.formatFcfaFr()} / ${ui.targetAmount.formatFcfaFr()}",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            LinearProgressIndicator(
-                                progress = { ui.progressFraction },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 8.dp),
-                                color = if (ui.goalKind == GoalKind.DEBT) MaterialTheme.colorScheme.negative else MaterialTheme.colorScheme.primary
-                            )
-                            Text("${(ui.progressFraction * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            Text("Cible manquante", color = MaterialTheme.colorScheme.error)
-                        }
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = { FinoraTopBar(title = ui.goalName, onBack = onNavigateBack) }
+        ) { padding ->
+            when {
+                ui.isLoading -> FinoraLoading(Modifier.padding(padding))
+                ui.goalId == 0L -> FinoraEmptyState(icon = Icons.Rounded.SearchOff, title = "Objectif introuvable", modifier = Modifier.padding(padding))
+                else -> Column(
+                    Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(FinoraSpacing.m),
+                    verticalArrangement = Arrangement.spacedBy(FinoraSpacing.m)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(FinoraSpacing.s)) {
+                        MoneyText(ui.currentAmount, style = MaterialTheme.typography.displayMedium)
+                        ThinProgressBar(ui.progressFraction)
+                        Text(
+                            progressLabel(ui.currentAmount, ui.targetAmount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = { dialog = ADD },
-                        enabled = !ui.isBusy && !ui.isCompleted,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text(ADD) }
-                    OutlinedButton(
-                        onClick = { dialog = WITHDRAW },
-                        enabled = !ui.isBusy && ui.contributedAmount > 0L,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text(WITHDRAW) }
-                }
-
-                DetailRow("Fin estimée", ui.projectedCompletionLabel)
-                if (ui.requiredMonthlyEffort > 0L) DetailRow("Par mois", ui.requiredMonthlyEffort.formatFcfaFr())
-                ui.deadline?.let { ms ->
-                    val date = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
-                    val overdue = date.isBefore(LocalDate.now())
-                    DetailRow("Échéance", if (overdue) "${date.formatFr()} · dépassée" else date.formatFr(), if (overdue) MaterialTheme.colorScheme.negative else null)
-                }
-                if (ui.streakLabel.isNotBlank()) Text(ui.streakLabel, style = MaterialTheme.typography.bodyMedium)
-                if (ui.nextAction.isNotBlank()) {
-                    Text(ui.nextAction, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SummaryList(
+                        listOfNotNull(
+                            SummaryRow("Fin estimée", ui.projectedCompletionLabel),
+                            ui.requiredMonthlyEffort.takeIf { it > 0L }?.let { SummaryRow("Par mois", it.formatFcfaFr()) },
+                            ui.deadline?.let {
+                                SummaryRow("Échéance", Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate().formatFr())
+                            },
+                        )
+                    )
+                    if (ui.nextAction.isNotBlank()) Text(ui.nextAction)
+                    if (!ui.isCompleted) FinoraButton(onClick = { step = ADD }, text = ADD_LABEL, enabled = !ui.isBusy)
+                    if (ui.contributedAmount > 0L) {
+                        FinoraButton(onClick = { step = WITHDRAW }, text = WITHDRAW_LABEL, variant = FinoraButtonVariant.Secondary, enabled = !ui.isBusy)
+                    }
+                    FinoraTextButton("Supprimer l'objectif", onClick = { confirmDelete = true }, color = MaterialTheme.colorScheme.error)
                 }
             }
         }
     }
 
-    dialog?.let { kind ->
-        AmountDialog(
-            title = kind,
-            onDismiss = { dialog = null },
-            onConfirm = { amount ->
-                if (kind == ADD) viewModel.contribute(amount) else viewModel.withdraw(amount)
-                dialog = null
-            }
+    if (confirmDelete) {
+        FinoraConfirmDialog(
+            title = "Supprimer « ${ui.goalName} » ?",
+            confirmLabel = "Supprimer",
+            destructive = true,
+            onConfirm = { confirmDelete = false; viewModel.deleteGoal() },
+            onDismiss = { confirmDelete = false }
         )
     }
 }
 
+/** One amount: add to the goal, or take back (at most what was put in). */
 @Composable
-private fun DetailRow(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color? = null) {
-    if (value.isBlank()) return
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontWeight = FontWeight.Bold, color = valueColor ?: MaterialTheme.colorScheme.onSurface)
+private fun MoveMoneyPage(adding: Boolean, maxWithdraw: Long, onBack: () -> Unit, onConfirm: (Long) -> Unit) {
+    var amountStr by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+    val title = if (adding) "Combien ajouter ?" else "Combien retirer ?"
+    QuestionPage(
+        title = title,
+        error = error,
+        onErrorClick = { focus.requestFocus() },
+        onBack = onBack,
+        primaryLabel = if (adding) ADD_LABEL else WITHDRAW_LABEL,
+        onPrimary = {
+            val amount = amountStr.toMoneyAmountOrNull()?.takeIf { it > 0L }
+            error = when {
+                amount == null -> ENTER_AMOUNT
+                !adding && amount > maxWithdraw -> "Entrez au plus ${maxWithdraw.formatFcfaFr()}"
+                else -> null
+            }
+            if (error == null && amount != null) onConfirm(amount)
+        },
+    ) {
+        QuestionAmountField(
+            amountStr, { amountStr = it }, Modifier.focusRequester(focus),
+            accessibilityLabel = title, errorMessage = error,
+        )
     }
 }

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -23,21 +22,20 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -49,26 +47,30 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.finora.app.ui.theme.FinoraShapes
+import com.finora.app.ui.theme.FinoraSpacing
+import com.finora.app.ui.theme.FinoraTheme
+import com.finora.app.ui.theme.surfacePressed
+import com.finora.app.ui.theme.tabular
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** Narrow no-break space used for FCFA thousands grouping ("12 500"). */
-const val FCFA_GROUP_SEPARATOR = ' '
+const val FCFA_GROUP_SEPARATOR = ' '
 
 /** Max digits accepted by [FinoraAmountField] (999 milliards FCFA). */
 const val FCFA_MAX_DIGITS = 12
@@ -114,9 +116,10 @@ private object FcfaGroupingTransformation : VisualTransformation {
 }
 
 /**
- * FCFA amount input. [value] holds digits only ("12500"); the field shows "12 500 FCFA".
- * Number keyboard, paste is cleaned (spaces, dots, letters dropped), max 12 digits.
- * Validate in the caller on submit or via [onBlur]; [error] is shown under the field.
+ * FCFA amount input. [value] holds digits only ("12500"); the field shows "12 500" with a
+ * "FCFA" suffix, tabular figures. Number keyboard, paste is cleaned (spaces, dots, letters
+ * dropped), max 12 digits. Validate in the caller on submit or via [onBlur]; [error] is shown
+ * above the input with the red bar (GOV.UK). Pass [hint] for guidance ("Montant total, sans les frais").
  */
 @Composable
 fun FinoraAmountField(
@@ -129,25 +132,28 @@ fun FinoraAmountField(
     imeAction: ImeAction = ImeAction.Done,
     onImeAction: () -> Unit = {},
     onBlur: () -> Unit = {},
+    hint: String? = null,
 ) {
     var hadFocus by remember { mutableStateOf(false) }
-    OutlinedTextField(
+    FinoraTextField(
         value = value,
         onValueChange = { onValueChange(sanitizeAmountInput(it, allowNegative)) },
-        label = { Text(label) },
-        suffix = { Text("FCFA") },
-        isError = error != null,
-        supportingText = error?.let { { Text(it) } },
+        label = label,
+        hint = hint,
+        error = error,
+        trailingIcon = {
+            Text("FCFA", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
         singleLine = true,
         visualTransformation = FcfaGroupingTransformation,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = imeAction),
         keyboardActions = KeyboardActions(onAny = { onImeAction() }),
-        shape = RoundedCornerShape(16.dp),
+        textStyle = MaterialTheme.typography.bodyLarge.tabular.copy(color = MaterialTheme.colorScheme.onSurface),
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged {
-                if (hadFocus && !it.isFocused) onBlur()
-                hadFocus = it.isFocused
+                if (hadFocus && !it.hasFocus) onBlur()
+                hadFocus = it.hasFocus
             },
     )
 }
@@ -155,6 +161,7 @@ fun FinoraAmountField(
 /**
  * Confirmation dialog. [title] is a question naming the object ("Supprimer 3 dépenses ?"),
  * [body] states the consequence, [confirmLabel] is a verb ("Supprimer"). Dismiss = "Annuler".
+ * [destructive] makes the confirm button red (Warning variant).
  */
 @Composable
 fun FinoraConfirmDialog(
@@ -168,17 +175,21 @@ fun FinoraConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = body?.let { { Text(it) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(dismissLabel) } },
+        shape = FinoraShapes.dialog,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = body?.let { { Text(it, style = MaterialTheme.typography.bodyLarge) } },
+        dismissButton = { FinoraTextButton(text = dismissLabel, onClick = onDismiss) },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(
-                    confirmLabel,
-                    color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            FinoraButton(
+                onClick = onConfirm,
+                text = confirmLabel,
+                fullWidth = false,
+                variant = if (destructive) FinoraButtonVariant.Warning else FinoraButtonVariant.Primary,
+            )
         },
     )
 }
@@ -187,9 +198,10 @@ fun FinoraConfirmDialog(
  * Undo snackbar helper. Usage:
  * ```
  * val undo = rememberUndoSnackbar(snackbarHostState)
- * undo.show(scope, "Supprimé", onUndo = { vm.undoDelete() })
+ * undo.show(scope, "Dépense supprimée", onUndo = { vm.undoDelete() })
  * ```
  * Shows the message with an "Annuler" action for ~10 s; [onExpire] runs when not undone.
+ * Render the host with [FinoraSnackbarHost].
  */
 class FinoraUndoSnackbar(private val host: SnackbarHostState) {
     suspend fun showAndAwait(message: String, onUndo: () -> Unit, onExpire: () -> Unit = {}) {
@@ -211,7 +223,23 @@ class FinoraUndoSnackbar(private val host: SnackbarHostState) {
 fun rememberUndoSnackbar(snackbarHostState: SnackbarHostState): FinoraUndoSnackbar =
     remember(snackbarHostState) { FinoraUndoSnackbar(snackbarHostState) }
 
-/** Empty list placeholder: icon, one short line, optional single action. */
+/** Snackbar host in Finora style: ink bar, square-ish, action in the same colour. Use in every Scaffold. */
+@Composable
+fun FinoraSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(hostState, modifier) { data ->
+        Snackbar(
+            snackbarData = data,
+            shape = FinoraShapes.small,
+            containerColor = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            actionColor = MaterialTheme.colorScheme.inverseOnSurface,
+            actionContentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            dismissActionContentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        )
+    }
+}
+
+/** Empty list placeholder: icon, one short line, optional single action (Secondary button). */
 @Composable
 fun FinoraEmptyState(
     icon: ImageVector,
@@ -221,11 +249,11 @@ fun FinoraEmptyState(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier.fillMaxWidth().padding(vertical = 40.dp, horizontal = 24.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = FinoraSpacing.xl, horizontal = FinoraSpacing.l),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
         Text(
             title,
             style = MaterialTheme.typography.bodyLarge,
@@ -233,18 +261,18 @@ fun FinoraEmptyState(
             textAlign = TextAlign.Center,
         )
         if (actionLabel != null && onAction != null) {
-            Button(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) { Text(actionLabel) }
+            FinoraButton(onClick = onAction, text = actionLabel, variant = FinoraButtonVariant.Secondary, fullWidth = false)
         }
     }
 }
 
-/** Skeleton placeholder shown while data loads. Announced once as "Chargement". */
+/** Skeleton placeholder shown while data loads. Announced once as "Chargement". No shimmer. */
 @Composable
 fun FinoraLoading(modifier: Modifier = Modifier, rows: Int = 3) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(16.dp)
+            .padding(FinoraSpacing.m)
             .semantics { contentDescription = "Chargement" },
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -255,12 +283,13 @@ fun FinoraLoading(modifier: Modifier = Modifier, rows: Int = 3) {
 
 @Composable
 private fun SkeletonBlock(modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+    Box(modifier.background(MaterialTheme.colorScheme.surfacePressed, FinoraShapes.small))
 }
 
 /**
  * Bottom sheet for forms. When [isDirty], drag-down, scrim tap, close button and Back
  * ask "Abandonner les modifications ?" before calling [onDismiss].
+ * 12dp top corners, background colour, no tonal elevation.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -289,15 +318,17 @@ fun GuardedBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
+        shape = FinoraShapes.sheet,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !isDirty),
     ) {
         BackHandler(enabled = isDirty) { askDiscard = true }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = FinoraSpacing.m).padding(bottom = FinoraSpacing.xl)) {
             if (title != null) {
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                    Modifier.fillMaxWidth().padding(bottom = FinoraSpacing.m),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -306,9 +337,7 @@ fun GuardedBottomSheet(
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f).semantics { heading() },
                     )
-                    IconButton(onClick = requestClose) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Fermer")
-                    }
+                    FinoraIconButton(onClick = requestClose, icon = Icons.Rounded.Close, contentDescription = "Fermer")
                 }
             }
             content()
@@ -336,20 +365,18 @@ fun FinoraTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = FinoraSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Retour")
-            }
+            FinoraIconButton(onClick = onBack, icon = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Retour")
         } else {
             Spacer(Modifier.size(12.dp))
         }
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.weight(1f).semantics { heading() },
+            modifier = Modifier.weight(1f).padding(vertical = FinoraSpacing.s).semantics { heading() },
         )
         actions()
     }
@@ -365,11 +392,39 @@ fun FinoraTimePickerDialog(
     onDismiss: () -> Unit,
 ) {
     val state = rememberTimePickerState(initialHour = initialHour, initialMinute = initialMinute, is24Hour = true)
+    val cs = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Heure") },
-        text = { TimePicker(state = state) },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
-        confirmButton = { TextButton(onClick = { onConfirm(state.hour, state.minute) }) { Text("Choisir") } },
+        shape = FinoraShapes.dialog,
+        containerColor = cs.surface,
+        tonalElevation = 0.dp,
+        title = { Text("Heure", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            TimePicker(
+                state = state,
+                colors = TimePickerDefaults.colors(
+                    clockDialColor = cs.surfacePressed,
+                    selectorColor = cs.primary,
+                    timeSelectorSelectedContainerColor = cs.primary,
+                    timeSelectorSelectedContentColor = cs.onPrimary,
+                    timeSelectorUnselectedContainerColor = cs.surfacePressed,
+                    timeSelectorUnselectedContentColor = cs.onSurface,
+                ),
+            )
+        },
+        dismissButton = { FinoraTextButton(text = "Annuler", onClick = onDismiss) },
+        confirmButton = {
+            FinoraButton(onClick = { onConfirm(state.hour, state.minute) }, text = "Choisir", fullWidth = false)
+        },
     )
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun AmountFieldPreview() = FinoraTheme {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        FinoraAmountField(value = "12500", onValueChange = {}, label = "Montant", error = null, hint = "En FCFA")
+        FinoraAmountField(value = "", onValueChange = {}, label = "Montant", error = "Entrez un montant")
+        FinoraEmptyState(icon = Icons.Rounded.Close, title = "Aucune dépense ce mois-ci", actionLabel = "Ajouter une dépense", onAction = {})
+    }
 }

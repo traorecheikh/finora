@@ -1,55 +1,70 @@
 package com.finora.app.features.categories
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finora.app.core.ui.CategoryIcon
-import com.finora.app.core.ui.FinoraBottomSheet
 import com.finora.app.core.ui.FinoraButton
+import com.finora.app.core.ui.FinoraButtonVariant
+import com.finora.app.core.ui.FinoraFormGroup
+import com.finora.app.core.ui.FinoraRow
+import com.finora.app.core.ui.FinoraSnackbarHost
+import com.finora.app.core.ui.FinoraTextButton
 import com.finora.app.core.ui.FinoraTextField
+import com.finora.app.core.ui.FinoraTopBar
+import com.finora.app.core.ui.GuardedBottomSheet
+import com.finora.app.core.ui.InsetText
+import com.finora.app.core.ui.RadioGroup
+import com.finora.app.core.ui.WarningText
+import com.finora.app.core.ui.categoryIconLabel
+import com.finora.app.core.ui.finoraFocus
+import com.finora.app.core.ui.rememberUndoSnackbar
 import com.finora.app.domain.model.Category
-import kotlinx.coroutines.delay
-import com.finora.app.ui.theme.warning
-import com.finora.app.ui.theme.negative
-import com.finora.app.ui.theme.positive
+import com.finora.app.ui.theme.FinoraBorder
+import com.finora.app.ui.theme.FinoraShapes
+import com.finora.app.ui.theme.FinoraSpacing
+import com.finora.app.ui.theme.surfacePressed
 
-private const val NEW_CATEGORY = "Nouvelle catégorie"
-private const val DELETE = "Supprimer"
-private const val CANCEL = "Annuler"
-private const val MERGE = "Fusionner avec…"
+private const val ADD = "Ajouter une catégorie"
+private const val DELETE = "Supprimer la catégorie"
+private const val DEFAULT_ICON = "icons/other.png"
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoriesScreen(
     viewModel: CategoriesViewModel = hiltViewModel(),
@@ -60,9 +75,8 @@ fun CategoriesScreen(
     val busy by viewModel.isBusy.collectAsStateWithLifecycle()
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<Category?>(null) }
-    var mergeSource by remember { mutableStateOf<Category?>(null) }
     val snackbar = remember { SnackbarHostState() }
-    val undo = com.finora.app.core.ui.rememberUndoSnackbar(snackbar)
+    val undo = rememberUndoSnackbar(snackbar)
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -75,24 +89,28 @@ fun CategoriesScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            com.finora.app.core.ui.FinoraTopBar(title = "Catégories", onBack = onNavigateBack) {
-                IconButton(onClick = { showAddSheet = true }) {
-                    Icon(Icons.Rounded.Add, contentDescription = NEW_CATEGORY)
+        snackbarHost = { FinoraSnackbarHost(snackbar) },
+        topBar = { FinoraTopBar(title = "Catégories", onBack = onNavigateBack) }
+    ) { paddingValues ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(paddingValues),
+            contentPadding = PaddingValues(bottom = FinoraSpacing.xl)
+        ) {
+            item(key = "add") {
+                Box(Modifier.padding(FinoraSpacing.m)) {
+                    FinoraButton(onClick = { showAddSheet = true }, text = ADD)
                 }
             }
-        }
-    ) { paddingValues ->
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(104.dp),
-            modifier = Modifier.fillMaxSize().padding(paddingValues),
-            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             items(items = categories, key = { it.id }) { category ->
-                CategoryGridItem(category, onClick = { editingCategory = category })
+                FinoraRow(onClick = { editingCategory = category }, onClickLabel = "Modifier") {
+                    CategoryIcon(iconPath = category.icon, modifier = Modifier.size(24.dp))
+                    Text(
+                        category.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -127,103 +145,59 @@ fun CategoriesScreen(
     }
 
     pending?.let { preview ->
-        AlertDialog(
-            onDismissRequest = viewModel::cancelDelete,
-            title = { Text("$DELETE « ${preview.category.name} » ?") },
-            text = {
-                Text(
-                    if (preview.isProtected) "Non supprimable"
-                    else "${preview.affectedTransactions} transactions concernées"
-                )
-            },
-            confirmButton = {
-                if (!preview.isProtected) {
-                    Row {
-                        TextButton(
-                            onClick = { mergeSource = preview.category; viewModel.cancelDelete() },
-                            enabled = !busy
-                        ) { Text(MERGE) }
-                        TextButton(onClick = { viewModel.deleteCategory(preview.category) }, enabled = !busy) {
-                            Text(DELETE, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            },
-            dismissButton = { TextButton(onClick = viewModel::cancelDelete) { Text(CANCEL) } }
-        )
-    }
-
-    mergeSource?.let { source ->
-        AlertDialog(
-            onDismissRequest = { mergeSource = null },
-            title = { Text(MERGE) },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(categories.filter { it.id != source.id }, key = { it.id }) { target ->
-                        ListItem(
-                            headlineContent = { Text(target.name) },
-                            leadingContent = { CategoryIcon(iconPath = target.icon, modifier = Modifier.size(24.dp)) },
-                            modifier = Modifier.heightIn(min = 48.dp).clickable(enabled = !busy) {
-                                viewModel.mergeCategories(source.id, target.id)
-                                mergeSource = null
-                            }
-                        )
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { mergeSource = null }) { Text(CANCEL) } }
+        CategoryDeleteSheet(
+            preview = preview,
+            targets = categories.filter { it.id != preview.category.id },
+            busy = busy,
+            onCancel = viewModel::cancelDelete,
+            onDelete = { target -> viewModel.deleteCategory(preview.category, target?.id) }
         )
     }
 }
 
+/**
+ * Delete step: says how many operations move, lets the user pick where (merge). With no
+ * choice they go to the default category.
+ */
 @Composable
-fun CategoryGridItem(category: Category, onClick: () -> Unit) {
-    val scale = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay((category.id % 10) * 50L)
-        scale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
-    }
-
-    Surface(
-        modifier = Modifier
-            .aspectRatio(1f)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .clickable(onClick = onClick),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(24.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
-    ) {
+private fun CategoryDeleteSheet(
+    preview: CategoryDeletionPreview,
+    targets: List<Category>,
+    busy: Boolean,
+    onCancel: () -> Unit,
+    onDelete: (Category?) -> Unit
+) {
+    var target by remember(preview.category.id) { mutableStateOf<Category?>(null) }
+    GuardedBottomSheet(isDirty = false, onDismiss = onCancel, title = "Supprimer « ${preview.category.name} » ?") {
         Column(
-            modifier = Modifier.padding(8.dp).fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            Modifier.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(FinoraSpacing.l)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                contentAlignment = Alignment.Center
-            ) {
-                CategoryIcon(iconPath = category.icon, modifier = Modifier.size(24.dp))
+            if (preview.isProtected) {
+                InsetText("Catégorie non supprimable")
+            } else {
+                if (preview.affectedTransactions > 0) {
+                    WarningText("${preview.affectedTransactions} opérations seront déplacées")
+                    RadioGroup(
+                        options = targets,
+                        selected = target,
+                        onSelect = { target = it },
+                        optionLabel = { it.name },
+                        legend = "Déplacer vers…"
+                    )
+                }
+                FinoraButton(
+                    onClick = { onDelete(target) },
+                    text = DELETE,
+                    enabled = !busy,
+                    variant = FinoraButtonVariant.Warning
+                )
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = category.name,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            FinoraTextButton(text = "Annuler", onClick = onCancel)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryFormSheet(
     initialCategory: Category? = null,
@@ -233,13 +207,12 @@ fun CategoryFormSheet(
     onDelete: (() -> Unit)? = null
 ) {
     var name by rememberSaveable { mutableStateOf(initialCategory?.name ?: "") }
-    var selectedIcon by rememberSaveable { mutableStateOf(initialCategory?.icon ?: "icons/other.png") }
+    var selectedIcon by rememberSaveable { mutableStateOf(initialCategory?.icon ?: DEFAULT_ICON) }
     var submitted by rememberSaveable { mutableStateOf(false) }
-    val iconLabel = "Icône"
     val error = when {
         !submitted -> null
-        name.isBlank() -> "Requis"
-        name.trim().lowercase() in takenNames -> "Déjà utilisé"
+        name.isBlank() -> "Entrez un nom"
+        name.trim().lowercase() in takenNames -> "Nom déjà utilisé"
         else -> null
     }
 
@@ -254,39 +227,47 @@ fun CategoryFormSheet(
         "icons/transport.png", "icons/travel.png", "icons/utilities.png"
     )
 
-    com.finora.app.core.ui.GuardedBottomSheet(
-        isDirty = name != (initialCategory?.name ?: "") || selectedIcon != (initialCategory?.icon ?: "icons/other.png"),
+    GuardedBottomSheet(
+        isDirty = name != (initialCategory?.name ?: "") || selectedIcon != (initialCategory?.icon ?: DEFAULT_ICON),
         onDismiss = onDismiss,
-        title = if (initialCategory != null) "Modifier" else NEW_CATEGORY
+        title = if (initialCategory != null) "Modifier" else ADD
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(FinoraSpacing.l)) {
             FinoraTextField(
                 value = name,
                 onValueChange = { name = it.take(40) },
                 label = "Nom",
+                error = error,
                 modifier = Modifier.fillMaxWidth()
             )
-            if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
-            Text(iconLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(48.dp),
-                modifier = Modifier.heightIn(max = 220.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                itemsIndexed(availableIcons) { index, iconPath ->
-                    val isSelected = selectedIcon == iconPath
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent)
-                            .selectable(selected = isSelected, role = Role.RadioButton) { selectedIcon = iconPath }
-                            .semantics { contentDescription = "$iconLabel ${index + 1}" },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CategoryIcon(iconPath = iconPath, modifier = Modifier.size(24.dp))
+            FinoraFormGroup(label = "Icône", hint = categoryIconLabel(selectedIcon)) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(48.dp),
+                    modifier = Modifier.heightIn(max = 220.dp),
+                    horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(FinoraSpacing.xs)
+                ) {
+                    items(availableIcons) { iconPath ->
+                        val isSelected = selectedIcon == iconPath
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .finoraFocus()
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.surfacePressed else Color.Transparent,
+                                    FinoraShapes.small
+                                )
+                                .then(
+                                    if (isSelected) Modifier.border(FinoraBorder.input, MaterialTheme.colorScheme.onSurface, FinoraShapes.small)
+                                    else Modifier
+                                )
+                                .selectable(selected = isSelected, role = Role.RadioButton) { selectedIcon = iconPath }
+                                .semantics { contentDescription = categoryIconLabel(iconPath) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CategoryIcon(iconPath = iconPath, modifier = Modifier.size(24.dp))
+                        }
                     }
                 }
             }
@@ -296,15 +277,11 @@ fun CategoryFormSheet(
                     submitted = true
                     if (name.isNotBlank() && name.trim().lowercase() !in takenNames) onConfirm(name.trim(), selectedIcon)
                 },
-                text = if (initialCategory != null) "Enregistrer" else "Créer"
+                text = if (initialCategory != null) "Enregistrer" else ADD
             )
 
             if (onDelete != null) {
-                TextButton(
-                    onClick = onDelete,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.negative)
-                ) { Text(DELETE) }
+                FinoraButton(onClick = onDelete, text = DELETE, variant = FinoraButtonVariant.Warning)
             }
         }
     }

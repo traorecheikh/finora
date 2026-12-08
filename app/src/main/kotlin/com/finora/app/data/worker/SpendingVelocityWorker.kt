@@ -39,7 +39,7 @@ class SpendingVelocityWorker @AssistedInject constructor(
 
             val zoneId = ZoneId.systemDefault()
             val today = LocalDate.now(zoneId)
-            val payday = preferenceManager.paydayDay.first().coerceIn(1, 28)
+            val payday = preferenceManager.paydayDay.first().coerceIn(1, 31)
 
             val budgets = budgetRepository.getAllBudgets().first()
             // Budget periods start at most ~1 month ago: only load that window.

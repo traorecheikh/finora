@@ -102,7 +102,7 @@ class MainActivity : FragmentActivity() {
     private fun deeplinkFor(destination: String?): Screen? = when (destination) {
         "transactions" -> Screen.Transactions()
         "assistant" -> Screen.Assistant()
-        "forecast" -> Screen.Forecast
+        "forecast" -> Screen.Bilan
         else -> null
     }
 

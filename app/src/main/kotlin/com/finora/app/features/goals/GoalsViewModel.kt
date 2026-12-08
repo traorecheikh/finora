@@ -26,6 +26,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class GoalUiState(
     val goals: List<GoalWithEta> = emptyList(),
@@ -211,17 +212,25 @@ class GoalsViewModel @Inject constructor(
         deadlineMs: Long? = null, 
         kind: GoalKind = GoalKind.WEALTH_PATHWAY
     ) {
+        if (!adding.compareAndSet(false, true)) return
         viewModelScope.launch {
-            goalRepository.insertGoal(
-                Goal(
-                    name = name, 
-                    targetAmount = targetAmount, 
-                    deadline = deadlineMs, 
-                    kind = kind
+            try {
+                goalRepository.insertGoal(
+                    Goal(
+                        name = name,
+                        targetAmount = targetAmount,
+                        deadline = deadlineMs,
+                        kind = kind
+                    )
                 )
-            )
+            } finally {
+                adding.set(false)
+            }
         }
     }
+
+    /** Set while an insert runs, so a double tap cannot create the goal twice. */
+    private val adding = AtomicBoolean(false)
 
     /** Deletes the goal; emits [GoalEvent.Deleted] so the UI can offer "Annuler". */
     fun deleteGoal(goal: Goal) {

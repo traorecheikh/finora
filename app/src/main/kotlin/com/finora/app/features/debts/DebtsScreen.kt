@@ -1,81 +1,78 @@
 package com.finora.app.features.debts
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachMoney
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.finora.app.core.ui.FinoraAmountField
-import com.finora.app.core.ui.FinoraButton
-import com.finora.app.core.ui.FinoraConfirmDialog
-import com.finora.app.core.ui.FinoraDualRing
 import com.finora.app.core.ui.FinoraEmptyState
-import com.finora.app.core.ui.FinoraTopBar
+import com.finora.app.core.ui.FinoraIconButton
+import com.finora.app.core.ui.FinoraRow
+import com.finora.app.core.ui.FinoraTag
 import com.finora.app.core.ui.FinoraTextField
-import com.finora.app.core.util.formatFcfa
+import com.finora.app.core.ui.FinoraTone
+import com.finora.app.core.ui.FinoraTopBar
+import com.finora.app.core.ui.MoneyText
+import com.finora.app.core.ui.QuestionPage
+import com.finora.app.core.ui.RadioGroup
+import com.finora.app.core.ui.SectionHeading
+import com.finora.app.core.ui.SummaryRow
+import com.finora.app.core.ui.WarningText
+import com.finora.app.core.ui.formatFcfaFr
 import com.finora.app.core.util.toMoneyAmountOrNull
-import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.DebtDirection
 import com.finora.app.domain.usecase.debt.DebtMetrics
 import com.finora.app.domain.usecase.debt.ReimbursementPlan
-import com.finora.app.ui.theme.*
+import com.finora.app.features.flow.CheckAnswersPage
+import com.finora.app.features.flow.ConfirmationPage
+import com.finora.app.features.flow.FlowSteps
+import com.finora.app.features.flow.AMOUNT_QUESTION
+import com.finora.app.features.flow.CHOOSE_ANSWER
+import com.finora.app.features.flow.ENTER_AMOUNT
+import com.finora.app.features.flow.ENTER_NAME
+import com.finora.app.features.flow.WHEN_QUESTION
+import com.finora.app.features.flow.inMonthsLabel
+import com.finora.app.features.flow.QuestionAmountField
+import com.finora.app.ui.theme.FinoraSpacing
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
-import java.util.Locale
-import com.finora.app.ui.theme.warning
-import com.finora.app.ui.theme.negative
-import com.finora.app.ui.theme.positive
 
 internal const val I_OWE_LABEL = "Je dois"
 internal const val THEY_OWE_LABEL = "On me doit"
-internal const val TODAY_LABEL = "Aujourd'hui"
-internal const val NEVER_PAID_OFF_LABEL = "Paiement trop faible pour solder"
-internal const val AMOUNT_LABEL = "Montant"
-internal const val AMOUNT_REQUIRED = "Montant requis"
 private const val ADD_DEBT_LABEL = "Ajouter une dette"
-
-internal val DebtDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.FRENCH)
+private const val NO_PLAN = "Pas de plan"
+private const val WHO_QUESTION = "Avec qui ?"
 
 internal fun Long.toLocalDate(): LocalDate = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).toLocalDate()
 
-/** Share of the time between creation and deadline already elapsed, or null without deadline. */
-internal fun Debt.timeProgress(today: LocalDate = LocalDate.now()): Float? = deadlineDate?.let {
-    val created = createdAt.toLocalDate()
-    val total = ChronoUnit.DAYS.between(created, it.toLocalDate()).toDouble().coerceAtLeast(1.0)
-    (ChronoUnit.DAYS.between(created, today) / total).toFloat().coerceIn(0f, 1f)
-}
+internal fun DebtDirection.label() = if (this == DebtDirection.I_OWE) I_OWE_LABEL else THEY_OWE_LABEL
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DebtsScreen(
     viewModel: DebtsViewModel = hiltViewModel(),
@@ -84,431 +81,223 @@ fun DebtsScreen(
 ) {
     val debts by viewModel.debts.collectAsState()
     val metrics by viewModel.metrics.collectAsState()
-    val categories by viewModel.categories.collectAsState()
     val monthlySurplus by viewModel.monthlySurplus.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     var showAdd by rememberSaveable { mutableStateOf(false) }
 
     if (showAdd) {
         AddDebtFlow(
-            categories = categories,
             isSaving = isSaving,
             onDismiss = { showAdd = false },
-            onGetPlans = { amount, deadline, startDate ->
-                viewModel.getSuggestedPlans(amount, deadline, (monthlySurplus / 30).coerceAtLeast(1L), startDate)
+            onGetPlans = { amount, deadline ->
+                viewModel.getSuggestedPlans(amount, deadline, (monthlySurplus / 30).coerceAtLeast(1L), null)
             },
-            onConfirm = { label, counterparty, direction, amount, deadline, plan, startDate, categoryId ->
-                viewModel.addDebt(label, counterparty, direction, amount, deadline, null, plan, startDate, categoryId)
-                showAdd = false
+            onConfirm = { counterparty, direction, amount, deadline, plan ->
+                viewModel.addDebt(counterparty, counterparty, direction, amount, deadline, null, plan, null, null)
             }
         )
         return
     }
 
-    val iOwe = debts.filter { it.direction == DebtDirection.I_OWE && !it.isCompleted }
-    val theyOwe = debts.filter { it.direction == DebtDirection.THEY_OWE && !it.isCompleted }
-    val completed = debts.filter { it.isCompleted }
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            FinoraTopBar(title = "Dettes", onBack = onNavigateBack, modifier = Modifier.statusBarsPadding())
-        },
-        floatingActionButton = {
-            if (debts.isNotEmpty()) {
-                FloatingActionButton(
-                    onClick = { showAdd = true },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = ADD_DEBT_LABEL, modifier = Modifier.size(28.dp))
-                }
+            FinoraTopBar(title = "Dettes", onBack = onNavigateBack, modifier = Modifier.statusBarsPadding()) {
+                FinoraIconButton(onClick = { showAdd = true }, icon = Icons.Rounded.Add, contentDescription = ADD_DEBT_LABEL)
             }
         }
-    ) { paddingValues ->
+    ) { padding ->
         if (debts.isEmpty()) {
             FinoraEmptyState(
                 icon = Icons.Rounded.AttachMoney,
                 title = "Aucune dette",
                 actionLabel = ADD_DEBT_LABEL,
                 onAction = { showAdd = true },
-                modifier = Modifier.padding(paddingValues)
+                modifier = Modifier.padding(padding)
             )
             return@Scaffold
         }
-        val oweColor = MaterialTheme.colorScheme.negative
-        val owedColor = MaterialTheme.colorScheme.positive
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(paddingValues),
-            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            listOf(
-                Triple(I_OWE_LABEL, iOwe, oweColor),
-                Triple(THEY_OWE_LABEL, theyOwe, owedColor),
-            ).forEach { (title, group, color) ->
-                if (group.isNotEmpty()) {
-                    item(key = title) { SectionHeader(title, group.sumOf { it.remainingAmount }, color) }
-                    items(group, key = { it.id }) { debt ->
-                        DebtCard(debt, metrics[debt.id], color) { onNavigateToDetail(debt.id) }
-                    }
-                }
-            }
-            if (completed.isNotEmpty()) {
-                item(key = "done") { SectionHeader("Soldées", null, MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(completed, key = { it.id }) { debt ->
-                    DebtCard(debt, metrics[debt.id], MaterialTheme.colorScheme.onSurfaceVariant) { onNavigateToDetail(debt.id) }
-                }
+        val groups = listOf(
+            I_OWE_LABEL to debts.filter { it.direction == DebtDirection.I_OWE && !it.isCompleted },
+            THEY_OWE_LABEL to debts.filter { it.direction == DebtDirection.THEY_OWE && !it.isCompleted },
+            "Soldées" to debts.filter { it.isCompleted },
+        )
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = FinoraSpacing.xl)) {
+            groups.forEach { (title, group) ->
+                if (group.isEmpty()) return@forEach
+                item(key = title) { SectionHeading(title, Modifier.padding(horizontal = FinoraSpacing.m)) }
+                items(group, key = { it.id }) { debt -> DebtRow(debt, metrics[debt.id]) { onNavigateToDetail(debt.id) } }
             }
         }
     }
 }
 
 @Composable
-private fun SectionHeader(title: String, total: Long?, color: Color) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).semantics(mergeDescendants = true) { heading() },
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-        if (total != null) {
-            Text(total.formatFcfa(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black), color = color)
+private fun DebtRow(debt: Debt, metrics: DebtMetrics?, onClick: () -> Unit) {
+    val late = metrics?.nextPaymentDate?.isBefore(LocalDate.now()) == true && !debt.isCompleted
+    FinoraRow(onClick = onClick) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FinoraSpacing.xs)) {
+            Text(debt.counterparty, style = MaterialTheme.typography.titleSmall)
+            if (late) FinoraTag("En retard", tone = FinoraTone.Negative)
         }
+        MoneyText(debt.remainingAmount)
     }
 }
 
-@Composable
-private fun DebtCard(debt: Debt, metrics: DebtMetrics?, accentColor: Color, onClick: () -> Unit) {
-    val today = LocalDate.now()
-    val status: Pair<String, Color>? = when {
-        debt.isCompleted -> "Soldée" to MaterialTheme.colorScheme.positive
-        metrics?.neverPaidOff == true -> NEVER_PAID_OFF_LABEL to MaterialTheme.colorScheme.negative
-        debt.recurringRuleId == null -> "Sans plan" to MaterialTheme.colorScheme.warning
-        else -> metrics?.nextPaymentDate?.let { next ->
-            val days = ChronoUnit.DAYS.between(today, next)
-            when {
-                days < 0 -> "En retard" to MaterialTheme.colorScheme.negative
-                days == 0L -> TODAY_LABEL to MaterialTheme.colorScheme.onSurfaceVariant
-                days == 1L -> "Demain" to MaterialTheme.colorScheme.onSurfaceVariant
-                else -> "Dans $days jours" to MaterialTheme.colorScheme.onSurfaceVariant
-            }
-        }
-    }
+// Pages of the add-debt flow. PLAN only when I owe.
+private const val WHO = 1
+private const val DIRECTION = 2
+private const val AMOUNT = 3
+private const val DEADLINE = 4
+private const val PLAN = 5
+private const val CHECK = 6
+private const val DONE = 7
 
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            if (metrics != null) {
-                val pct = (metrics.progressFraction * 100).toInt()
-                FinoraDualRing(
-                    progress = metrics.progressFraction,
-                    timeProgress = debt.timeProgress(today),
-                    progressColor = accentColor,
-                    size = 48.dp,
-                    strokeWidth = 5.dp,
-                    modifier = Modifier.semantics { contentDescription = "$pct % remboursé" }
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(debt.counterparty, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black))
-                Text(debt.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                status?.let { (text, color) ->
-                    Text(text, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = color)
-                }
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text("Reste", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    debt.remainingAmount.formatFcfa(),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black),
-                    color = accentColor
-                )
-            }
-        }
-    }
-}
+/** Months offered for the deadline; 0 = no date. */
+private val DEADLINE_MONTHS = listOf(1, 3, 6, 12, 0)
+private fun planLabel(plan: ReimbursementPlan) = "${plan.amountPerPeriod.formatFcfaFr()} · ${plan.cadence.display.lowercase()}"
 
 /**
- * Full-screen, 3-step flow (2 when someone owes me: no repayment plan). System Back steps back;
- * leaving with input asks before discarding.
+ * One question per page: who, direction, amount, deadline, plan (when I owe), check answers,
+ * confirmation. System Back steps back.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddDebtFlow(
-    categories: List<Category>,
-    isSaving: Boolean,
+    isSaving: Boolean = false,
     onDismiss: () -> Unit,
-    onGetPlans: (Long, Long?, LocalDate?) -> List<ReimbursementPlan>,
-    onConfirm: (String, String, DebtDirection, Long, Long?, ReimbursementPlan?, LocalDate?, Long?) -> Unit
+    onGetPlans: (Long, Long?) -> List<ReimbursementPlan>,
+    onConfirm: (String, DebtDirection, Long, Long?, ReimbursementPlan?) -> Unit
 ) {
-    var step by rememberSaveable { mutableIntStateOf(1) }
-    var iOwe by rememberSaveable { mutableStateOf(true) }
+    var step by rememberSaveable { mutableIntStateOf(WHO) }
+    var fromCheck by rememberSaveable { mutableStateOf(false) }
+    var showError by rememberSaveable(step) { mutableStateOf(false) }
     var counterparty by rememberSaveable { mutableStateOf("") }
+    var direction by rememberSaveable { mutableStateOf<DebtDirection?>(null) }
     var amountStr by rememberSaveable { mutableStateOf("") }
-    var label by rememberSaveable { mutableStateOf("") }
-    var showErrors by rememberSaveable { mutableStateOf(false) }
-    var deadlineMillis by rememberSaveable { mutableStateOf<Long?>(null) }
-    var startDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
-    var selectedCategoryId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var planIndex by rememberSaveable { mutableIntStateOf(-1) } // -1 = no plan
-    var datePicker by rememberSaveable { mutableStateOf<String?>(null) } // "deadline" | "start"
-    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var deadlineMonths by rememberSaveable { mutableStateOf<Int?>(null) }
+    var planIndex by rememberSaveable { mutableIntStateOf(-1) }
 
-    val direction = if (iOwe) DebtDirection.I_OWE else DebtDirection.THEY_OWE
-    val lastStep = if (iOwe) 3 else 2
     val amount = amountStr.toMoneyAmountOrNull()?.takeIf { it > 0L }
-    val dirty = counterparty.isNotBlank() || amountStr.isNotBlank() || label.isNotBlank()
-    val startDate = startDateMillis?.toLocalDate()
-    val plans = remember(step, amount, deadlineMillis, startDateMillis) {
-        if (step == 3 && amount != null) onGetPlans(amount, deadlineMillis, startDate) else emptyList()
+    val iOwe = direction == DebtDirection.I_OWE
+    val deadlineMillis = deadlineMonths?.takeIf { it > 0 }?.let {
+        LocalDate.now().plusMonths(it.toLong()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
+    val plans = remember(amount, deadlineMillis) { amount?.let { onGetPlans(it, deadlineMillis) }.orEmpty() }
+    val plan = plans.getOrNull(planIndex).takeIf { iOwe }
+    val focus = remember { FocusRequester() }
+    var saved by rememberSaveable { mutableStateOf(false) }
 
-    fun back() {
-        when {
-            step > 1 -> step--
-            dirty -> confirmDiscard = true
-            else -> onDismiss()
-        }
+    fun next(default: Int) { step = if (fromCheck) CHECK else default }
+    fun back() = when {
+        step == DONE -> onDismiss()
+        step == CHECK -> step = if (iOwe) PLAN else DEADLINE
+        step > WHO -> step--
+        else -> onDismiss()
     }
+    fun change(to: Int) { fromCheck = true; step = to }
     BackHandler(onBack = ::back)
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            FinoraTopBar(title = "Nouvelle dette", onBack = ::back, modifier = Modifier.statusBarsPadding()) {
-                Text("$step/$lastStep", modifier = Modifier.padding(end = 16.dp))
-            }
-        },
-        bottomBar = {
-            FinoraButton(
-                onClick = {
-                    val stepValid = step != 1 || (counterparty.isNotBlank() && amount != null && label.isNotBlank())
-                    when {
-                        !stepValid -> showErrors = true
-                        step < lastStep -> step++
-                        amount != null -> onConfirm(
-                            label.trim(), counterparty.trim(), direction, amount, deadlineMillis,
-                            plans.getOrNull(planIndex).takeIf { iOwe }, startDate, selectedCategoryId
-                        )
-                    }
-                },
-                text = if (step < lastStep) "Suivant" else "Créer",
-                enabled = !isSaving,
-                modifier = Modifier.navigationBarsPadding().imePadding().padding(16.dp)
-            )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            when (step) {
-                1 -> {
-                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf(true to I_OWE_LABEL, false to THEY_OWE_LABEL).forEach { (value, text) ->
-                            ChoiceCard(text, selected = iOwe == value, modifier = Modifier.weight(1f)) { iOwe = value }
-                        }
-                    }
-                    ValidatedField(counterparty, { counterparty = it }, "Nom", showErrors && counterparty.isBlank(), "Nom requis")
-                    FinoraAmountField(
-                        value = amountStr,
-                        onValueChange = { amountStr = it },
-                        label = AMOUNT_LABEL,
-                        error = AMOUNT_REQUIRED.takeIf { showErrors && amount == null }
-                    )
-                    ValidatedField(label, { label = it }, "Motif", showErrors && label.isBlank(), "Motif requis")
-                }
-
-                2 -> {
-                    DateRow("Date limite (optionnel)", deadlineMillis?.toLocalDate()?.format(DebtDateFormat) ?: "Aucune") {
-                        datePicker = "deadline"
-                    }
-                    if (iOwe) {
-                        DateRow("Premier paiement", startDate?.format(DebtDateFormat) ?: TODAY_LABEL) { datePicker = "start" }
-                    }
-                    CategoryPicker(categories, selectedCategoryId) { selectedCategoryId = it }
-                }
-
-                else -> {
-                    if (plans.isNotEmpty() && plans.none { it.isAffordable }) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.negative)
-                            Text("Trop cher pour votre budget", color = MaterialTheme.colorScheme.negative, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        plans.forEachIndexed { i, plan ->
-                            PlanCard(plan, selected = planIndex == i) { planIndex = i }
-                        }
-                        ChoiceCard("Pas de plan", selected = planIndex == -1, modifier = Modifier.fillMaxWidth()) { planIndex = -1 }
-                    }
-                }
-            }
-        }
-    }
-
-    datePicker?.let { which ->
-        val current = if (which == "deadline") deadlineMillis else startDateMillis
-        val state = rememberDatePickerState(initialSelectedDateMillis = current ?: System.currentTimeMillis())
-        DatePickerDialog(
-            onDismissRequest = { datePicker = null },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (which == "deadline") deadlineMillis = state.selectedDateMillis else startDateMillis = state.selectedDateMillis
-                    datePicker = null
-                }) { Text("Choisir") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    if (which == "deadline") deadlineMillis = null else startDateMillis = null
-                    datePicker = null
-                }) { Text("Effacer") }
-            }
-        ) { DatePicker(state = state, showModeToggle = false) }
-    }
-
-    if (confirmDiscard) {
-        FinoraConfirmDialog(
-            title = "Abandonner la saisie ?",
-            confirmLabel = "Abandonner",
-            dismissLabel = "Continuer",
-            destructive = true,
-            onConfirm = { confirmDiscard = false; onDismiss() },
-            onDismiss = { confirmDiscard = false }
-        )
-    }
-}
-
-@Composable
-private fun ValidatedField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    isError: Boolean,
-    errorText: String
-) {
-    Column {
-        FinoraTextField(
-            value = value,
-            onValueChange = onValueChange,
-            label = label,
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (isError) {
-            Text(errorText, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
-        }
-    }
-}
-
-@Composable
-private fun DateRow(label: String, value: String, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(16.dp)
-    ) {
-        Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CategoryPicker(categories: List<Category>, selectedId: Long?, onSelect: (Long?) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-        Box(modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)) {
-            FinoraTextField(
-                value = categories.find { it.id == selectedId }?.name ?: "",
-                onValueChange = {},
-                readOnly = true,
-                label = "Catégorie (optionnel)",
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            categories.forEach { cat ->
-                DropdownMenuItem(text = { Text(cat.name) }, onClick = { onSelect(cat.id); expanded = false })
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChoiceCard(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    SelectableCard(selected, onClick, modifier) {
-        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary))
-        Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold))
-    }
-}
-
-@Composable
-private fun PlanCard(plan: ReimbursementPlan, selected: Boolean, onClick: () -> Unit) {
-    SelectableCard(selected, onClick, Modifier.fillMaxWidth()) {
-        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "${plan.amountPerPeriod.formatFcfa()} · ${plan.cadence.display.lowercase()}",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
-            )
-            Text(
-                "≈ ${"%.0f".format(plan.estimatedMonths)} mois",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (plan.lastPaymentAmount != plan.amountPerPeriod) {
-                Text(
-                    "Dernier : ${plan.lastPaymentAmount.formatFcfa()}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+    FlowSteps(step) { page ->
+        when (page) {
+            WHO -> QuestionPage(
+                title = WHO_QUESTION,
+                error = ENTER_NAME.takeIf { showError },
+                onErrorClick = { focus.requestFocus() },
+                onBack = ::back,
+                onPrimary = { if (counterparty.isBlank()) showError = true else next(DIRECTION) },
+            ) {
+                FinoraTextField(
+                    value = counterparty,
+                    onValueChange = { counterparty = it.take(40) },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    modifier = Modifier.focusRequester(focus),
+                    accessibilityLabel = WHO_QUESTION,
+                    errorMessage = ENTER_NAME.takeIf { showError },
                 )
             }
-            if (!plan.isAffordable) {
-                Text("Budget serré", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.negative)
+
+            DIRECTION -> QuestionPage(
+                title = "Qui doit l'argent ?",
+                error = CHOOSE_ANSWER.takeIf { showError },
+                onBack = ::back,
+                onPrimary = { if (direction == null) showError = true else next(AMOUNT) },
+            ) {
+                RadioGroup(
+                    options = DebtDirection.entries,
+                    selected = direction,
+                    onSelect = { direction = it },
+                    optionLabel = { it.label() },
+                )
             }
+
+            AMOUNT -> QuestionPage(
+                title = AMOUNT_QUESTION,
+                error = ENTER_AMOUNT.takeIf { showError },
+                onErrorClick = { focus.requestFocus() },
+                onBack = ::back,
+                onPrimary = { if (amount == null) showError = true else next(DEADLINE) },
+            ) {
+                QuestionAmountField(
+                    amountStr, { amountStr = it; planIndex = -1 }, Modifier.focusRequester(focus),
+                    accessibilityLabel = AMOUNT_QUESTION, errorMessage = ENTER_AMOUNT.takeIf { showError },
+                )
+            }
+
+            DEADLINE -> QuestionPage(
+                title = WHEN_QUESTION,
+                error = CHOOSE_ANSWER.takeIf { showError },
+                onBack = ::back,
+                onPrimary = { if (deadlineMonths == null) showError = true else next(if (iOwe) PLAN else CHECK) },
+            ) {
+                RadioGroup(
+                    options = DEADLINE_MONTHS,
+                    selected = deadlineMonths,
+                    onSelect = { deadlineMonths = it; planIndex = -1 },
+                    optionLabel = ::inMonthsLabel,
+                )
+            }
+
+            PLAN -> QuestionPage(
+                title = "Comment rembourser ?",
+                onBack = ::back,
+                onPrimary = { step = CHECK },
+            ) {
+                if (plans.isNotEmpty() && plans.none { it.isAffordable }) WarningText("Budget trop serré")
+                RadioGroup(
+                    options = plans.indices.toList() + -1,
+                    selected = planIndex,
+                    onSelect = { planIndex = it },
+                    optionLabel = { i -> plans.getOrNull(i)?.let(::planLabel) ?: NO_PLAN },
+                    optionHint = { i -> plans.getOrNull(i)?.let { "≈ ${"%.0f".format(it.estimatedMonths)} mois" } },
+                )
+            }
+
+            CHECK -> CheckAnswersPage(
+                rows = listOfNotNull(
+                    SummaryRow("Nom", counterparty.trim(), onChange = { change(WHO) }),
+                    SummaryRow("Sens", direction?.label().orEmpty(), onChange = { change(DIRECTION) }),
+                    SummaryRow("Montant", (amount ?: 0L).formatFcfaFr(), onChange = { change(AMOUNT) }),
+                    SummaryRow("Échéance", inMonthsLabel(deadlineMonths ?: 0), onChange = { change(DEADLINE) }),
+                    if (iOwe) SummaryRow("Plan", plan?.let(::planLabel) ?: NO_PLAN, onChange = { change(PLAN) }) else null,
+                ),
+                onBack = ::back,
+                primaryLabel = "Enregistrer la dette",
+                primaryEnabled = !saved && !isSaving,
+                onPrimary = {
+                    if (saved || isSaving) return@CheckAnswersPage
+                    val a = amount ?: return@CheckAnswersPage
+                    val d = direction ?: return@CheckAnswersPage
+                    saved = true
+                    onConfirm(counterparty.trim(), d, a, deadlineMillis, plan)
+                    step = DONE
+                },
+            )
+
+            else -> ConfirmationPage(
+                title = "Dette enregistrée",
+                body = "${counterparty.trim()} : ${(amount ?: 0L).formatFcfaFr()}",
+                onDone = onDismiss,
+            )
         }
     }
-}
-
-@Composable
-private fun SelectableCard(
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier,
-    content: @Composable RowScope.() -> Unit
-) {
-    Row(
-        modifier = modifier
-            .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .border(
-                BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant),
-                RoundedCornerShape(16.dp)
-            )
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        content = content
-    )
 }

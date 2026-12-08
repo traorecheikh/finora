@@ -1,40 +1,67 @@
 package com.finora.app.features.debts
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.finora.app.core.ui.FinoraAmountField
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraConfirmDialog
-import com.finora.app.core.ui.FinoraDualRing
 import com.finora.app.core.ui.FinoraEmptyState
 import com.finora.app.core.ui.FinoraLoading
+import com.finora.app.core.ui.FinoraSnackbarHost
+import com.finora.app.core.ui.FinoraTextButton
 import com.finora.app.core.ui.FinoraTopBar
-import com.finora.app.core.ui.GuardedBottomSheet
-import com.finora.app.core.util.formatFcfa
+import com.finora.app.core.ui.InsetText
+import com.finora.app.core.ui.MoneyText
+import com.finora.app.core.ui.QuestionPage
+import com.finora.app.core.ui.SectionHeading
+import com.finora.app.core.ui.WarningText
+import com.finora.app.core.ui.formatFcfaFr
+import com.finora.app.core.ui.formatDateFr
 import com.finora.app.core.util.toMoneyAmountOrNull
+import com.finora.app.domain.model.Debt
 import com.finora.app.domain.model.DebtDirection
-import com.finora.app.ui.theme.*
-import com.finora.app.ui.theme.warning
-import com.finora.app.ui.theme.negative
-import com.finora.app.ui.theme.positive
+import com.finora.app.features.flow.FlowSteps
+import com.finora.app.features.flow.AMOUNT_QUESTION
+import com.finora.app.features.flow.ENTER_AMOUNT
+import com.finora.app.features.flow.progressLabel
+import java.time.ZoneId
+import com.finora.app.features.flow.QuestionAmountField
+import com.finora.app.ui.theme.FinoraSpacing
 
-private const val DELETE_LABEL = "Supprimer"
+private const val DETAIL = 0
+private const val PAY = 1
+private const val RECORD_PAYMENT = "Enregistrer un paiement"
+private const val DELETE_DEBT = "Supprimer la dette"
 
 @Composable
 fun DebtDetailScreen(
@@ -44,14 +71,10 @@ fun DebtDetailScreen(
     val uiState by viewModel.uiState.collectAsState()
     val deleted by viewModel.deleted.collectAsState()
     val debt = uiState.debt
-    val metrics = uiState.metrics
-    val rule = uiState.recurringRule
     val snackbarHostState = remember { SnackbarHostState() }
-
-    var showMenu by remember { mutableStateOf(false) }
-    var showPaymentSheet by rememberSaveable { mutableStateOf(false) }
-    var showCompleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var step by rememberSaveable { mutableIntStateOf(DETAIL) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var showSettleConfirm by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(deleted) { if (deleted) onNavigateBack() }
     LaunchedEffect(Unit) {
@@ -63,145 +86,81 @@ fun DebtDetailScreen(
             snackbarHostState.showSnackbar(text)
         }
     }
+    BackHandler(enabled = step == PAY) { step = DETAIL }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            FinoraTopBar(title = debt?.counterparty.orEmpty(), onBack = onNavigateBack, modifier = Modifier.statusBarsPadding()) {
-                if (debt != null) {
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Plus d'options")
-                        }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                            if (!debt.isCompleted) {
-                                DropdownMenuItem(
-                                    text = { Text("Marquer soldée") },
-                                    onClick = { showMenu = false; showCompleteConfirm = true }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(DELETE_LABEL, color = MaterialTheme.colorScheme.error) },
-                                onClick = { showMenu = false; showDeleteConfirm = true }
-                            )
-                        }
-                    }
+    FlowSteps(step) { page ->
+        if (page == PAY && debt != null) {
+            PaymentPage(
+                debt = debt,
+                remaining = uiState.remainingAmount,
+                busy = uiState.isRecordingPayment,
+                onBack = { step = DETAIL },
+                onConfirm = { amount ->
+                    viewModel.recordManualPayment(debt, amount)
+                    step = DETAIL
+                },
+            )
+            return@FlowSteps
+        }
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { FinoraSnackbarHost(snackbarHostState) },
+            topBar = { FinoraTopBar(title = debt?.counterparty.orEmpty(), onBack = onNavigateBack, modifier = Modifier.statusBarsPadding()) },
+            bottomBar = {
+                if (debt != null && !debt.isCompleted) {
+                    FinoraButton(
+                        onClick = { step = PAY },
+                        text = RECORD_PAYMENT,
+                        enabled = !uiState.isRecordingPayment,
+                        modifier = Modifier.navigationBarsPadding().padding(FinoraSpacing.m)
+                    )
                 }
             }
-        },
-        bottomBar = {
-            if (debt != null && !debt.isCompleted) {
-                FinoraButton(
-                    onClick = { showPaymentSheet = true },
-                    text = if (debt.direction == DebtDirection.I_OWE) "Payer" else "Encaisser",
-                    enabled = !uiState.isRecordingPayment,
-                    modifier = Modifier.navigationBarsPadding().padding(16.dp)
-                )
-            }
-        }
-    ) { paddingValues ->
-        when {
-            uiState.isLoading -> FinoraLoading(Modifier.padding(paddingValues))
-            debt == null -> FinoraEmptyState(
-                icon = Icons.Rounded.SearchOff,
-                title = "Dette introuvable",
-                modifier = Modifier.padding(paddingValues)
-            )
-            else -> {
-                val accentColor = if (debt.direction == DebtDirection.I_OWE) MaterialTheme.colorScheme.negative else MaterialTheme.colorScheme.positive
-                val progress = metrics?.progressFraction ?: 0f
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(paddingValues),
-                    contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) { padding ->
+            when {
+                uiState.isLoading -> FinoraLoading(Modifier.padding(padding))
+                debt == null -> FinoraEmptyState(icon = Icons.Rounded.SearchOff, title = "Dette introuvable", modifier = Modifier.padding(padding))
+                else -> Column(
+                    Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = FinoraSpacing.m),
+                    verticalArrangement = Arrangement.spacedBy(FinoraSpacing.m)
                 ) {
-                    item {
-                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(debt.label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(16.dp))
-                            Box(contentAlignment = Alignment.Center) {
-                                FinoraDualRing(
-                                    progress = progress,
-                                    timeProgress = debt.timeProgress(),
-                                    progressColor = accentColor,
-                                    size = 160.dp,
-                                    strokeWidth = 12.dp
-                                )
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.semantics(mergeDescendants = true) {}
-                                ) {
-                                    Text("Reste", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        uiState.remainingAmount.formatFcfa(),
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                                        color = accentColor
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                "${(progress * 100).toInt()} % remboursé",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = accentColor
-                            )
-                            if (metrics?.neverPaidOff == true) {
-                                Text(NEVER_PAID_OFF_LABEL, color = MaterialTheme.colorScheme.negative, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-
-                    if (rule != null) {
-                        item {
-                            OutlinedCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
-                            ) {
-                                Column(Modifier.padding(16.dp)) {
-                                    Text(
-                                        "${rule.amountPositive.formatFcfa()} · ${rule.cadence.display.lowercase()}",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black)
-                                    )
-                                    metrics?.estimatedPayoffDate?.let {
-                                        Text(
-                                            "Fin prévue : ${it.format(DebtDateFormat)}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item {
+                    Column {
                         Text(
-                            "Paiements",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            modifier = Modifier.padding(top = 8.dp).semantics { heading() }
+                            "Reste",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        MoneyText(uiState.remainingAmount, style = MaterialTheme.typography.displayMedium)
+                        Text(
+                            progressLabel((debt.originalAmount - uiState.remainingAmount).coerceAtLeast(0L), debt.originalAmount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (uiState.metrics?.neverPaidOff == true) WarningText("Ce paiement ne suffit pas à rembourser la dette")
+                    uiState.recurringRule?.let { rule ->
+                        val end = uiState.metrics?.estimatedPayoffDate?.let { " jusqu'au ${it.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli().formatDateFr()}" }.orEmpty()
+                        InsetText("${rule.amountPositive.formatFcfaFr()} · ${rule.cadence.display.lowercase()}$end")
+                    }
+
+                    SectionHeading("Paiements")
                     if (uiState.payments.isEmpty()) {
-                        item {
-                            Text("Aucun paiement", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text("Aucun paiement", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
-                        items(uiState.payments, key = { it.id }) { tx ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {},
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(tx.occurredAt.toLocalDate().format(DebtDateFormat), style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    tx.amountPositive.formatFcfa(),
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Black),
-                                    color = MaterialTheme.colorScheme.positive
-                                )
+                        Column {
+                            uiState.payments.forEach { tx ->
+                                Row(Modifier.fillMaxWidth().heightIn(min = FinoraSpacing.minTouch), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(tx.occurredAt.formatDateFr(), modifier = Modifier.weight(1f))
+                                    MoneyText(tx.amountPositive)
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                         }
+                    }
+
+                    Column(Modifier.padding(vertical = FinoraSpacing.l)) {
+                        if (!debt.isCompleted) FinoraTextButton("Marquer comme soldée", onClick = { showSettleConfirm = true })
+                        FinoraTextButton(DELETE_DEBT, onClick = { showDeleteConfirm = true }, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -210,37 +169,25 @@ fun DebtDetailScreen(
 
     if (debt == null) return
 
-    if (showPaymentSheet) {
-        PaymentSheet(
-            isBusy = uiState.isRecordingPayment,
-            check = viewModel::checkPayment,
-            onDismiss = { showPaymentSheet = false },
-            onConfirm = { amount ->
-                viewModel.recordManualPayment(debt, amount)
-                showPaymentSheet = false
-            }
-        )
-    }
-
-    if (showCompleteConfirm) {
+    if (showSettleConfirm) {
         FinoraConfirmDialog(
-            title = "Solder la dette ?",
-            body = "${uiState.remainingAmount.formatFcfa()} seront enregistrés.",
-            confirmLabel = "Solder",
+            title = "Marquer comme soldée ?",
+            body = "Aucune opération ne sera ajoutée.",
+            confirmLabel = "Marquer soldée",
             destructive = false,
             onConfirm = {
-                showCompleteConfirm = false
-                viewModel.recordManualPayment(debt, uiState.remainingAmount)
+                showSettleConfirm = false
+                viewModel.markCompleted(debt)
             },
-            onDismiss = { showCompleteConfirm = false }
+            onDismiss = { showSettleConfirm = false }
         )
     }
 
     if (showDeleteConfirm) {
         FinoraConfirmDialog(
-            title = "Supprimer la dette ?",
+            title = "$DELETE_DEBT ?",
             body = "Les paiements restent.",
-            confirmLabel = DELETE_LABEL,
+            confirmLabel = "Supprimer",
             destructive = true,
             onConfirm = {
                 showDeleteConfirm = false
@@ -251,39 +198,36 @@ fun DebtDetailScreen(
     }
 }
 
+/**
+ * Amount of one payment. Above what is left: a warning first (the amount is capped), and a
+ * second press saves.
+ */
 @Composable
-private fun PaymentSheet(
-    isBusy: Boolean,
-    check: (Long) -> DebtPaymentCheck,
-    onDismiss: () -> Unit,
-    onConfirm: (Long) -> Unit
-) {
+private fun PaymentPage(debt: Debt, remaining: Long, busy: Boolean, onBack: () -> Unit, onConfirm: (Long) -> Unit) {
     var amountStr by rememberSaveable { mutableStateOf("") }
-    var submitted by rememberSaveable { mutableStateOf(false) }
-    val amount = amountStr.toMoneyAmountOrNull()
-    val result = check(amount ?: 0L)
-    val error = when {
-        result is DebtPaymentCheck.AboveRemaining -> "Plafonné à ${result.remaining.formatFcfa()}"
-        submitted && result is DebtPaymentCheck.Invalid -> AMOUNT_REQUIRED
-        else -> null
-    }
-
-    GuardedBottomSheet(isDirty = amountStr.isNotEmpty(), onDismiss = onDismiss, title = "Paiement") {
-        Column(Modifier.fillMaxWidth().imePadding(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            FinoraAmountField(
-                value = amountStr,
-                onValueChange = { amountStr = it },
-                label = AMOUNT_LABEL,
-                error = error
-            )
-            FinoraButton(
-                onClick = {
-                    submitted = true
-                    if (amount != null && result !is DebtPaymentCheck.Invalid) onConfirm(amount)
-                },
-                text = "Enregistrer",
-                enabled = !isBusy
-            )
-        }
+    var showError by rememberSaveable { mutableStateOf(false) }
+    var warned by rememberSaveable { mutableStateOf(false) }
+    val amount = amountStr.toMoneyAmountOrNull()?.takeIf { it > 0L }
+    val focus = remember { FocusRequester() }
+    QuestionPage(
+        title = AMOUNT_QUESTION,
+        error = ENTER_AMOUNT.takeIf { showError },
+        onErrorClick = { focus.requestFocus() },
+        onBack = onBack,
+        primaryLabel = RECORD_PAYMENT,
+        primaryEnabled = !busy,
+        onPrimary = {
+            when {
+                amount == null -> showError = true
+                amount > remaining && !warned -> { showError = false; warned = true }
+                else -> onConfirm(amount)
+            }
+        },
+    ) {
+        QuestionAmountField(
+            amountStr, { amountStr = it; warned = false }, Modifier.focusRequester(focus),
+            accessibilityLabel = AMOUNT_QUESTION, errorMessage = ENTER_AMOUNT.takeIf { showError },
+        )
+        if (warned) WarningText("Seuls ${remaining.formatFcfaFr()} seront enregistrés")
     }
 }

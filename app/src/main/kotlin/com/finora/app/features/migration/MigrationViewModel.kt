@@ -54,6 +54,17 @@ class MigrationViewModel @Inject constructor(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    // Kept in memory only (survives rotation, never written to SavedStateHandle: it is a secret).
+    private val _password = MutableStateFlow("")
+    val password: StateFlow<String> = _password
+
+    fun setPassword(value: String) { _password.value = value }
+
+    override fun onCleared() {
+        _password.value = ""
+        super.onCleared()
+    }
+
     fun migrate(fileUri: Uri, password: String) {
         viewModelScope.launch {
             _state.value = MigrationState.Processing
@@ -105,6 +116,8 @@ class MigrationViewModel @Inject constructor(
             } catch (e: Exception) {
                 Log.e("Migration", "Failed: ${e.javaClass.simpleName}")
                 _state.value = MigrationState.Error(MSG_GENERIC)
+            } finally {
+                _password.value = ""
             }
         }
     }
