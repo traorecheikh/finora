@@ -270,6 +270,18 @@ private fun AppLockOverlay(
     }
     val latestOnAuthenticated = rememberUpdatedState(onAuthenticated)
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    // Fallback when BiometricPrompt can't be used: the system's own PIN/pattern/password screen.
+    // Fails closed: only a successful device-credential check unlocks.
+    val credentialLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            errorMessage = null
+            latestOnAuthenticated.value()
+        } else {
+            errorMessage = "Déverrouillage annulé"
+        }
+    }
 
     fun promptAuth() {
         val hostActivity = activity
@@ -278,10 +290,17 @@ private fun AppLockOverlay(
             return
         }
         if (BiometricManager.from(context).canAuthenticate(allowedAuthenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            // The device cannot authenticate at all (unsupported combination, hardware error, …).
-            // Never lock the user out of their own data: let them in.
-            errorMessage = null
-            latestOnAuthenticated.value()
+            // BiometricPrompt unusable (unsupported combination, hardware error, …): ask for the
+            // device PIN/pattern/password instead. Devices with no secure lock never reach this
+            // overlay (RootViewModel unlocks them), so nobody is locked out and nothing fails open.
+            val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+            @Suppress("DEPRECATION")
+            val intent = keyguard?.createConfirmDeviceCredentialIntent("Déverrouiller Finora", null)
+            if (intent != null) {
+                credentialLauncher.launch(intent)
+            } else {
+                errorMessage = "Déverrouillage indisponible"
+            }
             return
         }
         val biometricPrompt = BiometricPrompt(
