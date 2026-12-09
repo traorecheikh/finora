@@ -34,6 +34,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.finora.app.core.update.UpdatePrompt
+import com.finora.app.core.update.UpdateViewModel
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -135,6 +137,10 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
                         isBottomBarVisible = isBottomBarVisible,
                         onToggleBottomBar = viewModel::setBottomBarVisible,
                     )
+                }
+                // Checks GitHub Releases on launch (every 6 h at most) and offers the update.
+                if (unlocked && isOnboardingCompleted == true) {
+                    UpdatePrompt(hiltViewModel<UpdateViewModel>(), autoCheck = true)
                 }
             }
             LaunchedEffect(waveEditRequestId, unlocked) {

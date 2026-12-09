@@ -48,7 +48,13 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
             if (!now.isBefore(thisMonthPayday)) thisMonthPayday
             else paydayIn(now.minusMonths(1))
         val paydayStartMs = paydayStartDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val weekStartMs = now.minusDays(now.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val weekStart = now.minusDays(now.dayOfWeek.value - 1L)
+        val weekStartMs = weekStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val weekEndMs = weekStart.plusWeeks(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val nextPaydayDate =
+            if (now.isBefore(thisMonthPayday)) thisMonthPayday
+            else paydayIn(now.plusMonths(1))
+        val paydayEndMs = nextPaydayDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
 
         // One pass over the transactions for every budget (instead of one pass per budget).
         var globalSinceWeek = 0L
@@ -56,20 +62,22 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
         val byCategorySinceWeek = HashMap<Long, Long>()
         val byCategorySincePayday = HashMap<Long, Long>()
         val todayMs = now.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val tomorrowMs = now.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
         var todayExpense = 0L
         val minStartMs = minOf(paydayStartMs, weekStartMs)
         for (tx in transactions) {
             if (tx.type != TransactionType.EXPENSE || tx.occurredAt < minStartMs) continue
             val amount = tx.amountPositive
-            if (tx.occurredAt >= paydayStartMs) {
+            // Half-open windows [start, end): an expense dated ahead belongs to its own period.
+            if (tx.occurredAt >= paydayStartMs && tx.occurredAt < paydayEndMs) {
                 globalSincePayday += amount
                 byCategorySincePayday[tx.categoryId] = (byCategorySincePayday[tx.categoryId] ?: 0L) + amount
             }
-            if (tx.occurredAt >= weekStartMs) {
+            if (tx.occurredAt >= weekStartMs && tx.occurredAt < weekEndMs) {
                 globalSinceWeek += amount
                 byCategorySinceWeek[tx.categoryId] = (byCategorySinceWeek[tx.categoryId] ?: 0L) + amount
             }
-            if (tx.occurredAt >= todayMs) todayExpense += amount
+            if (tx.occurredAt in todayMs until tomorrowMs) todayExpense += amount
         }
 
         val budgetStatuses = budgets.map { budget ->
@@ -84,10 +92,6 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
         }
 
         val overshoot = budgetStatuses.sumOf { (it.spent - it.effectiveLimit).coerceAtLeast(0L) }
-
-        val nextPaydayDate =
-            if (now.isBefore(thisMonthPayday)) thisMonthPayday
-            else paydayIn(now.plusMonths(1))
 
         // Occurrences from today to payday. A stale nextDate (worker not run for months) is jumped
         // forward arithmetically, so old daily rules are still reserved instead of silently dropped.
@@ -112,7 +116,9 @@ class ComputeSpendingCapacityUseCase @Inject constructor() {
 
         val bufferUntilPayday = currentBalance - recurringUntilPayday
         val daysUntilPayday = java.time.temporal.ChronoUnit.DAYS.between(now, nextPaydayDate).coerceAtLeast(1L)
-        val dailySafeSpendRaw = (bufferUntilPayday / daysUntilPayday).coerceAtLeast(0L)
+        // The balance already has today's expenses taken out: spread the start-of-day buffer, then
+        // subtract today's spending once (below), not twice.
+        val dailySafeSpendRaw = ((bufferUntilPayday + todayExpense) / daysUntilPayday).coerceAtLeast(0L)
 
         val dailySafeSpend = (dailySafeSpendRaw - todayExpense).coerceAtLeast(0L)
 

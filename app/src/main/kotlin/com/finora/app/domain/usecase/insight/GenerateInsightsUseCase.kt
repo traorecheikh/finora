@@ -46,12 +46,14 @@ class GenerateInsightsUseCase @Inject constructor(
 ) {
     operator fun invoke(): Flow<List<Insight>> {
         return combine(
-            transactionRepository.getAllTransactions(),
+            transactionRepository.observeTransactionsSince(TransactionRepository.historyStartMs()),
+            transactionRepository.observeBalance(),
             categoryRepository.getAllCategories(),
             debtRepository.getAllDebts()
-        ) { transactions, categories, debts ->
+        ) { transactions, balance, categories, debts ->
             invokeSync(
                 transactions = transactions,
+                currentBalance = balance,
                 categoriesById = categories.associateBy { it.id },
                 config = InsightConfig(),
                 debts = debts
@@ -63,7 +65,9 @@ class GenerateInsightsUseCase @Inject constructor(
         transactions: List<Transaction>,
         categoriesById: Map<Long, Category> = emptyMap(),
         config: InsightConfig = InsightConfig(),
-        debts: List<Debt> = emptyList()
+        debts: List<Debt> = emptyList(),
+        /** Balance over all history; null = sum of [transactions] (when they are the whole history). */
+        currentBalance: Long? = null
     ): List<Insight> {
         val insights = mutableListOf<Insight>()
         val now = Instant.now()
@@ -82,7 +86,7 @@ class GenerateInsightsUseCase @Inject constructor(
             if (t.type == TransactionType.INCOME) incomeAll += t.amountPositive else expenseAll += t.amountPositive
             if (t.occurredAt > thirtyDaysAgoMs) recent += t
         }
-        val currentBalance = incomeAll - expenseAll
+        val currentBalance = currentBalance ?: (incomeAll - expenseAll)
 
         val income30 = recent.filter { it.type == TransactionType.INCOME && it.source != "initial" }.sumOf { it.amountPositive }
         val expense30 = recent.filter { it.type == TransactionType.EXPENSE && it.source != "initial" }.sumOf { it.amountPositive }

@@ -14,6 +14,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.finora.app.features.assistant.AssistantScreen
 import com.finora.app.features.bilan.BilanScreen
+import com.finora.app.features.capacity.CapacityScreen
 import com.finora.app.features.budgets.BudgetHistoryScreen
 import com.finora.app.features.budgets.BudgetScreen
 import com.finora.app.features.categories.CategoriesScreen
@@ -50,6 +51,8 @@ sealed interface Screen {
     /** "Doublons possibles" review list, opened from Accueil's "À faire". */
     @Serializable data object Duplicates : Screen
     @Serializable data object Bilan : Screen
+    /** Purchasing power, 30 % debt rule and what-if simulator. */
+    @Serializable data object Capacity : Screen
     /** Deep-link alias kept for MainActivity ("forecast"): RootScreen opens [Bilan] instead. */
     @Serializable data object WaveInbox : Screen
     @Serializable data class Assistant(val initialPrompt: String? = null) : Screen
@@ -106,7 +109,9 @@ fun FinoraNavHost(
                 onNavigateToDebts = { navController.navigate(Screen.Debts) },
                 onNavigateToDuplicates = { navController.navigate(Screen.Duplicates) },
                 onNavigateToBilan = { navController.navigate(Screen.Bilan) },
+                onNavigateToCapacity = { navController.navigate(Screen.Capacity) },
                 onNavigateToAssistant = { navController.navigate(Screen.Assistant()) },
+                onOpenTransaction = { id -> navController.navigate(Screen.TransactionDetail(transactionId = id)) },
             )
         }
         composable<Screen.Transactions> { entry ->
@@ -138,10 +143,18 @@ fun FinoraNavHost(
                 onNavigateToDebts = { navController.navigate(Screen.Debts) },
                 onNavigateToRecurring = { navController.navigate(Screen.RecurringRules) },
                 onNavigateToCategories = { navController.navigate(Screen.Categories) },
+                onNavigateToCapacity = { navController.navigate(Screen.Capacity) },
             )
         }
         composable<Screen.Bilan> {
-            BilanScreen(onNavigateBack = back)
+            BilanScreen(
+                onNavigateBack = back,
+                onNavigateToCapacity = { navController.navigate(Screen.Capacity) },
+                onNavigateToDebts = { navController.navigate(Screen.Debts) },
+            )
+        }
+        composable<Screen.Capacity> {
+            CapacityScreen(onNavigateBack = back)
         }
         composable<Screen.TransactionDetail> {
             val detailRoute: Screen.TransactionDetail = it.toRoute()

@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.PieChart
@@ -32,6 +33,7 @@ fun PlansScreen(
     onNavigateToDebts: () -> Unit,
     onNavigateToRecurring: () -> Unit,
     onNavigateToCategories: () -> Unit,
+    onNavigateToCapacity: () -> Unit = {},
 ) {
     val s by viewModel.uiState.collectAsState()
     Scaffold(
@@ -45,6 +47,7 @@ fun PlansScreen(
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
+            ActionRow("Ce que je peux financer", onNavigateToCapacity, supporting = "Crédit max, simulations", leadingIcon = Icons.Rounded.Calculate)
             ActionRow(
                 title = "Budgets",
                 supporting = when {

@@ -45,6 +45,15 @@ interface TransactionRepository {
         return transaction.id
     }
 
+    fun observeCount(): Flow<Int> = getAllTransactions().map { it.size }
+
+    /** Rows after (afterOccurredAt, afterId) in chronological order, at most [limit]. */
+    suspend fun getChronologicalPage(afterOccurredAt: Long, afterId: Long, limit: Int): List<Transaction> =
+        getAllTransactions().first()
+            .filter { it.occurredAt > afterOccurredAt || (it.occurredAt == afterOccurredAt && it.id > afterId) }
+            .sortedWith(compareBy<Transaction>({ it.occurredAt }, { it.id }))
+            .take(limit)
+
     fun observeTransactionById(id: Long): Flow<Transaction?> =
         getAllTransactions().map { list -> list.firstOrNull { it.id == id } }
 
@@ -89,6 +98,12 @@ interface TransactionRepository {
     }
 
     companion object {
+        /** How far back screens and analyses read: enough for a year plus a month of comparison. */
+        const val HISTORY_WINDOW_DAYS = 400L
+
+        fun historyStartMs(zoneId: java.time.ZoneId = java.time.ZoneId.systemDefault()): Long =
+            java.time.LocalDate.now(zoneId).minusDays(HISTORY_WINDOW_DAYS).atStartOfDay(zoneId).toInstant().toEpochMilli()
+
         const val METADATA_DEBT_ID = "debt_id"
         const val METADATA_FEE = "fee_amount"
     }

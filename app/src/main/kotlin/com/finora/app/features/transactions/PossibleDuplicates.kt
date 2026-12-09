@@ -17,9 +17,14 @@ object PossibleDuplicates {
     const val METADATA_NOT_DUPLICATE = "not_duplicate"
     /** How far back the check looks. */
     val LOOKBACK_MS: Long = Duration.ofDays(30).toMillis()
-    private val WINDOW_MS: Long = Duration.ofHours(72).toMillis()
+    /**
+     * DetectDuplicatesUseCase only returns AUTO_PREFILL for entries at most 10 minutes apart (later
+     * repeats are capped below the threshold), so a wider window could never change the result:
+     * it only made dense histories quadratic (100k rows a month took 40 s).
+     */
+    private val WINDOW_MS: Long = DetectDuplicatesUseCase.AUTO_WINDOW_MS
 
-    /** Pairs (earlier, later), newest first. Sliding 72 h window: O(n · window). */
+    /** Pairs (earlier, later), newest first. Sliding 10-minute window: O(n · window). */
     fun find(transactions: List<Transaction>, detect: DetectDuplicatesUseCase): List<Pair<Transaction, Transaction>> {
         val sorted = transactions
             .filter { it.metadata?.get(METADATA_NOT_DUPLICATE) != "true" }

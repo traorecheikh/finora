@@ -30,6 +30,12 @@ fun secret(name: String): String? =
     (localProps.getProperty(name) ?: providers.environmentVariable(name).orNull)
         ?.trim()?.takeIf { it.isNotEmpty() }
 
+// App version: one file, bumped by scripts/release.sh (in-app updates compare VERSION_NAME).
+val versionProps = Properties().apply {
+    val f = rootProject.file("version.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 val releaseStoreFile: File = file(secret("FINORA_KEYSTORE_FILE") ?: "finora-release.jks")
 val releaseStorePassword: String? = secret("FINORA_KEYSTORE_PASSWORD")
 val releaseKeyAlias: String = secret("FINORA_KEY_ALIAS") ?: "finora"
@@ -115,8 +121,8 @@ android {
         applicationId = "com.finora.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = versionProps.getProperty("VERSION_CODE", "1").toInt()
+        versionName = versionProps.getProperty("VERSION_NAME", "1.0.0")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -165,12 +171,23 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric (DB stress tests under app/src/test/.../stress/db) reads the merged manifest/resources.
+        unitTests.isIncludeAndroidResources = true
     }
 
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+// Stress tests (up to 1M rows, ~20 min) run only with -Pstress:
+//   ./gradlew testDebugUnitTest -Pstress
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "4g"
+    if (!project.hasProperty("stress")) {
+        exclude("**/stress/scale/**", "**/stress/db/**")
     }
 }
 
@@ -236,6 +253,9 @@ dependencies {
     implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room.testing)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

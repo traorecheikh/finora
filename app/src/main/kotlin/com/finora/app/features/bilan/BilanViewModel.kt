@@ -7,6 +7,9 @@ import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.CategoryRepository
+import com.finora.app.domain.repository.DebtRepository
+import com.finora.app.domain.model.DebtDirection
+import com.finora.app.domain.usecase.capacity.PurchasingPower
 import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.forecast.ComputeForecastUseCase
@@ -51,6 +54,9 @@ data class BilanUiState(
     val balance: Long = 0L,
     val bestMonthName: String? = null,
     val bestMonthSaved: Long = 0L,
+    val iOwe: Long = 0L,
+    val owedToMe: Long = 0L,
+    val capacity: PurchasingPower.Budget? = null,
     val isLoaded: Boolean = false,
 ) {
     val monthLeft: Long get() = monthEarned - monthSpent
@@ -67,6 +73,7 @@ class BilanViewModel @Inject constructor(
     transactionRepository: TransactionRepository,
     recurringRuleRepository: RecurringRuleRepository,
     categoryRepository: CategoryRepository,
+    debtRepository: DebtRepository,
     preferenceManager: PreferenceManager,
     private val computeForecastUseCase: ComputeForecastUseCase,
     private val predictSalaryUseCase: PredictSalaryUseCase,
@@ -79,17 +86,19 @@ class BilanViewModel @Inject constructor(
 
     val uiState: StateFlow<BilanUiState> = combine(
         transactionRepository.observeTransactionsSince(historyStartMs),
-        recurringRuleRepository.getAllRecurringRules(),
+        combine(recurringRuleRepository.getAllRecurringRules(), debtRepository.getAllDebts()) { r, d -> r to d },
         categoryRepository.getAllCategories(),
         preferenceManager.forecastConservatism,
         transactionRepository.observeBalance(),
-    ) { history, rules, categories, conservatism, balance ->
+    ) { history, (rules, debts), categories, conservatism, balance ->
         val today = LocalDate.now(zoneId)
+        val salary = predictSalaryUseCase(history)
         val monthStartMs = today.withDayOfMonth(1).startMs()
         val yearStartMs = LocalDate.of(today.year, 1, 1).startMs()
         val nextYearStartMs = LocalDate.of(today.year + 1, 1, 1).startMs()
 
-        val month = history.filter { it.occurredAt >= monthStartMs }
+        val nextMonthStartMs = today.withDayOfMonth(1).plusMonths(1).startMs()
+        val month = history.filter { it.occurredAt in monthStartMs until nextMonthStartMs }
         val monthExpenses = month.filter { it.type == TransactionType.EXPENSE }
         val names = categories.associate { it.id to it.name }
         val top = monthExpenses
@@ -113,7 +122,7 @@ class BilanViewModel @Inject constructor(
                 recurringRules = rules,
                 horizonDays = FORECAST_DAYS,
                 conservatism = conservatism,
-                predictedSalary = predictSalaryUseCase(history),
+                predictedSalary = salary,
             )
             val points = result.points.take(FORECAST_DAYS + 1)
             val low = points.minByOrNull { it.projectedBalance }
@@ -151,6 +160,9 @@ class BilanViewModel @Inject constructor(
             bestMonthName = bestMonth?.takeIf { it.value > 0 }?.key?.month
                 ?.getDisplayName(TextStyle.FULL_STANDALONE, Locale.FRENCH)?.replaceFirstChar { it.uppercase() },
             bestMonthSaved = bestMonth?.value?.coerceAtLeast(0L) ?: 0L,
+            iOwe = debts.filter { !it.isCompleted && it.direction == DebtDirection.I_OWE }.sumOf { it.remainingAmount },
+            owedToMe = debts.filter { !it.isCompleted && it.direction == DebtDirection.THEY_OWE }.sumOf { it.remainingAmount },
+            capacity = PurchasingPower.from(rules, debts, history, salary?.amount, today, zoneId),
             isLoaded = true,
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BilanUiState())

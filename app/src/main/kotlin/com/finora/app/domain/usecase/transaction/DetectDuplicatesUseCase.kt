@@ -111,12 +111,13 @@ class DetectDuplicatesUseCase @Inject constructor() {
         return normalizedLevenshteinSimilarity(x, y).coerceIn(0.0, 1.0)
     }
 
-    private companion object {
-        val AUTO_WINDOW_MS = Duration.ofMinutes(10).toMillis()
-        val NO_MERCHANT_WINDOW_MS = Duration.ofHours(2).toMillis()
-        val MAX_WINDOW_MS = Duration.ofHours(72).toMillis()
-        const val MIN_MERCHANT_SIMILARITY = 0.8
-        const val MAX_COMPARE_LENGTH = 64
+    companion object {
+        /** Only entries this close can be pre-filled automatically. */
+        val AUTO_WINDOW_MS: Long = Duration.ofMinutes(10).toMillis()
+        private val NO_MERCHANT_WINDOW_MS = Duration.ofHours(2).toMillis()
+        private val MAX_WINDOW_MS = Duration.ofHours(72).toMillis()
+        private const val MIN_MERCHANT_SIMILARITY = 0.8
+        private const val MAX_COMPARE_LENGTH = 64
     }
 
     private fun normalizedLevenshteinSimilarity(a: String, b: String): Double {

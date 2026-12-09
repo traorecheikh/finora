@@ -45,12 +45,15 @@ import com.finora.app.ui.theme.FinoraSpacing
 import com.finora.app.ui.theme.caption
 import com.finora.app.ui.theme.negative
 import java.time.ZoneId
+import kotlin.math.roundToInt
 
 /** Bilan: this month, the next 30 days, and the year behind a disclosure. No decoration. */
 @Composable
 fun BilanScreen(
     viewModel: BilanViewModel = hiltViewModel(),
     onNavigateBack: () -> Unit,
+    onNavigateToCapacity: () -> Unit = {},
+    onNavigateToDebts: () -> Unit = {},
 ) {
     val s by viewModel.uiState.collectAsState()
     Scaffold(
@@ -83,6 +86,17 @@ fun BilanScreen(
             SectionHeading("30 prochains jours")
             val forecast = s.forecast
             if (forecast == null) Muted("Pas assez de données") else ForecastChart(forecast)
+
+            SectionHeading("Prêts et emprunts", actionLabel = "Voir", onAction = onNavigateToDebts)
+            MoneyLine("Je dois", s.iOwe, FinoraTone.Neutral)
+            MoneyLine("On me doit", s.owedToMe, FinoraTone.Neutral)
+
+            SectionHeading("Ce que je peux financer", actionLabel = "Simuler", onAction = onNavigateToCapacity)
+            s.capacity?.let { c ->
+                MoneyLine("Reste chaque mois", c.free, if (c.free < 0) FinoraTone.Negative else FinoraTone.Neutral)
+                MoneyLine("Mensualité de crédit possible", c.roomForNewLoan, FinoraTone.Neutral)
+                Muted("${c.verdict.label} · crédits à ${(c.debtRatio * 100).roundToInt()} % du revenu (max 30 %)")
+            }
 
             Details(summary = "Voir l'année ${s.year}", modifier = Modifier.padding(top = FinoraSpacing.l)) {
                 MoneyLine("Revenus", s.yearEarned, FinoraTone.Positive)

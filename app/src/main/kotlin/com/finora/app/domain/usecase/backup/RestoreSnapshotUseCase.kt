@@ -1,8 +1,11 @@
 package com.finora.app.domain.usecase.backup
 
 import android.util.Base64
+import android.util.JsonReader
+import android.util.JsonToken
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteStatement
 import com.finora.app.data.local.Converters
 import com.finora.app.data.local.FinoraDatabase
 import com.finora.app.data.local.RecurringAnchorBackfill
@@ -16,7 +19,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -36,7 +38,8 @@ data class RestoreSummary(val restoredRows: Int, val safetySnapshot: File)
  *  2. takes an automatic safety snapshot of the current data (aborts if that fails);
  *  3. wipes and re-inserts inside ONE Room transaction and checks row counts;
  *     any error rolls everything back, so the user never ends up with a half-empty database.
- * Reads snapshot format v2 (full dump) and the legacy v1 format.
+ * Format v2 files are streamed row by row (a 1M-row backup never sits in memory); the small
+ * legacy v1 format is still read whole.
  */
 class RestoreSnapshotUseCase @Inject constructor(
     private val database: FinoraDatabase,
@@ -44,16 +47,19 @@ class RestoreSnapshotUseCase @Inject constructor(
 ) {
     private val converters = Converters()
 
-    suspend operator fun invoke(file: File): Result<RestoreSummary> =
-        invoke(runCatching { file.readText() }.getOrElse {
-            return Result.failure(RestoreException(MSG_UNREADABLE, it))
-        })
-
     suspend operator fun invoke(content: String): Result<RestoreSummary> = withContext(Dispatchers.IO) {
+        val tmp = runCatching { File.createTempFile("finora_restore_", ".json").apply { writeText(content) } }
+            .getOrElse { return@withContext Result.failure(RestoreException(MSG_UNREADABLE, it)) }
+        try { invoke(tmp) } finally { tmp.delete() }
+    }
+
+    suspend operator fun invoke(file: File): Result<RestoreSummary> = withContext(Dispatchers.IO) {
         try {
-            val plan = parse(content)
+            if (!file.canRead()) throw RestoreException(MSG_UNREADABLE)
+            val header = scan(file)
             val currentVersion = database.openHelper.readableDatabase.version
-            if (plan.schemaVersion > currentVersion) throw RestoreException(MSG_NEWER)
+            if (header.schemaVersion > currentVersion) throw RestoreException(MSG_NEWER)
+            val legacy = if (header.isV2) null else legacyPlan(parseLegacy(file))
 
             val safety = createSnapshotUseCase(SnapshotKind.SAFETY).getOrElse {
                 throw RestoreException(MSG_SAFETY_FAILED, it)
@@ -61,19 +67,22 @@ class RestoreSnapshotUseCase @Inject constructor(
 
             val restored = database.withTransaction {
                 val db = database.openHelper.writableDatabase
-                apply(db, plan).also {
-                    // Snapshots from schema <= 16 have no anchorDay (and may carry it encoded in
-                    // nextDate's milliseconds): move it into the column, as the old 16→17 migration did.
-                    RecurringAnchorBackfill.apply(db, ZoneId.systemDefault())
-                    if (plan.schemaVersion == 0) {
-                        // v1 snapshots don't hold debts: debts are kept, but rules were re-created
-                        // with new ids. Drop links that now point nowhere so debts stay consistent.
-                        db.execSQL(
-                            "UPDATE debts SET recurringRuleId = NULL WHERE recurringRuleId IS NOT NULL " +
-                                "AND recurringRuleId NOT IN (SELECT id FROM recurring_rules)"
-                        )
-                    }
+                val count = if (legacy != null) applyLegacy(db, legacy) else applyStreaming(db, file)
+                // A value Room cannot convert would make every later read crash: refuse the
+                // file and roll back instead.
+                checkConvertible(db)
+                // Snapshots from schema <= 16 have no anchorDay (and may carry it encoded in
+                // nextDate's milliseconds): move it into the column, as the old 16→17 migration did.
+                RecurringAnchorBackfill.apply(db, ZoneId.systemDefault())
+                if (legacy != null) {
+                    // v1 snapshots don't hold debts: debts are kept, but rules were re-created
+                    // with new ids. Drop links that now point nowhere so debts stay consistent.
+                    db.execSQL(
+                        "UPDATE debts SET recurringRuleId = NULL WHERE recurringRuleId IS NOT NULL " +
+                            "AND recurringRuleId NOT IN (SELECT id FROM recurring_rules)"
+                    )
                 }
+                count
             }
             Result.success(RestoreSummary(restored, safety))
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -85,49 +94,222 @@ class RestoreSnapshotUseCase @Inject constructor(
         }
     }
 
-    /** What to restore: tables to wipe and rows to insert per table. */
+    private class Header(val isV2: Boolean, val schemaVersion: Int)
+
+    /**
+     * First pass: checks the whole file is valid JSON of the expected shape without keeping any
+     * row in memory, and reads the header.
+     */
+    private fun scan(file: File): Header {
+        var format: String? = null
+        var schemaVersion: Int? = null
+        var hasTables = false
+        try {
+            JsonReader(file.bufferedReader()).use { r ->
+                r.beginObject()
+                while (r.hasNext()) {
+                    when (r.nextName()) {
+                        "format" -> format = r.nextString()
+                        "schemaVersion" -> schemaVersion = r.nextInt()
+                        "tables" -> {
+                            hasTables = true
+                            r.beginObject()
+                            while (r.hasNext()) {
+                                r.nextName()
+                                r.beginArray()
+                                while (r.hasNext()) readRow(r)
+                                r.endArray()
+                            }
+                            r.endObject()
+                        }
+                        else -> r.skipValue()
+                    }
+                }
+                r.endObject()
+                if (r.peek() != JsonToken.END_DOCUMENT) throw RestoreException(MSG_INVALID)
+            }
+        } catch (e: RestoreException) {
+            throw e
+        } catch (e: Exception) {
+            throw RestoreException(MSG_INVALID, e)
+        }
+        if (!hasTables) return Header(isV2 = false, schemaVersion = 0)
+        if (format != FinoraSnapshotV2.FORMAT || schemaVersion == null) throw RestoreException(MSG_INVALID)
+        return Header(isV2 = true, schemaVersion = schemaVersion!!)
+    }
+
+    /** One row as column -> SQL value (Long, Double, String, ByteArray or null). */
+    private fun readRow(r: JsonReader): Map<String, Any?> {
+        val row = HashMap<String, Any?>()
+        r.beginObject()
+        while (r.hasNext()) {
+            val name = r.nextName()
+            row[name] = when (r.peek()) {
+                JsonToken.NULL -> { r.nextNull(); null }
+                JsonToken.NUMBER -> r.nextString().let { it.toLongOrNull() ?: it.toDouble() }
+                JsonToken.STRING -> r.nextString()
+                JsonToken.BOOLEAN -> if (r.nextBoolean()) 1L else 0L
+                JsonToken.BEGIN_OBJECT -> {
+                    var blob: ByteArray? = null
+                    r.beginObject()
+                    while (r.hasNext()) {
+                        if (r.nextName() == CreateSnapshotUseCase.BLOB_KEY) blob = Base64.decode(r.nextString(), Base64.NO_WRAP)
+                        else throw RestoreException(MSG_INVALID)
+                    }
+                    r.endObject()
+                    blob ?: throw RestoreException(MSG_INVALID)
+                }
+                else -> throw RestoreException(MSG_INVALID)
+            }
+        }
+        r.endObject()
+        return row
+    }
+
+    /** Second pass, inside the transaction: wipe every table, then insert rows as they are read. */
+    private fun applyStreaming(db: SupportSQLiteDatabase, file: File): Int {
+        val existing = database.userTables().toSet()
+        existing.forEach { db.execSQL("DELETE FROM `$it`") }
+        val now = System.currentTimeMillis()
+        var total = 0
+        JsonReader(file.bufferedReader()).use { r ->
+            r.beginObject()
+            while (r.hasNext()) {
+                if (r.nextName() != "tables") { r.skipValue(); continue }
+                r.beginObject()
+                while (r.hasNext()) {
+                    val table = r.nextName()
+                    if (table !in existing) {
+                        r.beginArray()
+                        val hasRows = r.hasNext()
+                        if (hasRows && table !in RETIRED_TABLES) throw RestoreException(MSG_INVALID)
+                        while (r.hasNext()) r.skipValue()
+                        r.endArray()
+                        continue
+                    }
+                    val inserter = RowInserter(db, table, tableColumns(db, table), now)
+                    var rows = 0
+                    r.beginArray()
+                    while (r.hasNext()) {
+                        inserter.insert(readRow(r))
+                        rows++
+                    }
+                    r.endArray()
+                    inserter.close()
+                    val count = db.query("SELECT COUNT(*) FROM `$table`").use { c -> c.moveToFirst(); c.getInt(0) }
+                    if (count != rows) throw RestoreException(MSG_FAILED)
+                    total += rows
+                }
+                r.endObject()
+            }
+            r.endObject()
+        }
+        return total
+    }
+
+    /** What a legacy v1 file restores: tables to wipe and rows to insert per table. */
     private class Plan(
         val schemaVersion: Int,
         val wipeTables: List<String>,
         val rows: Map<String, List<JsonObject>>
     )
 
-    private fun parse(content: String): Plan {
-        val root = runCatching { snapshotJson.parseToJsonElement(content).jsonObject }
-            .getOrElse { throw RestoreException(MSG_INVALID, it) }
-        return if (root.containsKey("tables")) {
-            val snap = runCatching { snapshotJson.decodeFromJsonElement(FinoraSnapshotV2.serializer(), root) }
-                .getOrElse { throw RestoreException(MSG_INVALID, it) }
-            if (snap.format != FinoraSnapshotV2.FORMAT) throw RestoreException(MSG_INVALID)
-            Plan(snap.schemaVersion, wipeTables = ALL_TABLES, rows = snap.tables)
-        } else {
-            val legacy = runCatching { snapshotJson.decodeFromJsonElement(FinoraSnapshot.serializer(), root) }
-                .getOrElse { throw RestoreException(MSG_INVALID, it) }
-            legacyPlan(legacy)
-        }
-    }
+    private fun parseLegacy(file: File): FinoraSnapshot = runCatching {
+        snapshotJson.decodeFromString(FinoraSnapshot.serializer(), file.readText())
+    }.getOrElse { throw RestoreException(MSG_INVALID, it) }
 
-    private fun apply(db: SupportSQLiteDatabase, plan: Plan): Int {
+    private fun applyLegacy(db: SupportSQLiteDatabase, plan: Plan): Int {
         val existing = database.userTables().toSet()
-        val wipe = if (plan.wipeTables === ALL_TABLES) existing.toList() else plan.wipeTables.filter { it in existing }
-        wipe.forEach { db.execSQL("DELETE FROM `$it`") }
-
+        plan.wipeTables.filter { it in existing }.forEach { db.execSQL("DELETE FROM `$it`") }
         val now = System.currentTimeMillis()
         var total = 0
         for ((table, rows) in plan.rows) {
             if (table !in existing) {
-                if (rows.isEmpty() || table in RETIRED_TABLES) continue
+                if (rows.isEmpty()) continue
                 throw RestoreException(MSG_INVALID)
             }
-            val columns = tableColumns(db, table)
-            for (row in rows) {
-                insertRow(db, table, columns, row, now)
-            }
+            val inserter = RowInserter(db, table, tableColumns(db, table), now)
+            rows.forEach { row -> inserter.insert(row.mapValues { (_, v) -> toSqlValue(v) }) }
+            inserter.close()
             val count = db.query("SELECT COUNT(*) FROM `$table`").use { c -> c.moveToFirst(); c.getInt(0) }
             if (count != rows.size) throw RestoreException(MSG_FAILED)
             total += rows.size
         }
         return total
+    }
+
+    /** Inserts rows of one table, reusing one compiled statement per set of columns. */
+    private class RowInserter(
+        private val db: SupportSQLiteDatabase,
+        private val table: String,
+        private val columns: List<Column>,
+        private val now: Long
+    ) {
+        private val statements = HashMap<List<String>, SupportSQLiteStatement>()
+
+        fun insert(row: Map<String, Any?>) {
+            val names = ArrayList<String>(columns.size)
+            val args = ArrayList<Any?>(columns.size)
+            for (col in columns) {
+                if (row.containsKey(col.name)) {
+                    names += col.name
+                    args += row[col.name]
+                } else if (col.notNull && !col.hasDefault) {
+                    // Column added after the snapshot was taken: fill a neutral value.
+                    names += col.name
+                    args += when {
+                        col.name in TIMESTAMP_COLUMNS -> now
+                        col.type.contains("INT") || col.type.contains("REAL") -> 0L
+                        else -> throw RestoreException(MSG_INVALID)
+                    }
+                }
+            }
+            if (names.isEmpty()) return
+            val stmt = statements.getOrPut(names) {
+                db.compileStatement(
+                    "INSERT INTO `$table` (${names.joinToString { "`$it`" }}) VALUES (${names.joinToString { "?" }})"
+                )
+            }
+            stmt.clearBindings()
+            args.forEachIndexed { i, v ->
+                val idx = i + 1
+                when (v) {
+                    null -> stmt.bindNull(idx)
+                    is Long -> stmt.bindLong(idx, v)
+                    is Double -> stmt.bindDouble(idx, v)
+                    is String -> stmt.bindString(idx, v)
+                    is ByteArray -> stmt.bindBlob(idx, v)
+                    else -> throw RestoreException(MSG_INVALID)
+                }
+            }
+            stmt.executeInsert()
+        }
+
+        fun close() = statements.values.forEach { it.close() }
+    }
+
+    private fun checkConvertible(db: SupportSQLiteDatabase) {
+        val checks: List<Triple<String, String, (String) -> Any?>> = listOf(
+            Triple("transactions", "type", converters::toTransactionType),
+            Triple("transactions", "metadata", converters::toMap),
+            Triple("wave_suggestions", "type", converters::toTransactionType),
+            Triple("recurring_rules", "type", converters::toTransactionType),
+            Triple("recurring_rules", "cadence", converters::toCadence),
+            Triple("budgets", "period", converters::toBudgetPeriod),
+            Triple("budgets", "scope", converters::toBudgetScope),
+            Triple("budgets", "rolloverPolicy", converters::toRolloverPolicy),
+            Triple("goals", "kind", converters::toGoalKind),
+            Triple("debts", "direction", converters::toDebtDirection),
+        )
+        val existing = database.userTables().toSet()
+        for ((table, column, convert) in checks) {
+            if (table !in existing) continue
+            db.query("SELECT DISTINCT `$column` FROM `$table` WHERE `$column` IS NOT NULL").use { c ->
+                while (c.moveToNext()) {
+                    runCatching { convert(c.getString(0)) }.getOrElse { throw RestoreException(MSG_INVALID, it) }
+                }
+            }
+        }
     }
 
     private class Column(val name: String, val type: String, val notNull: Boolean, val hasDefault: Boolean)
@@ -153,28 +335,6 @@ class RestoreSnapshotUseCase @Inject constructor(
         return cols
     }
 
-    private fun insertRow(db: SupportSQLiteDatabase, table: String, columns: List<Column>, row: JsonObject, now: Long) {
-        val names = mutableListOf<String>()
-        val args = mutableListOf<Any?>()
-        for (col in columns) {
-            val element = row[col.name]
-            if (element != null) {
-                names += col.name
-                args += toSqlValue(element)
-            } else if (col.notNull && !col.hasDefault) {
-                // Column added after the snapshot was taken: fill a neutral value.
-                names += col.name
-                args += when {
-                    col.name in TIMESTAMP_COLUMNS -> now
-                    col.type.contains("INT") || col.type.contains("REAL") -> 0L
-                    else -> throw RestoreException(MSG_INVALID)
-                }
-            }
-        }
-        if (names.isEmpty()) return
-        val sql = "INSERT INTO `$table` (${names.joinToString { "`$it`" }}) VALUES (${names.joinToString { "?" }})"
-        db.execSQL(sql, args.toTypedArray())
-    }
 
     private fun toSqlValue(element: JsonElement): Any? = when (element) {
         is JsonNull -> null
@@ -190,6 +350,7 @@ class RestoreSnapshotUseCase @Inject constructor(
             ?: throw RestoreException(MSG_INVALID)
         else -> throw RestoreException(MSG_INVALID)
     }
+
 
     /** v1 snapshots only hold five tables and no ids for rules/transactions; restore exactly those. */
     private fun legacyPlan(s: FinoraSnapshot): Plan {

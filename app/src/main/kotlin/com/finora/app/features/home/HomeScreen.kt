@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
@@ -34,6 +35,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.ActionRow
+import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.model.Transaction
+import com.finora.app.core.ui.formatTimeFr
+import com.finora.app.core.ui.FinoraRow
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraIconButton
 import com.finora.app.core.ui.FinoraLoading
@@ -73,7 +78,9 @@ fun HomeScreen(
     onNavigateToDebts: () -> Unit = {},
     onNavigateToDuplicates: () -> Unit = {},
     onNavigateToBilan: () -> Unit = {},
+    onNavigateToCapacity: () -> Unit = {},
     onNavigateToAssistant: () -> Unit = {},
+    onOpenTransaction: (Long) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
     val hidden = LocalAmountsHidden.current
@@ -144,8 +151,37 @@ fun HomeScreen(
                 tasks.forEach { TaskListRow(title = it.title, status = it.status, onClick = it.onClick, statusTone = it.tone, hint = it.hint) }
             }
 
+            SectionHeading("Aujourd'hui", Modifier.padding(horizontal = FinoraSpacing.m))
+            if (state.todayCount == 0) {
+                Text(
+                    "Rien pour l'instant",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = FinoraSpacing.m),
+                )
+            } else {
+                Row(Modifier.padding(horizontal = FinoraSpacing.m, vertical = FinoraSpacing.xs), horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.m)) {
+                    Text("Dépensé", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MoneyText(state.todayExpense, tone = FinoraTone.Negative)
+                    if (state.todayIncome > 0) {
+                        Text("Gagné", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        MoneyText(state.todayIncome, tone = FinoraTone.Positive)
+                    }
+                }
+                state.todayEntries.forEach { tx -> TodayRow(tx) { onOpenTransaction(tx.id) } }
+                if (state.todayCount > state.todayEntries.size) {
+                    Text(
+                        "+ ${state.todayCount - state.todayEntries.size} dans Opérations",
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = FinoraSpacing.m, vertical = FinoraSpacing.xs),
+                    )
+                }
+            }
+
             Column(Modifier.padding(top = FinoraSpacing.l)) {
                 ActionRow(title = "Bilan du mois", onClick = onNavigateToBilan, leadingIcon = Icons.Rounded.BarChart)
+                ActionRow(title = "Ce que je peux financer", onClick = onNavigateToCapacity, leadingIcon = Icons.Rounded.Calculate)
                 ActionRow(title = "Assistant", onClick = onNavigateToAssistant, leadingIcon = Icons.Rounded.Forum)
             }
         }
@@ -220,5 +256,18 @@ fun HealthScoreSection(score: HealthScore) {
                 Text("${(comp.score * 100).toInt()} %", style = MaterialTheme.typography.bodyLarge.tabular)
             }
         }
+    }
+}
+
+/** One of today's operations: label, time, signed amount. */
+@Composable
+private fun TodayRow(tx: Transaction, onClick: () -> Unit) {
+    val income = tx.type == TransactionType.INCOME
+    FinoraRow(onClick = onClick, onClickLabel = "Ouvrir") {
+        Column(Modifier.weight(1f)) {
+            Text(tx.merchant?.takeIf { it.isNotBlank() } ?: tx.note?.takeIf { it.isNotBlank() } ?: "Opération", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            Text(tx.occurredAt.formatTimeFr(), style = MaterialTheme.typography.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        MoneyText(tx.amountPositive, tone = if (income) FinoraTone.Positive else FinoraTone.Negative)
     }
 }

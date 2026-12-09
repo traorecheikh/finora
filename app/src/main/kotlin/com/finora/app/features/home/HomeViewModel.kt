@@ -51,9 +51,15 @@ data class HomeUiState(
     val overallDebtProgress: Float = 0f,
     /** Probable double entries of the last 30 days (background check, see PossibleDuplicates). */
     val duplicateCount: Int = 0,
+    /** Today's operations, newest first (at most [TODAY_LIMIT]); [todayCount] is the full count. */
+    val todayEntries: List<Transaction> = emptyList(),
+    val todayCount: Int = 0,
     /** False until the first real computation: show placeholders, not "0 FCFA / 0 jours". */
     val isLoaded: Boolean = false
 )
+
+/** Rows of "Aujourd'hui" on Home; the full list is in Opérations. */
+const val TODAY_LIMIT = 20
 
 data class WeeklyReviewData(
     val weekIncome: Long,
@@ -301,6 +307,10 @@ class HomeViewModel @Inject constructor(
             divergencePercent = forecastResult.divergencePercent
         )
 
+        // Half-open [today, tomorrow): an entry dated ahead is not "today".
+        val tomorrowMs = today.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val todayTx = transactions.filter { it.occurredAt in todayMs until tomorrowMs }
+
         HomeUiState(
             balance = balance,
             safeToSpend = safeToSpend,
@@ -319,8 +329,10 @@ class HomeViewModel @Inject constructor(
             healthScore = adjustedHealthScore,
             netWorthTrend = trendPoints.toList(),
             goals = effectiveGoals,
-            todayIncome = transactions.filter { t: Transaction -> t.type == TransactionType.INCOME && t.occurredAt >= todayMs }.fold(0L) { acc, tx -> acc + tx.amountPositive },
-            todayExpense = transactions.filter { t: Transaction -> t.type == TransactionType.EXPENSE && t.occurredAt >= todayMs }.fold(0L) { acc, tx -> acc + tx.amountPositive },
+            todayIncome = todayTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive },
+            todayExpense = todayTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive },
+            todayEntries = todayTx.sortedWith(compareByDescending<Transaction> { it.occurredAt }.thenByDescending { it.id }).take(TODAY_LIMIT),
+            todayCount = todayTx.size,
             userName = meta.userName,
             pendingWaveCount = meta.pendingWaveCount,
             safeToSpendToday = safeToSpendToday,

@@ -70,7 +70,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** Narrow no-break space used for FCFA thousands grouping ("12 500"). */
-const val FCFA_GROUP_SEPARATOR = ' '
+const val FCFA_GROUP_SEPARATOR = '\u202F'
 
 /** Max digits accepted by [FinoraAmountField] (999 milliards FCFA). */
 const val FCFA_MAX_DIGITS = 12

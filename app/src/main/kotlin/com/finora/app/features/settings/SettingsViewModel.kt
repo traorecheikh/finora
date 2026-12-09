@@ -72,15 +72,7 @@ class SettingsViewModel @Inject constructor(
 
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
 
-    private val transactions: StateFlow<List<Transaction>> = transactionRepository.getAllTransactions()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
-
-    val transactionCount: StateFlow<Int> = transactions
-        .map { it.size }
+    val transactionCount: StateFlow<Int> = transactionRepository.observeCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val isDarkMode: StateFlow<Boolean> = preferenceManager.isDarkMode
@@ -287,15 +279,23 @@ class SettingsViewModel @Inject constructor(
     fun restoreBackupFromUri(context: Context, uri: Uri) {
         viewModelScope.launch {
             _backupState.value = BackupUiState.Working
-            val content = withContext(Dispatchers.IO) {
+            // Copied to a cache file, not read into a String: a large backup would not fit in memory.
+            val copy = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                    val target = File(snapshotStore.exportDir, "restore_${System.currentTimeMillis()}.json")
+                    val input = context.contentResolver.openInputStream(uri) ?: return@runCatching null
+                    input.use { src -> target.outputStream().use { src.copyTo(it) } }
+                    target
                 }.getOrNull()
             }
-            _backupState.value = if (content == null) {
+            _backupState.value = if (copy == null) {
                 BackupUiState.Failed(RestoreSnapshotUseCase.MSG_UNREADABLE)
             } else {
-                restoreSnapshotUseCase(content).toUiState()
+                try {
+                    restoreSnapshotUseCase(copy).toUiState()
+                } finally {
+                    withContext(Dispatchers.IO) { copy.delete() }
+                }
             }
         }
     }
@@ -390,61 +390,49 @@ class SettingsViewModel @Inject constructor(
         encodeDefaults = true 
     }
 
-    fun exportJsonFile(context: Context): Result<ShareableResult> = runCatching {
-        val currentTransactions = transactions.value
-        require(currentTransactions.isNotEmpty()) { "Aucune transaction à exporter." }
-
-        val dtos = currentTransactions.map { t ->
-            com.finora.app.domain.usecase.imports.TransactionDto(
-                date = formatter.format(Instant.ofEpochMilli(t.occurredAt)),
-                amount = t.amountPositive,
-                type = if (t.type == TransactionType.INCOME) "REVENU" else "DEPENSE",
-                merchant = t.merchant,
-                note = t.note
+    /** Streams the CSV page by page, so a large history never sits in memory at once. */
+    suspend fun exportCsvFile(context: Context): Result<ShareableResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            snapshotStore.cleanExportCache()
+            val file = File(snapshotStore.exportDir, "finora_export_${System.currentTimeMillis()}.csv")
+            var rowCount = 0
+            val writer = csvWriter()
+            file.bufferedWriter().use { out ->
+                out.write(writer.writeAllAsString(listOf(listOf("Date", "Montant", "Type", "Marchand", "Note", "Source"))))
+                var afterAt = Long.MIN_VALUE
+                var afterId = Long.MIN_VALUE
+                while (true) {
+                    val page = transactionRepository.getChronologicalPage(afterAt, afterId, EXPORT_PAGE_SIZE)
+                    if (page.isEmpty()) break
+                    out.write(writer.writeAllAsString(page.map { t ->
+                        listOf(
+                            formatter.format(Instant.ofEpochMilli(t.occurredAt)),
+                            t.amountPositive,
+                            if (t.type == TransactionType.INCOME) "REVENU" else "DEPENSE",
+                            t.merchant ?: "",
+                            t.note ?: "",
+                            t.source
+                        )
+                    }))
+                    rowCount += page.size
+                    afterAt = page.last().occurredAt
+                    afterId = page.last().id
+                }
+            }
+            if (rowCount == 0) {
+                file.delete()
+                throw IllegalStateException("Aucune transaction à exporter.")
+            }
+            ShareableResult(
+                uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file),
+                rowCount = rowCount,
+                mimeType = "text/csv"
             )
         }
-        
-        val jsonContent = json.encodeToString(
-            kotlinx.serialization.builtins.ListSerializer(com.finora.app.domain.usecase.imports.TransactionDto.serializer()),
-            dtos
-        )
-        
-        snapshotStore.cleanExportCache()
-        val file = File(snapshotStore.exportDir, "finora_export_${System.currentTimeMillis()}.json")
-        file.writeText(jsonContent)
-        
-        ShareableResult(
-            uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file),
-            rowCount = currentTransactions.size,
-            mimeType = "application/json"
-        )
     }
 
-    fun exportCsvFile(context: Context): Result<ShareableResult> = runCatching {
-        val currentTransactions = transactions.value
-        require(currentTransactions.isNotEmpty()) { "Aucune transaction à exporter." }
-
-        val header = listOf("Date", "Montant", "Type", "Marchand", "Note", "Source")
-        val rows = currentTransactions.map { t ->
-            listOf(
-                formatter.format(Instant.ofEpochMilli(t.occurredAt)),
-                t.amountPositive,
-                if (t.type == TransactionType.INCOME) "REVENU" else "DEPENSE",
-                t.merchant ?: "",
-                t.note ?: "",
-                t.source
-            )
-        }
-        val csvContent = csvWriter().writeAllAsString(listOf(header) + rows)
-        snapshotStore.cleanExportCache()
-        val file = File(snapshotStore.exportDir, "finora_export_${System.currentTimeMillis()}.csv")
-        file.writeText(csvContent)
-        
-        ShareableResult(
-            uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file),
-            rowCount = currentTransactions.size,
-            mimeType = "text/csv"
-        )
+    private companion object {
+        const val EXPORT_PAGE_SIZE = 2_000
     }
 }
 

@@ -32,7 +32,7 @@ class CoreIdentityEngine @Inject constructor(
     suspend fun simulateOptimalPath(currentBalance: Long, goals: List<com.finora.app.domain.model.Goal>): SimulationResult = withContext(Dispatchers.Default) {
         if (goals.isEmpty()) return@withContext SimulationResult("Aucun objectif à simuler.", emptyList(), 365)
 
-        val transactions = transactionRepository.getAllTransactions().first()
+        val transactions = transactionRepository.getTransactionsSince(TransactionRepository.historyStartMs())
         val allRules = recurringRuleRepository.getAllRecurringRules().first().filter { it.isActive }
         val incomeRules = allRules.filter { it.type == TransactionType.INCOME }
         val expenses = transactions.filter { it.type == TransactionType.EXPENSE && it.source != "initial" }
@@ -188,7 +188,7 @@ class CoreIdentityEngine @Inject constructor(
     )
 
     suspend fun getSavingsMomentum(): Float = withContext(Dispatchers.Default) {
-        val transactions = transactionRepository.getAllTransactions().first()
+        val transactions = transactionRepository.getTransactionsSince(TransactionRepository.historyStartMs())
         val allRules = recurringRuleRepository.getAllRecurringRules().first().filter { it.isActive }
         val incomeRules = allRules.filter { it.type == TransactionType.INCOME }
         

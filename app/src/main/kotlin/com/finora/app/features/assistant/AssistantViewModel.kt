@@ -141,7 +141,11 @@ class AssistantViewModel @Inject constructor(
 
     // 1. Heavy Calculation Flow (Triggered by data changes, NOT by tab switches)
     private val calculatedData: Flow<AssistantUiState> = combine(
-        transactionRepository.getAllTransactions().distinctUntilChanged(),
+        // Last 400 days plus the SQL balance: never every row (1M rows would not fit in memory).
+        combine(
+            transactionRepository.observeTransactionsSince(TransactionRepository.historyStartMs()),
+            transactionRepository.observeBalance()
+        ) { txs, balance -> txs to balance }.distinctUntilChanged(),
         budgetRepository.getAllBudgets().distinctUntilChanged(),
         categoryRepository.getAllCategories().distinctUntilChanged(),
         recurringRuleRepository.getAllRecurringRules().distinctUntilChanged(),
@@ -151,7 +155,9 @@ class AssistantViewModel @Inject constructor(
         preferenceManager.forecastHorizonDays.distinctUntilChanged(),
         preferenceManager.forecastConservatism.distinctUntilChanged()
     ) { array ->
-        val txs = array[0] as List<Transaction>
+        @Suppress("UNCHECKED_CAST")
+        val history = array[0] as Pair<List<Transaction>, Long>
+        val (txs, worth) = history
         val budgets = array[1] as List<Budget>
         val cats = array[2] as List<Category>
         val rules = array[3] as List<RecurringRule>
@@ -169,7 +175,6 @@ class AssistantViewModel @Inject constructor(
 
         val activeDismissed = dismissedExpirations.filter { (_, time) -> (System.currentTimeMillis() - time) < 7 * 24 * 3600 * 1000L }.keys
 
-        val worth = txs.sumOf { if (it.type == TransactionType.INCOME) it.amountPositive else -it.amountPositive }
         val tx30 = txs.filter { it.occurredAt >= thirtyDaysAgo }
         val inc30 = tx30.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
         val exp30 = tx30.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }

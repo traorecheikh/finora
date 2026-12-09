@@ -96,7 +96,8 @@ class GoalDetailViewModel @Inject constructor(
             if (deadlineDate != null) {
                 val daysLeft = java.time.temporal.ChronoUnit.DAYS.between(today, deadlineDate).coerceAtLeast(1L)
                 val monthsLeft = kotlin.math.max(1L, kotlin.math.ceil(daysLeft.toDouble() / 30.44).toLong())
-                (remaining2 / monthsLeft).coerceAtLeast(0L)
+                // Rounded up: following the advice must reach the target.
+                ((remaining2.coerceAtLeast(0L) + monthsLeft - 1) / monthsLeft)
             } else 0L
         } else 0L
 

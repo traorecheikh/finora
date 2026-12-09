@@ -93,7 +93,9 @@ object GoalAllocation {
     fun contribute(goal: Goal, amount: Long, now: YearMonth): Goal {
         require(amount > 0L) { "amount must be > 0" }
         val target = goal.targetAmount.coerceAtLeast(0L)
-        val newAmount = (goal.currentAmount.coerceAtLeast(0L) + amount).coerceAtMost(target)
+        val current = goal.currentAmount.coerceIn(0L, target)
+        // current + amount could overflow Long: compare against what is left instead.
+        val newAmount = if (amount >= target - current) target else current + amount
         val last = goal.lastContributionMonth?.let { fromMonthKey(it) }
         val newStreak = when {
             last == now -> goal.streakCount.coerceAtLeast(1)

@@ -20,6 +20,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.finora.app.core.update.UpdatePrompt
+import com.finora.app.core.update.UpdateViewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -86,6 +88,7 @@ private const val EXPORT_FAILED = "Export impossible"
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
+    updateViewModel: UpdateViewModel = hiltViewModel(),
     onNavigateBack: (() -> Unit)? = null,
     onNavigateToBudgets: () -> Unit = {},
     onNavigateToRecurringRules: () -> Unit = {},
@@ -320,9 +323,11 @@ fun SettingsScreen(
                     item { ActionRow(title = "Importer un fichier", onClick = { pickedUri = null; open(IMPORT_CHOOSE) }) }
                     if (transactionCount > 0) item {
                         ActionRow(title = "Export CSV", onClick = {
-                            viewModel.exportCsvFile(context)
-                                .onSuccess { share(it.uri, it.mimeType) }
-                                .onFailure { scope.launch { snackbarHostState.showSnackbar(EXPORT_FAILED) } }
+                            scope.launch {
+                                viewModel.exportCsvFile(context)
+                                    .onSuccess { share(it.uri, it.mimeType) }
+                                    .onFailure { snackbarHostState.showSnackbar(EXPORT_FAILED) }
+                            }
                         })
                     }
                     item { ActionRow(title = KOALA_IMPORT, onClick = onNavigateToMigration) }
@@ -340,10 +345,21 @@ fun SettingsScreen(
                     item { Heading("Apparence") }
                     item { Check(isDarkMode, "Thème sombre", onChange = viewModel::setDarkMode) }
                     item { Check(notificationsEnabled, "Rappels", onChange = viewModel::setNotificationsEnabled) }
+
+                    item { Heading("Application") }
+                    item {
+                        ActionRow(
+                            title = "Rechercher une mise à jour",
+                            value = "Version ${com.finora.app.BuildConfig.VERSION_NAME}",
+                            onClick = updateViewModel::checkNow,
+                        )
+                    }
                 }
             }
         }
     }
+
+    UpdatePrompt(updateViewModel, autoCheck = false)
 
     if (showAiConsentDialog) {
         FinoraConfirmDialog(

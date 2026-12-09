@@ -10,6 +10,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -107,25 +108,37 @@ class CreateSnapshotUseCase @Inject constructor(
     suspend operator fun invoke(kind: SnapshotKind = SnapshotKind.REGULAR): Result<File> = runCatching {
         withContext(Dispatchers.IO) {
             val timestamp = System.currentTimeMillis()
-            val snapshot = database.withTransaction {
-                val db = database.openHelper.readableDatabase
-                val tables = database.userTables().associateWith { table ->
-                    val rows = mutableListOf<JsonObject>()
-                    db.query("SELECT * FROM `$table`").use { c ->
-                        while (c.moveToNext()) rows += c.toJsonRow()
-                    }
-                    rows.toList()
-                }
-                FinoraSnapshotV2(schemaVersion = db.version, timestamp = timestamp, tables = tables)
-            }
-
-            val jsonStr = snapshotJson.encodeToString(FinoraSnapshotV2.serializer(), snapshot)
             val target = File(store.backupDir, "${kind.filePrefix}$timestamp.json")
             val tmp = File(store.backupDir, "${target.name}.tmp")
-            tmp.writeText(jsonStr)
-            if (!tmp.renameTo(target)) {
+            try {
+                // Rows are written as they are read: a 1M-row database never sits in memory.
+                // Same JSON as FinoraSnapshotV2 (format, version, schemaVersion, timestamp, tables).
+                database.withTransaction {
+                    val db = database.openHelper.readableDatabase
+                    tmp.bufferedWriter().use { out ->
+                        out.write("{\"format\":")
+                        out.write(snapshotJson.encodeToString(String.serializer(), FinoraSnapshotV2.FORMAT))
+                        out.write(",\"version\":2,\"schemaVersion\":${db.version},\"timestamp\":$timestamp,\"tables\":{")
+                        database.userTables().forEachIndexed { t, table ->
+                            if (t > 0) out.write(",")
+                            out.write(snapshotJson.encodeToString(String.serializer(), table))
+                            out.write(":[")
+                            db.query("SELECT * FROM `$table`").use { c ->
+                                var first = true
+                                while (c.moveToNext()) {
+                                    if (!first) out.write(",")
+                                    first = false
+                                    out.write(snapshotJson.encodeToString(JsonObject.serializer(), c.toJsonRow()))
+                                }
+                            }
+                            out.write("]")
+                        }
+                        out.write("}}")
+                    }
+                }
+                if (!tmp.renameTo(target)) error("Impossible d'enregistrer la sauvegarde")
+            } finally {
                 tmp.delete()
-                error("Impossible d'enregistrer la sauvegarde")
             }
 
             store.prune(kind)

@@ -96,6 +96,11 @@ class TransactionRepositoryImpl @Inject constructor(
 
     override fun observeTransactionById(id: Long): Flow<Transaction?> = dao.observeTransactionById(id)
 
+    override fun observeCount(): Flow<Int> = dao.observeCount()
+
+    override suspend fun getChronologicalPage(afterOccurredAt: Long, afterId: Long, limit: Int): List<Transaction> =
+        dao.getChronologicalPage(afterOccurredAt, afterId, limit)
+
     override fun observeBalance(): Flow<Long> = dao.observeBalance()
 
     override suspend fun getBalanceBefore(beforeEpochMs: Long): Long = dao.getBalanceBefore(beforeEpochMs)

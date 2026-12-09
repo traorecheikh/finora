@@ -30,7 +30,7 @@ interface TransactionDao {
             (:query = '' OR
              LOWER(COALESCE(t.merchant, '')) LIKE '%' || LOWER(:query) || '%' OR
              LOWER(COALESCE(t.note, '')) LIKE '%' || LOWER(:query) || '%' OR
-             CAST(t.amountPositive AS TEXT) LIKE '%' || :amountDigits || '%' OR
+             (:amountDigits != '' AND CAST(t.amountPositive AS TEXT) LIKE '%' || :amountDigits || '%') OR
              EXISTS (
                  SELECT 1
                  FROM categories c
@@ -39,7 +39,7 @@ interface TransactionDao {
              ))
           AND (:selectedCategoryId IS NULL OR t.categoryId = :selectedCategoryId)
           AND (:startEpochMs IS NULL OR t.occurredAt >= :startEpochMs)
-          AND (:endEpochMs IS NULL OR t.occurredAt <= :endEpochMs)
+          AND (:endEpochMs IS NULL OR t.occurredAt < :endEpochMs)
         ORDER BY t.occurredAt DESC, t.id DESC
         """
     )
@@ -56,6 +56,20 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getTransactionById(id: Long): Transaction?
+
+    @Query("SELECT COUNT(*) FROM transactions")
+    fun observeCount(): Flow<Int>
+
+    /** Keyset page in chronological order, for exports that must not hold every row in memory. */
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE occurredAt > :afterOccurredAt OR (occurredAt = :afterOccurredAt AND id > :afterId)
+        ORDER BY occurredAt ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getChronologicalPage(afterOccurredAt: Long, afterId: Long, limit: Int): List<Transaction>
 
     @Query("SELECT * FROM transactions WHERE occurredAt >= :fromEpochMs ORDER BY occurredAt DESC")
     suspend fun getTransactionsSince(fromEpochMs: Long): List<Transaction>

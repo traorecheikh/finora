@@ -26,7 +26,8 @@ class AnalyticsRefreshWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         return try {
-            val transactions = transactionRepository.getAllTransactions().first()
+            val transactions = transactionRepository.getTransactionsSince(TransactionRepository.historyStartMs())
+            val balance = transactionRepository.getCurrentBalance()
             val categories = categoryRepository.getAllCategories().first()
             
             val config = combine(
@@ -47,6 +48,7 @@ class AnalyticsRefreshWorker @AssistedInject constructor(
 
             val insights = generateInsightsUseCase.invokeSync(
                 transactions = transactions,
+                currentBalance = balance,
                 categoriesById = categories.associateBy { it.id },
                 config = config
             )
