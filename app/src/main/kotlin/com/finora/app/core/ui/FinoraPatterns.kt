@@ -1,5 +1,13 @@
 package com.finora.app.core.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.composed
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import com.finora.app.ui.theme.FinoraRadius
+import androidx.compose.foundation.layout.offset
+import com.finora.app.ui.theme.heroInset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -9,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,16 +87,21 @@ import com.finora.app.ui.theme.FinoraTheme
 import com.finora.app.ui.theme.LocalReducedMotion
 import com.finora.app.ui.theme.finoraCollapse
 import com.finora.app.ui.theme.finoraExpand
+import com.finora.app.ui.theme.accent
+import com.finora.app.ui.theme.card
 import com.finora.app.ui.theme.lead
+import com.finora.app.ui.theme.warning
+import com.finora.app.ui.theme.warningContainer
 import com.finora.app.ui.theme.negative
 import com.finora.app.ui.theme.negativeContainer
 import com.finora.app.ui.theme.positive
 import com.finora.app.ui.theme.positiveContainer
 import com.finora.app.ui.theme.pressScale
 import com.finora.app.ui.theme.surfacePressed
+import com.finora.app.ui.theme.tabular
 
 // =========================================================================================
-// GOV.UK Design System patterns for Compose. See core/ui/DESIGN.md for when to use each.
+// Finora patterns for Compose (HeroUI-inspired look, GOV.UK-proven flows). See core/ui/DESIGN.md for when to use each.
 // =========================================================================================
 
 /** Meaning of a coloured element. Colour is never the only signal: pair with text or a sign. */
@@ -110,16 +124,12 @@ fun FinoraBackLink(onClick: () -> Unit, modifier: Modifier = Modifier, label: St
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+            Icons.AutoMirrored.Rounded.ArrowBack, // same glyph as the top bar and the flow header
             contentDescription = null,
             tint = ink,
             modifier = Modifier.size(20.dp),
         )
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyLarge.copy(textDecoration = TextDecoration.Underline),
-            color = ink,
-        )
+        Text(label, style = MaterialTheme.typography.labelLarge, color = ink)
     }
 }
 
@@ -162,32 +172,64 @@ fun QuestionPage(
             .background(MaterialTheme.colorScheme.background)
             .then(insets),
     ) {
-        if (onBack != null) {
-            FinoraBackLink(onClick = onBack, modifier = Modifier.padding(horizontal = FinoraSpacing.s))
-        }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = FinoraSpacing.m, vertical = FinoraSpacing.m),
-            verticalArrangement = Arrangement.spacedBy(FinoraSpacing.l),
+        ThumbZoneColumn(
+            Modifier.weight(1f),
+            header = {
+                val style = LocalFlowStyle.current
+                if (caption != null && style == null) {
+                    Text(caption, style = MaterialTheme.typography.lead, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // Retour travels with the question (One UI); a coloured panel when the flow has a style.
+                // In the panel the caption joins the eyebrow ("Dette · Moussa") instead of floating above it.
+                if (caption != null && style != null) {
+                    CompositionLocalProvider(LocalFlowStyle provides style.copy(name = "${style.name} · $caption")) {
+                        FlowHeader(title = title, onBack = onBack, hint = hint)
+                    }
+                } else {
+                    FlowHeader(title = title, onBack = onBack, hint = hint)
+                }
+            },
         ) {
             if (error != null) ErrorSummary(errors = listOf(error to onErrorClick))
-            if (caption != null) {
-                Text(caption, style = MaterialTheme.typography.lead, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            FinoraFormGroup(
-                label = title,
-                hint = hint,
-                error = error,
-                labelStyle = MaterialTheme.typography.headlineLarge,
-                labelIsHeading = true,
-                content = content,
-            )
+            FinoraFormGroup(label = null, error = error, content = content)
         }
-        Box(Modifier.fillMaxWidth().padding(FinoraSpacing.m)) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = FinoraSpacing.gutter, vertical = FinoraSpacing.m)) {
             FinoraButton(onClick = onPrimary, text = primaryLabel, enabled = primaryEnabled)
+        }
+    }
+}
+
+/**
+ * Scrolling body of a flow page, split like One UI: a reading area at the top holds the
+ * [header] (the question, large, sitting at the bottom of that area), and the [content] (answers,
+ * fields) starts right under it, around the middle of the screen, within the thumb's reach.
+ * The top is filled by the title rather than left empty. When space is short (keyboard up,
+ * small phone, large font) the reading area shrinks to its content and nothing is pushed off.
+ */
+@Composable
+fun ThumbZoneColumn(
+    modifier: Modifier = Modifier,
+    header: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+        // A quarter of a tall body: Retour and the question land in the upper middle, answers just below.
+        val reading = if (maxHeight >= 560.dp) maxHeight * 0.38f else 0.dp
+        androidx.compose.runtime.CompositionLocalProvider(LocalReadingHeight provides reading) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = FinoraSpacing.gutter, vertical = FinoraSpacing.l),
+            verticalArrangement = Arrangement.spacedBy(FinoraSpacing.l),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = reading),
+                verticalArrangement = Arrangement.spacedBy(FinoraSpacing.m, Alignment.Bottom),
+                content = header,
+            )
+            content()
+        }
         }
     }
 }
@@ -214,11 +256,10 @@ fun ErrorSummary(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .finoraFocus()
             .focusRequester(focus)
             .focusable()
-            .border(FinoraBorder.bar, red, FinoraShapes.small)
-            .padding(FinoraSpacing.m)
+            .background(MaterialTheme.colorScheme.negativeContainer, FinoraShapes.card)
+            .padding(FinoraSpacing.card)
             .semantics { liveRegion = LiveRegionMode.Assertive },
         verticalArrangement = Arrangement.spacedBy(FinoraSpacing.xs),
     ) {
@@ -238,7 +279,7 @@ fun ErrorSummary(
             ) {
                 Text(
                     message,
-                    style = MaterialTheme.typography.titleSmall.copy(textDecoration = TextDecoration.Underline),
+                    style = MaterialTheme.typography.titleSmall,
                     color = red,
                 )
             }
@@ -262,18 +303,28 @@ data class SummaryRow(
  * The link is announced as "Modifier <key>". Rows are separated by dividers.
  */
 @Composable
-fun SummaryList(rows: List<SummaryRow>, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth()) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        rows.forEach { row ->
+fun SummaryList(
+    rows: List<SummaryRow>,
+    modifier: Modifier = Modifier,
+    /** Drawn inside the card under the last row (e.g. a progress bar echoing that row). */
+    footer: (@Composable () -> Unit)? = null,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.card, FinoraShapes.card)
+            .padding(horizontal = FinoraSpacing.card, vertical = FinoraSpacing.xs),
+    ) {
+        rows.forEachIndexed { i, row ->
             Row(
                 Modifier.fillMaxWidth().padding(vertical = FinoraSpacing.s),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
             ) {
-                Column(Modifier.weight(1f).padding(vertical = FinoraSpacing.s)) {
-                    Text(row.key, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                    Text(row.value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                // The answer is what you check: muted label above, value prominent.
+                Column(Modifier.weight(1f).padding(vertical = FinoraSpacing.s), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(row.key, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(row.value, style = MaterialTheme.typography.titleSmall.tabular, color = MaterialTheme.colorScheme.onSurface)
                 }
                 if (row.onChange != null) {
                     FinoraTextButton(
@@ -283,7 +334,10 @@ fun SummaryList(rows: List<SummaryRow>, modifier: Modifier = Modifier) {
                     )
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (i < rows.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        if (footer != null) {
+            Box(Modifier.fillMaxWidth().padding(bottom = FinoraSpacing.m)) { footer() }
         }
     }
 }
@@ -317,12 +371,19 @@ fun ConfirmationPanel(title: String, modifier: Modifier = Modifier, body: String
                     scaleY = s
                 }
             }
-            .background(cs.primary, FinoraShapes.small)
+            .background(cs.primary, FinoraShapes.hero)
             .padding(horizontal = FinoraSpacing.l, vertical = FinoraSpacing.xl)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
     ) {
+        // A check in the hero's inset colour: "done" reads before the words do.
+        Box(
+            Modifier.size(56.dp).background(cs.heroInset, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(androidx.compose.material.icons.Icons.Rounded.Check, contentDescription = null, tint = cs.onPrimary, modifier = Modifier.size(30.dp))
+        }
         Text(
             title,
             style = MaterialTheme.typography.headlineLarge,
@@ -355,6 +416,7 @@ fun <T> RadioGroup(
     error: String? = null,
     optionHint: (T) -> String? = { null },
 ) {
+    val haptics = rememberFinoraHaptics()
     FinoraFormGroup(label = legend, hint = hint, error = error, modifier = modifier, labelStyle = MaterialTheme.typography.titleMedium) {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(FinoraSpacing.xs)) {
             options.forEach { option ->
@@ -362,13 +424,14 @@ fun <T> RadioGroup(
                 ChoiceRow(
                     label = optionLabel(option),
                     hint = optionHint(option),
+                    selected = isSelected,
                     toggle = { interaction ->
                         selectable(
                             selected = isSelected,
                             interactionSource = interaction,
                             indication = null,
                             role = Role.RadioButton,
-                            onClick = { onSelect(option) },
+                            onClick = { if (!isSelected) haptics.tick(); onSelect(option) },
                         )
                     },
                 ) { RadioMark(isSelected) }
@@ -416,9 +479,11 @@ fun FinoraCheckbox(
     modifier: Modifier = Modifier,
     hint: String? = null,
 ) {
+    val haptics = rememberFinoraHaptics()
     ChoiceRow(
         label = label,
         hint = hint,
+        selected = checked,
         modifier = modifier,
         toggle = { interaction ->
             toggleable(
@@ -426,7 +491,7 @@ fun FinoraCheckbox(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Checkbox,
-                onValueChange = onCheckedChange,
+                onValueChange = { haptics.tick(); onCheckedChange(it) },
             )
         },
     ) { CheckMark(checked) }
@@ -437,21 +502,35 @@ private fun ChoiceRow(
     label: String,
     hint: String?,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
     toggle: Modifier.(MutableInteractionSource) -> Modifier,
     mark: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val cs = MaterialTheme.colorScheme
+    // The chosen row takes the sage tile (a Leonardo step, 1.16:1 light / 1.55:1 dark), so the answer
+    // is visible from across the room, not only in a 12dp dot. Muted hints keep ≥ 5:1 on it.
+    val fill by androidx.compose.animation.animateColorAsState(
+        when {
+            pressed -> cs.surfacePressed
+            // Inside a styled flow the answer takes the flow's colour (lilac for goals and debts).
+            selected -> cs.accent(LocalFlowStyle.current?.accent ?: 0).container
+            else -> cs.card
+        },
+        animationSpec = if (LocalReducedMotion.current) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(160),
+        label = "choiceFill",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = FinoraSpacing.minTouch)
             .finoraFocus()
-            .background(if (pressed) MaterialTheme.colorScheme.surfacePressed else Color.Transparent, FinoraShapes.small)
+            .background(fill, FinoraShapes.small)
             .toggle(interaction)
-            .padding(vertical = FinoraSpacing.s, horizontal = FinoraSpacing.xs),
+            .padding(vertical = FinoraSpacing.sm, horizontal = FinoraSpacing.m),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.sm),
     ) {
         mark()
         Column(Modifier.weight(1f)) {
@@ -465,40 +544,44 @@ private fun ChoiceRow(
 
 @Composable
 private fun RadioMark(selected: Boolean) {
-    val ink = MaterialTheme.colorScheme.onSurface
+    val cs = MaterialTheme.colorScheme
     Box(
-        Modifier.size(24.dp).border(FinoraBorder.input, ink, CircleShape),
+        Modifier.size(24.dp).border(FinoraBorder.input, if (selected) cs.primary else cs.outline, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) Box(Modifier.size(12.dp).background(ink, CircleShape))
+        if (selected) Box(Modifier.size(12.dp).background(cs.primary, CircleShape))
     }
 }
 
 @Composable
 private fun CheckMark(checked: Boolean) {
-    val ink = MaterialTheme.colorScheme.onSurface
+    val cs = MaterialTheme.colorScheme
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(FinoraRadius.xs)
     Box(
-        Modifier.size(24.dp).border(FinoraBorder.input, ink, FinoraShapes.none),
+        Modifier
+            .size(24.dp)
+            .then(if (checked) Modifier.background(cs.primary, shape) else Modifier.border(FinoraBorder.input, cs.outline, shape)),
         contentAlignment = Alignment.Center,
     ) {
-        if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+        if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = cs.onPrimary, modifier = Modifier.size(18.dp))
     }
 }
 
 // ---------------------------------------------------------------------------- Text blocks
 
-/** Inset text: a quote or important aside, with a grey left bar. Not for warnings. */
+/** Inset text: an aside on a soft accent card. Not for warnings. */
 @Composable
 fun InsetText(text: String, modifier: Modifier = Modifier) {
-    val bar = MaterialTheme.colorScheme.outlineVariant
+    // Inside a coloured flow the note takes the flow's colour (lilac in goals and debts), not sage.
+    val tone = LocalFlowStyle.current?.let { MaterialTheme.colorScheme.accent(it.accent) }
     Text(
         text,
         style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurface,
+        color = tone?.content ?: MaterialTheme.colorScheme.onPrimaryContainer,
         modifier = modifier
             .fillMaxWidth()
-            .drawBehind { drawRect(bar, size = Size(FinoraBorder.bar.toPx() * 2, size.height)) }
-            .padding(start = FinoraSpacing.m + FinoraBorder.bar, top = FinoraSpacing.s, bottom = FinoraSpacing.s),
+            .background(tone?.container ?: MaterialTheme.colorScheme.primaryContainer, FinoraShapes.card)
+            .padding(FinoraSpacing.card),
     )
 }
 
@@ -510,7 +593,7 @@ fun InsetText(text: String, modifier: Modifier = Modifier) {
 fun FinoraTag(text: String, modifier: Modifier = Modifier, tone: FinoraTone = FinoraTone.Neutral) {
     val cs = MaterialTheme.colorScheme
     val (bg, fg) = when (tone) {
-        FinoraTone.Neutral -> cs.surfacePressed to cs.onSurface
+        FinoraTone.Neutral -> cs.surfaceVariant to cs.onSurface
         FinoraTone.Positive -> cs.positiveContainer to cs.positive
         FinoraTone.Negative -> cs.negativeContainer to cs.negative
     }
@@ -519,13 +602,13 @@ fun FinoraTag(text: String, modifier: Modifier = Modifier, tone: FinoraTone = Fi
         style = MaterialTheme.typography.labelMedium,
         color = fg,
         modifier = modifier
-            .background(bg, FinoraShapes.small)
-            .padding(horizontal = FinoraSpacing.s, vertical = 2.dp),
+            .background(bg, FinoraShapes.tag)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
 
 /**
- * Warning text: bold "!" in an ink circle plus bold text. For consequences the user must not
+ * Warning text: amber card, "!" in an amber circle, bold text. For consequences the user must not
  * miss ("Vous ne pourrez pas annuler"). Announced as "Attention : <text>".
  */
 @Composable
@@ -534,12 +617,14 @@ fun WarningText(text: String, modifier: Modifier = Modifier, assistiveLabel: Str
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(cs.warningContainer, FinoraShapes.card)
+            .padding(FinoraSpacing.card)
             .semantics(mergeDescendants = true) { contentDescription = "$assistiveLabel : $text" },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
     ) {
-        Box(Modifier.size(32.dp).background(cs.primary, CircleShape), contentAlignment = Alignment.Center) {
-            Text("!", style = MaterialTheme.typography.titleLarge, color = cs.onPrimary)
+        Box(Modifier.size(32.dp).background(cs.warning, CircleShape), contentAlignment = Alignment.Center) {
+            Text("!", style = MaterialTheme.typography.titleLarge, color = cs.warningContainer)
         }
         Text(text, style = MaterialTheme.typography.titleSmall, color = cs.onSurface, modifier = Modifier.weight(1f))
     }
@@ -558,7 +643,7 @@ fun Details(
 ) {
     var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
     val reduced = LocalReducedMotion.current
-    val bar = MaterialTheme.colorScheme.outlineVariant
+    val bar = MaterialTheme.colorScheme.surfaceVariant
     Column(modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -572,20 +657,16 @@ fun Details(
             Icon(
                 if (expanded) Icons.Rounded.ArrowDropDown else Icons.AutoMirrored.Rounded.ArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.primary,
             )
-            Text(
-                summary,
-                style = MaterialTheme.typography.bodyLarge.copy(textDecoration = TextDecoration.Underline),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Text(summary, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         AnimatedVisibility(visible = expanded, enter = finoraExpand(reduced), exit = finoraCollapse(reduced)) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .drawBehind { drawRect(bar, size = Size(FinoraBorder.bar.toPx(), size.height)) }
-                    .padding(start = FinoraSpacing.m + FinoraBorder.bar, top = FinoraSpacing.s, bottom = FinoraSpacing.s),
+                    .background(bar, FinoraShapes.card)
+                    .padding(FinoraSpacing.card),
                 verticalArrangement = Arrangement.spacedBy(FinoraSpacing.s),
                 content = content,
             )
@@ -602,7 +683,7 @@ fun SectionHeading(
     onAction: (() -> Unit)? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(top = FinoraSpacing.l, bottom = FinoraSpacing.xs),
+        modifier = modifier.fillMaxWidth().padding(top = FinoraSpacing.section, bottom = FinoraSpacing.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -631,27 +712,60 @@ fun ActionRow(
     supporting: String? = null,
     leadingIcon: ImageVector? = null,
     showDivider: Boolean = true,
+    /** Tile colour: 0 sage, 1 lilac, 2 sand. Pass the row's position so neighbours differ; null hashes the title. */
+    accent: Int? = null,
 ) {
     FinoraRow(onClick = onClick, modifier = modifier, showDivider = showDivider) {
-        if (leadingIcon != null) {
-            Icon(leadingIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            if (supporting != null) {
-                Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (leadingIcon != null) IconBubble(leadingIcon, accentKey = accent ?: title)
+        TitleValueLayout(Modifier.weight(1f)) {
+            Column {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                if (supporting != null) {
+                    Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (value != null) {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
             }
         }
-        if (value != null) {
-            Text(
-                value,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-        }
         RowChevron()
+    }
+}
+
+/**
+ * Title on the left, optional value on the right. The value keeps its full width when both fit
+ * ("Non connecté", "Le 25"); when they do not, the title keeps at least 60 % of the row and the
+ * value ends in "…". Measuring the value first with a fixed width, as before, left a long name's
+ * title a few dp, so "Prénom" broke into one letter per line.
+ */
+@Composable
+private fun TitleValueLayout(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
+        val total = constraints.maxWidth
+        val title = measurables[0]
+        val value = measurables.getOrNull(1)
+        val gap = 12.dp.roundToPx()
+        val valueW = if (value == null) 0 else {
+            val natural = value.maxIntrinsicWidth(constraints.maxHeight)
+            val titleNatural = title.maxIntrinsicWidth(constraints.maxHeight)
+            val room = total - titleNatural - gap
+            if (natural <= room) natural else minOf(natural, maxOf(room, (total * 0.4f).toInt())).coerceAtLeast(0)
+        }
+        val titleW = (total - (if (value != null) valueW + gap else 0)).coerceAtLeast(0)
+        val t = title.measure(constraints.copy(minWidth = 0, maxWidth = titleW))
+        val v = value?.measure(constraints.copy(minWidth = valueW, maxWidth = valueW))
+        val h = maxOf(t.height, v?.height ?: 0).coerceAtLeast(constraints.minHeight)
+        layout(total, h) {
+            t.placeRelative(0, (h - t.height) / 2)
+            v?.placeRelative(total - valueW, (h - v.height) / 2)
+        }
     }
 }
 
@@ -671,11 +785,7 @@ fun TaskListRow(
 ) {
     FinoraRow(onClick = onClick, modifier = modifier, showDivider = showDivider) {
         Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge.copy(textDecoration = TextDecoration.Underline),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             if (hint != null) {
                 Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -685,9 +795,25 @@ fun TaskListRow(
 }
 
 /**
- * Base for full-width rows: 48dp+ min height, 16dp side padding, pressed background and
- * 0.98 press scale, optional divider. Content is a Row (centre-aligned). Use it to build
- * list items that are not covered by [ActionRow].
+ * Leading icon tile in a sage, lilac or sand surface. The colour comes from [accentKey]
+ * (usually the row title), so a row keeps its colour and neighbours differ. Category and
+ * hierarchy only, never status.
+ */
+@Composable
+fun IconBubble(icon: ImageVector, accentKey: Any, modifier: Modifier = Modifier) {
+    val accent = MaterialTheme.colorScheme.accent(accentKey.hashCode())
+    Box(
+        modifier.size(44.dp).background(accent.container, FinoraShapes.tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = accent.content, modifier = Modifier.size(24.dp)) // same as category tiles
+    }
+}
+
+/**
+ * Base for list rows: whitespace, not a card per row. 64dp+ tall, 20dp gutter, a rounded
+ * pressed tone, 0.98 press scale with spring release, subtle separator inset to the text.
+ * Content is a Row (centre-aligned). Use it for list items not covered by [ActionRow].
  */
 @Composable
 fun FinoraRow(
@@ -699,14 +825,14 @@ fun FinoraRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth().padding(horizontal = FinoraSpacing.s)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
+                .heightIn(min = 64.dp)
                 .pressScale(interaction, pressedScale = 0.98f)
-                .finoraFocus(cornerRadius = 0.dp)
-                .background(if (pressed) MaterialTheme.colorScheme.surfacePressed else Color.Transparent)
+                .finoraFocus()
+                .background(if (pressed) MaterialTheme.colorScheme.surfacePressed else Color.Transparent, FinoraShapes.small)
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
@@ -714,12 +840,17 @@ fun FinoraRow(
                     onClickLabel = onClickLabel,
                     onClick = onClick,
                 )
-                .padding(horizontal = FinoraSpacing.m, vertical = 12.dp),
+                .padding(horizontal = FinoraSpacing.gutter - FinoraSpacing.s, vertical = FinoraSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
             content = content,
         )
-        if (showDivider) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (showDivider) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(horizontal = FinoraSpacing.gutter - FinoraSpacing.s),
+            )
+        }
     }
 }
 
@@ -815,5 +946,63 @@ private fun RowsPreview() = FinoraTheme {
         ActionRow(title = "Objectifs", supporting = "2 en cours", onClick = {})
         TaskListRow(title = "Ajouter votre salaire", status = "Terminé", statusTone = FinoraTone.Positive, onClick = {})
         TaskListRow(title = "Créer un budget", status = "À faire", onClick = {})
+    }
+}
+
+// ---------------------------------------------------------------------------- Grouped list rows
+
+/**
+ * Lazy-list rows drawn as one card: item [index] of [lastIndex]+1 gets the card colour, gutter
+ * margins, and rounded corners only at the ends of the group (like FinoraGroup, but per item so
+ * the list stays lazy).
+ */
+fun Modifier.groupedItem(index: Int, lastIndex: Int): Modifier = groupedItem(first = index == 0, last = index == lastIndex)
+
+/** Same, when the group's bounds are known as flags (e.g. one day of a paged list). */
+fun Modifier.groupedItem(first: Boolean, last: Boolean): Modifier = composed {
+    val r = com.finora.app.ui.theme.FinoraRadius.card
+    val top = if (first) r else 0.dp
+    val bottom = if (last) r else 0.dp
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(top, top, bottom, bottom)
+    this
+        .padding(horizontal = FinoraSpacing.gutter)
+        // Clipped, so a swipe-to-delete background stays inside the card's corners.
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.card)
+        // A lone row gets a little breathing room top and bottom.
+        .padding(vertical = if (first && last) FinoraSpacing.xs else 0.dp)
+}
+
+/**
+ * A progress ring around a tinted disc holding a letter or an icon: the list "face" of a goal or a
+ * debt. Decorative (the row's text carries the value). [done] turns the ring and disc green.
+ */
+@Composable
+fun ProgressAvatar(
+    progress: Float,
+    accent: Int,
+    modifier: Modifier = Modifier,
+    done: Boolean = false,
+    letter: String? = null,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    val tone = cs.accent(accent)
+    val disc = if (done) cs.positiveContainer else tone.container
+    val ink = if (done) cs.positive else tone.content // green ink stays ≥ 3:1 on the green tint (icon)
+    Box(modifier.size(FinoraSpacing.minTouch).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(FinoraSpacing.minTouch - com.finora.app.ui.theme.FinoraBorder.bar * 2).background(disc, CircleShape))
+        when {
+            done -> Icon(androidx.compose.material.icons.Icons.Rounded.Check, null, tint = ink, modifier = Modifier.size(20.dp))
+            icon != null -> Icon(icon, null, tint = ink, modifier = Modifier.size(20.dp))
+            letter != null -> Text(letter, style = MaterialTheme.typography.titleSmall, color = ink)
+        }
+        FinoraDualRing(
+            progress = if (done) 1f else progress,
+            timeProgress = null,
+            size = FinoraSpacing.minTouch,
+            strokeWidth = com.finora.app.ui.theme.FinoraBorder.bar,
+            progressColor = if (done) cs.positive else cs.primary,
+        )
     }
 }

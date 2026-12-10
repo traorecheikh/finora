@@ -1,5 +1,6 @@
 package com.finora.app.data.worker
 
+import com.finora.app.core.ui.frTypo
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -78,7 +79,8 @@ class SpendingVelocityWorker @AssistedInject constructor(
                 if (ratio >= 0.5) {
                     val label = if (budget.scope == BudgetScope.GLOBAL) "Budget global"
                     else categories[budget.categoryId]?.name ?: "Budget"
-                    alerts.add("$label: ${(ratio * 100).toInt()}% dépensé à mi-période.")
+                    val when_ = if (budget.period == BudgetPeriod.WEEKLY) "avant la mi-semaine" else "avant la mi-mois"
+                    alerts.add("$label : ${(ratio * 100).toInt()} % déjà dépensé $when_.".frTypo())
                 }
             }
 
@@ -86,8 +88,18 @@ class SpendingVelocityWorker @AssistedInject constructor(
                 ensureChannel()
                 val text = alerts.joinToString("\n")
                 val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle("⚠ Vitesse de dépense élevée")
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(if (alerts.size == 1) "Un budget part vite" else "${alerts.size} budgets partent vite")
+                    // Tapping opens the budgets, not nothing.
+                    .setContentIntent(
+                        android.app.PendingIntent.getActivity(
+                            applicationContext, NOTIFICATION_ID,
+                            android.content.Intent(applicationContext, com.finora.app.MainActivity::class.java)
+                                .putExtra(com.finora.app.MainActivity.EXTRA_DEEPLINK, "budgets")
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                        )
+                    )
                     .setContentText(alerts.first())
                     .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -103,8 +115,8 @@ class SpendingVelocityWorker @AssistedInject constructor(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Alertes de vitesse", NotificationManager.IMPORTANCE_DEFAULT)
-                .apply { description = "Avertit quand un budget atteint 50% avant mi-période." }
+            NotificationChannel(CHANNEL_ID, "Alertes de budget", NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "Prévient quand la moitié d'un budget est dépensée avant la moitié de la période." }
         )
     }
 

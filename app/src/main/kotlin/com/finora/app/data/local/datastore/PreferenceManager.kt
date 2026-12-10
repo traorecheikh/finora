@@ -27,6 +27,7 @@ class PreferenceManager @Inject constructor(
     private val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     private val LAST_HEALTH_SCORE = intPreferencesKey("last_health_score")
     private val DARK_MODE = booleanPreferencesKey("dark_mode")
+    private val THEME_MODE = stringPreferencesKey("theme_mode")
     private val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
     private val USER_NAME = stringPreferencesKey("user_name")
     private val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
@@ -52,11 +53,11 @@ class PreferenceManager @Inject constructor(
     private val INSIGHT_LIFESTYLE_INFLATION_ENABLED = booleanPreferencesKey("insight_lifestyle_inflation_enabled")
     private val INSIGHT_GHOST_SUBSCRIPTION_ENABLED = booleanPreferencesKey("insight_ghost_subscription_enabled")
     private val PAYDAY_DAY = intPreferencesKey("payday_day")
-    private val DISMISSED_INSIGHT_KEYS = stringSetPreferencesKey("dismissed_insight_keys")
     private val DISMISSED_INSIGHT_EXPIRATIONS = stringPreferencesKey("dismissed_insight_expirations")
     private val APP_LANGUAGE = stringPreferencesKey("app_language")
     private val WEEKLY_REVIEW_LAST_SHOWN_DATE = stringPreferencesKey("weekly_review_last_shown_date")
     private val IS_BALANCE_VISIBLE = booleanPreferencesKey("is_balance_visible")
+    private val SETUP_CHECKLIST_DISMISSED = booleanPreferencesKey("setup_checklist_dismissed")
     private val FORECAST_HORIZON_DAYS = intPreferencesKey("forecast_horizon_days")
     private val FORECAST_CONSERVATISM = floatPreferencesKey("forecast_conservatism")
     private val HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("haptic_feedback_enabled")
@@ -69,10 +70,20 @@ class PreferenceManager @Inject constructor(
     val isOnboardingCompleted: Flow<Boolean> = context.dataStore.data.map { it[ONBOARDING_COMPLETED] ?: false }
     val lastHealthScore: Flow<Int?> = context.dataStore.data.map { it[LAST_HEALTH_SCORE] }
     val isDarkMode: Flow<Boolean> = context.dataStore.data.map { it[DARK_MODE] ?: false }
+
+    /**
+     * "system" (follow the phone), "light" or "dark". Someone who had switched the old dark-mode
+     * toggle on keeps dark; everyone else now follows the phone.
+     */
+    val themeMode: Flow<String> = context.dataStore.data.map {
+        it[THEME_MODE] ?: if (it[DARK_MODE] == true) THEME_DARK else THEME_SYSTEM
+    }
     val notificationsEnabled: Flow<Boolean> = context.dataStore.data.map { it[NOTIFICATIONS_ENABLED] ?: true }
     val appLanguage: Flow<String> = context.dataStore.data.map { it[APP_LANGUAGE] ?: "fr" }
     val userName: Flow<String?> = context.dataStore.data.map { it[USER_NAME] }
     val isBalanceVisible: Flow<Boolean> = context.dataStore.data.map { it[IS_BALANCE_VISIBLE] ?: true }
+    /** "Premiers pas" card on Accueil closed by the user. */
+    val setupChecklistDismissed: Flow<Boolean> = context.dataStore.data.map { it[SETUP_CHECKLIST_DISMISSED] ?: false }
     val forecastHorizonDays: Flow<Int> = context.dataStore.data.map { it[FORECAST_HORIZON_DAYS] ?: 90 }
     val forecastConservatism: Flow<Float> = context.dataStore.data.map { it[FORECAST_CONSERVATISM] ?: 1.0f }
     val hapticFeedbackEnabled: Flow<Boolean> = context.dataStore.data.map { it[HAPTIC_FEEDBACK_ENABLED] ?: true }
@@ -93,7 +104,6 @@ class PreferenceManager @Inject constructor(
     val insightLifestyleInflationEnabled: Flow<Boolean> = context.dataStore.data.map { it[INSIGHT_LIFESTYLE_INFLATION_ENABLED] ?: true }
     val insightGhostSubscriptionEnabled: Flow<Boolean> = context.dataStore.data.map { it[INSIGHT_GHOST_SUBSCRIPTION_ENABLED] ?: true }
     val paydayDay: Flow<Int> = context.dataStore.data.map { it[PAYDAY_DAY] ?: 1 }
-    val dismissedInsightKeys: Flow<Set<String>> = context.dataStore.data.map { it[DISMISSED_INSIGHT_KEYS] ?: emptySet() }
     
     val dismissedInsightExpirations: Flow<Map<String, Long>> = context.dataStore.data.map { prefs ->
         val json = prefs[DISMISSED_INSIGHT_EXPIRATIONS] ?: return@map emptyMap<String, Long>()
@@ -123,6 +133,7 @@ class PreferenceManager @Inject constructor(
     suspend fun setOnboardingCompleted(completed: Boolean) = context.dataStore.edit { it[ONBOARDING_COMPLETED] = completed }
     suspend fun setLastHealthScore(score: Int) = context.dataStore.edit { it[LAST_HEALTH_SCORE] = score }
     suspend fun setDarkMode(enabled: Boolean) = context.dataStore.edit { it[DARK_MODE] = enabled }
+    suspend fun setThemeMode(mode: String) = context.dataStore.edit { it[THEME_MODE] = mode }
     suspend fun setNotificationsEnabled(enabled: Boolean) = context.dataStore.edit { it[NOTIFICATIONS_ENABLED] = enabled }
     suspend fun setAppLanguage(languageCode: String) = context.dataStore.edit { it[APP_LANGUAGE] = languageCode }
     suspend fun setUserName(name: String) = context.dataStore.edit { it[USER_NAME] = name }
@@ -170,6 +181,7 @@ class PreferenceManager @Inject constructor(
     suspend fun setInsightGhostSubscriptionEnabled(enabled: Boolean) = context.dataStore.edit { it[INSIGHT_GHOST_SUBSCRIPTION_ENABLED] = enabled }
     suspend fun setPaydayDay(day: Int) = context.dataStore.edit { it[PAYDAY_DAY] = day.coerceIn(1, 31) }
     suspend fun setBalanceVisible(visible: Boolean) = context.dataStore.edit { it[IS_BALANCE_VISIBLE] = visible }
+    suspend fun setSetupChecklistDismissed(dismissed: Boolean) = context.dataStore.edit { it[SETUP_CHECKLIST_DISMISSED] = dismissed }
     suspend fun setForecastHorizonDays(days: Int) = context.dataStore.edit { it[FORECAST_HORIZON_DAYS] = days }
     suspend fun setForecastConservatism(value: Float) = context.dataStore.edit { it[FORECAST_CONSERVATISM] = value }
     suspend fun setHapticFeedbackEnabled(enabled: Boolean) = context.dataStore.edit { it[HAPTIC_FEEDBACK_ENABLED] = enabled }
@@ -186,12 +198,13 @@ class PreferenceManager @Inject constructor(
         }
         currentExpirations[key] = System.currentTimeMillis()
         it[DISMISSED_INSIGHT_EXPIRATIONS] = kotlinx.serialization.json.Json.encodeToString(currentExpirations)
-        
-        // Legacy support
-        it[DISMISSED_INSIGHT_KEYS] = (it[DISMISSED_INSIGHT_KEYS] ?: emptySet()) + key 
     }
     
     suspend fun setWeeklyReviewLastShownDate(date: String) = context.dataStore.edit { it[WEEKLY_REVIEW_LAST_SHOWN_DATE] = date }
     suspend fun setRecurringLastFailure(message: String, epochMs: Long = System.currentTimeMillis()) = context.dataStore.edit { it[RECURRING_LAST_FAILURE_MESSAGE] = message; it[RECURRING_LAST_FAILURE_EPOCH_MS] = epochMs }
     suspend fun clearRecurringLastFailure() = context.dataStore.edit { it.remove(RECURRING_LAST_FAILURE_MESSAGE); it.remove(RECURRING_LAST_FAILURE_EPOCH_MS) }
 }
+
+const val THEME_SYSTEM = "system"
+const val THEME_LIGHT = "light"
+const val THEME_DARK = "dark"

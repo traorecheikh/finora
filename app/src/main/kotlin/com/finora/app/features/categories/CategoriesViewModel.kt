@@ -1,5 +1,6 @@
 package com.finora.app.features.categories
 
+import com.finora.app.core.ui.frTypo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finora.app.domain.model.Category
@@ -42,6 +43,9 @@ class CategoriesViewModel @Inject constructor(
     private val mergeCategoriesUseCase: MergeCategoriesUseCase,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase
 ) : ViewModel() {
+    /** Raised after each successful save; the screen plays the success haptic then. */
+    val saveSignal = com.finora.app.core.ui.SaveSignal()
+
 
     val categories: StateFlow<List<Category>> = repository.getAllCategories()
         .stateIn(
@@ -66,6 +70,7 @@ class CategoriesViewModel @Inject constructor(
     fun addCategory(name: String, icon: String) {
         viewModelScope.launch {
             repository.insertCategory(Category(name = name, icon = icon))
+            saveSignal.saved()
         }
     }
 
@@ -100,10 +105,17 @@ class CategoriesViewModel @Inject constructor(
             try {
                 val removal = deleteCategoryUseCase(category.id, moveTransactionsToId)
                 if (removal == null) {
-                    _events.emit(CategoryEvent.Message("Catégorie par défaut non supprimable"))
+                    _events.emit(CategoryEvent.Message("Cette catégorie sert par défaut : elle ne peut pas être supprimée.".frTypo()))
                 } else {
                     _lastRemoval.value = removal
-                    _events.emit(CategoryEvent.Removed(removal, "Catégorie supprimée"))
+                    // Name it and say where its operations went: the undo is then an informed choice.
+                    val moved = removal.transactionIds.size
+                    val tail = when (moved) {
+                        0 -> ""
+                        1 -> " · 1 opération déplacée"
+                        else -> " · $moved opérations déplacées"
+                    }
+                    _events.emit(CategoryEvent.Removed(removal, "« ${removal.category.name} » supprimée$tail".frTypo()))
                 }
             } finally {
                 busy.value = false
@@ -120,7 +132,7 @@ class CategoriesViewModel @Inject constructor(
                 val removal = if (sourceId == resolveDefaultCategoryIdUseCase()) null
                 else mergeCategoriesUseCase(sourceId, targetId)
                 if (removal == null) {
-                    _events.emit(CategoryEvent.Message("Fusion impossible"))
+                    _events.emit(CategoryEvent.Message("Impossible de fusionner avec la catégorie par défaut."))
                 } else {
                     _lastRemoval.value = removal
                     _events.emit(CategoryEvent.Removed(removal, "Catégories fusionnées"))
@@ -142,6 +154,7 @@ class CategoriesViewModel @Inject constructor(
         viewModelScope.launch {
             // insertCategory uses IGNORE: an edit must replace the row.
             repository.updateCategory(category)
+            saveSignal.saved()
         }
     }
 }

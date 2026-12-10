@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Window colours mirror the Leonardo dark background token (ui/theme/Color.kt). -->
+    <!-- Window and splash use the dark canvas token (ui/theme/Color.kt): no flash at launch. -->
     <style name="Theme.Finora" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0E1010</item>
-        <item name="android:colorBackground">#0E1010</item>
+        <item name="android:windowBackground">#171C19</item>
+        <item name="android:colorBackground">#171C19</item>
     </style>
 
     <style name="Theme.Finora.Starter" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#0E1010</item>
+        <item name="windowSplashScreenBackground">#171C19</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="postSplashScreenTheme">@style/Theme.Finora</item>
     </style>

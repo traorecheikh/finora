@@ -149,10 +149,10 @@ class AggregateQueryStressTest {
 
             // --- Budgets: current statuses (BudgetPeriods + observeExpensesSince) for several paydays ---
             val budgets = listOf(
-                Budget(id = 1, period = BudgetPeriod.MONTHLY, scope = BudgetScope.GLOBAL, categoryId = null, limitAmount = 5_000_000, rolloverPolicy = RolloverPolicy.CARRYOVER),
-                Budget(id = 2, period = BudgetPeriod.WEEKLY, scope = BudgetScope.CATEGORY, categoryId = 1, limitAmount = 100_000, rolloverPolicy = RolloverPolicy.NONE),
-                Budget(id = 3, period = BudgetPeriod.MONTHLY, scope = BudgetScope.CATEGORY, categoryId = 5, limitAmount = 300_000, rolloverPolicy = RolloverPolicy.CARRYOVER),
-                Budget(id = 4, period = BudgetPeriod.WEEKLY, scope = BudgetScope.GLOBAL, categoryId = null, limitAmount = 1_000_000, rolloverPolicy = RolloverPolicy.CARRYOVER),
+                Budget(id = 1, period = BudgetPeriod.MONTHLY, scope = BudgetScope.GLOBAL, categoryId = null, limitAmount = 5_000_000, rolloverPolicy = RolloverPolicy.CARRYOVER, createdAt = 0),
+                Budget(id = 2, period = BudgetPeriod.WEEKLY, scope = BudgetScope.CATEGORY, categoryId = 1, limitAmount = 100_000, rolloverPolicy = RolloverPolicy.NONE, createdAt = 0),
+                Budget(id = 3, period = BudgetPeriod.MONTHLY, scope = BudgetScope.CATEGORY, categoryId = 5, limitAmount = 300_000, rolloverPolicy = RolloverPolicy.CARRYOVER, createdAt = 0),
+                Budget(id = 4, period = BudgetPeriod.WEEKLY, scope = BudgetScope.GLOBAL, categoryId = null, limitAmount = 1_000_000, rolloverPolicy = RolloverPolicy.CARRYOVER, createdAt = 0),
             )
             for (payday in listOf(1, 15, 25, 31)) {
                 val from = BudgetPeriods.earliestNeededStart(emptyList(), payday, today).ms()

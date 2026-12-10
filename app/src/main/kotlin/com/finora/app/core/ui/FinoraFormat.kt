@@ -17,6 +17,39 @@ fun Long.formatDateFr(): String = DATE.format(zoned())
 fun Long.formatDateTimeFr(): String = DATE_TIME.format(zoned())
 fun Long.formatTimeFr(): String = TIME.format(zoned())
 
+/**
+ * Human date and time: "aujourd'hui à 21:55", "hier à 08:10", otherwise "9 déc. 2026, 21:55".
+ * People think in days, not in timestamps.
+ */
+fun Long.formatRelativeDateTimeFr(today: java.time.LocalDate = java.time.LocalDate.now()): String {
+    val day = zoned().toLocalDate()
+    // A date-only entry (recurring, import, picked day) has no real time: never show "à 00:00".
+    if (isDateOnly()) return when (day) {
+        today -> "aujourd'hui"
+        today.minusDays(1) -> "hier"
+        else -> formatDateFr()
+    }
+    return when (day) {
+        today -> "aujourd'hui à ${formatTimeFr()}"
+        today.minusDays(1) -> "hier à ${formatTimeFr()}"
+        else -> formatDateTimeFr()
+    }
+}
+
+/** Exactly local midnight: a date without a time (recurring occurrence, import, picked day). */
+fun Long.isDateOnly(): Boolean = zoned().let { it.hour == 0 && it.minute == 0 && it.second == 0 && it.nano == 0 }
+
+/** "14:30", or null for a date-only entry (so rows don't show a fake "00:00"). */
+fun Long.formatTimeOrNullFr(): String? = if (isDateOnly()) null else formatTimeFr()
+
+/** Human date without time: "Aujourd'hui", "Hier", otherwise "9 déc. 2026". */
+fun Long.formatRelativeDateFr(today: java.time.LocalDate = java.time.LocalDate.now()): String =
+    when (zoned().toLocalDate()) {
+        today -> "Aujourd'hui"
+        today.minusDays(1) -> "Hier"
+        else -> formatDateFr()
+    }
+
 /** "12 500 FCFA" with a narrow no-break space, independent of device locale. */
 fun Long.formatFcfaFr(): String = groupFcfaDigits(toString()) + " FCFA"
 
@@ -31,6 +64,8 @@ const val MINUS_SIGN = "−"
  * [direction] > 0 forces "+", < 0 forces "−", 0 uses the sign of [amount]. Digits are absolute.
  */
 fun formatSignedFcfaFr(amount: Long, signed: Boolean, direction: Int = 0): String {
+    // Zero never carries a sign: "0 FCFA", not "−0 FCFA" or "+0 FCFA".
+    if (amount == 0L) return "0 FCFA"
     val negative = when {
         direction > 0 -> false
         direction < 0 -> true
@@ -51,3 +86,12 @@ fun spokenFcfaFr(amount: Long, signed: Boolean, direction: Int = 0): String =
         .replace(MINUS_SIGN, "moins ")
         .replace("+", "plus ")
         .replace("FCFA", "francs CFA")
+
+/** Plain-function form of [formatFcfaFr], for callers outside the UI layer. */
+fun formatFcfaFrOf(amount: Long): String = amount.formatFcfaFr()
+
+/**
+ * Rounds a positive estimate down to the thousand (amounts under 1 000 are kept): for figures that
+ * are guesses (what you could borrow), so they never claim false precision or promise too much.
+ */
+fun Long.floorThousand(): Long = if (this >= 1_000L) this / 1_000L * 1_000L else this

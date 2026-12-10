@@ -1,5 +1,6 @@
 package com.finora.app.features.recurring
 
+import kotlinx.coroutines.flow.receiveAsFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finora.app.core.debug.FinanceDebugLogger
@@ -33,8 +34,29 @@ class RecurringRulesViewModel @Inject constructor(
     private val repository: RecurringRuleRepository,
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
-    private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase
+    private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
+    private val preferenceManager: com.finora.app.data.local.datastore.PreferenceManager,
 ) : ViewModel() {
+    /** Raised after each successful save; the screen plays the success haptic then. */
+    val saveSignal = com.finora.app.core.ui.SaveSignal()
+
+    /** What the screen tells the person after an action (with "Annuler" for a delete). */
+    sealed interface RuleEvent {
+        data class Deleted(val rule: RecurringRule) : RuleEvent
+        data class Message(val text: String) : RuleEvent
+    }
+    private val _ruleEvents = kotlinx.coroutines.channels.Channel<RuleEvent>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    val ruleEvents = _ruleEvents.receiveAsFlow()
+
+    /** Puts a just-deleted rule back, same id and schedule. */
+    fun restoreRule(rule: RecurringRule) {
+        viewModelScope.launch { repository.insertRecurringRule(rule) }
+    }
+
+
+    /** Day of the month the salary arrives, to pre-fill "Prochain versement" for a salary. */
+    val payday: StateFlow<Int> = preferenceManager.paydayDay
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
 
     val rules: StateFlow<List<RecurringRule>> = repository.getAllRecurringRules()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -52,7 +74,9 @@ class RecurringRulesViewModel @Inject constructor(
         hypothesisAnnualGrowthRatePct: Double? = null,
         promotionEvents: List<PromotionEvent> = emptyList(),
         startDate: LocalDate? = null,
-        debtId: Long? = null
+        debtId: Long? = null,
+        /** Day of month the schedule keeps (31 = last day); default: [startDate]'s. */
+        anchorDay: Int? = null
     ): kotlinx.coroutines.Deferred<Long> {
         val zoneId = ZoneId.systemDefault()
         val resolvedDate = startDate ?: LocalDate.now(zoneId)
@@ -74,7 +98,7 @@ class RecurringRulesViewModel @Inject constructor(
                 ),
                 force = true
             )
-            repository.insertRecurringRuleAndGetId(
+            val id = repository.insertRecurringRuleAndGetId(
                 RecurringRule(
                     label = label,
                     type = type,
@@ -84,12 +108,17 @@ class RecurringRulesViewModel @Inject constructor(
                     echeanceDate = echeanceDate,
                     hypothesisAnnualGrowthRatePct = hypothesisAnnualGrowthRatePct,
                     promotionEventsJson = promotionEvents.toPromotionEventsJson(),
-                    categoryId = categoryId,
+                    // No category picked: file it by its name ("Loyer" → Logement) so the list
+                    // shows the right tile; keep none when the name says nothing.
+                    categoryId = categoryId ?: resolveDefaultCategoryIdUseCase(label)
+                        .takeIf { it != resolveDefaultCategoryIdUseCase() },
                     isActive = true,
                     debtId = debtId,
-                    anchorDay = resolvedDate.dayOfMonth
+                    anchorDay = anchorDay ?: resolvedDate.dayOfMonth
                 )
             )
+            saveSignal.saved()
+            id
         }
         return deferred
     }
@@ -111,6 +140,7 @@ class RecurringRulesViewModel @Inject constructor(
                 force = true
             )
             repository.insertRecurringRule(rule.copy(isActive = !rule.isActive))
+            _ruleEvents.trySend(RuleEvent.Message(if (rule.isActive) "« ${rule.label} » mis en pause" else "« ${rule.label} » repris"))
         }
     }
 
@@ -130,6 +160,7 @@ class RecurringRulesViewModel @Inject constructor(
                 force = true
             )
             repository.deleteRecurringRule(rule)
+            _ruleEvents.trySend(RuleEvent.Deleted(rule))
         }
     }
 
@@ -151,6 +182,7 @@ class RecurringRulesViewModel @Inject constructor(
             )
             // Edits keep the stored anchor; a rule saved before the anchor existed gets one now.
             repository.insertRecurringRule(rule.copy(anchorDay = rule.effectiveAnchorDay()))
+            saveSignal.saved()
         }
     }
 
@@ -193,7 +225,7 @@ class RecurringRulesViewModel @Inject constructor(
                         categoryId = rule.categoryId ?: fallbackCategoryId,
                         recurringRuleId = rule.id,
                         source = "recurring",
-                        note = "Manuel: ${rule.label}"
+                        note = "Ajouté à la main"
                     )
                 )
 
@@ -209,6 +241,10 @@ class RecurringRulesViewModel @Inject constructor(
                 repository.insertRecurringRule(
                     rule.copy(nextDate = nextDate.atStartOfDay(zoneId).toInstant().toEpochMilli(), anchorDay = anchor)
                 )
+                // Done for real: now the haptic and the receipt.
+                saveSignal.saved()
+                val what = if (rule.type == TransactionType.INCOME) "Revenu ajouté" else "Dépense ajoutée"
+                _ruleEvents.trySend(RuleEvent.Message("$what · ${com.finora.app.core.ui.formatFcfaFrOf(rule.amountPositive)}"))
                 FinanceDebugLogger.logCalc(
                     "recurring.vm.triggerNow.ok",
                     linkedMapOf(

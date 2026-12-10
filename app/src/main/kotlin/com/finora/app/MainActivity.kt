@@ -31,6 +31,17 @@ class MainActivity : FragmentActivity() {
 
     private val rootViewModel: RootViewModel by viewModels()
 
+    /**
+     * Finora is French only: run the Activity in French whatever the phone's language, so the
+     * Material pieces it draws (date picker "Sélectionner une date", weekday initials, month names,
+     * TalkBack hints) match the rest of the app instead of appearing in English.
+     */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val config = android.content.res.Configuration(newBase.resources.configuration)
+        config.setLocale(java.util.Locale.FRANCE)
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -57,7 +68,12 @@ class MainActivity : FragmentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            val isDarkMode by rootViewModel.isDarkMode.collectAsState()
+            val themeMode by rootViewModel.themeMode.collectAsState()
+            val isDarkMode = when (themeMode) {
+                com.finora.app.data.local.datastore.THEME_DARK -> true
+                com.finora.app.data.local.datastore.THEME_LIGHT -> false
+                else -> androidx.compose.foundation.isSystemInDarkTheme()
+            }
             FinoraTheme(darkTheme = isDarkMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -88,6 +104,9 @@ class MainActivity : FragmentActivity() {
             intent.getBooleanExtra(WaveActionReceiver.EXTRA_OPEN_EDIT, false)
         }.getOrDefault(false)
         if (openEdit && suggestionId > 0L) {
+            // Opened from the notification: it has done its job, take it away.
+            getSystemService(android.app.NotificationManager::class.java)
+                ?.cancel(com.finora.app.features.wave.WaveListenerService.NOTIF_TAG, suggestionId.toInt())
             rootViewModel.onWaveEditTriggered(suggestionId)
         }
 
@@ -103,6 +122,7 @@ class MainActivity : FragmentActivity() {
         "transactions" -> Screen.Transactions()
         "assistant" -> Screen.Assistant()
         "forecast" -> Screen.Bilan
+        "budgets" -> Screen.Budgets
         else -> null
     }
 

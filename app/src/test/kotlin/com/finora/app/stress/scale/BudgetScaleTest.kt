@@ -68,8 +68,8 @@ class BudgetScaleTest : DakarTest() {
         }
         val budgets = (1L..19L).map { c ->
             Budget(id = c, period = if (c % 2 == 0L) BudgetPeriod.WEEKLY else BudgetPeriod.MONTHLY, scope = BudgetScope.CATEGORY,
-                categoryId = c, limitAmount = rnd.nextLong(0, 50_000_000), rolloverPolicy = if (c % 3 == 0L) RolloverPolicy.CARRYOVER else RolloverPolicy.NONE)
-        } + Budget(id = 100, period = BudgetPeriod.MONTHLY, scope = BudgetScope.GLOBAL, categoryId = null, limitAmount = 0, rolloverPolicy = RolloverPolicy.CARRYOVER)
+                categoryId = c, limitAmount = rnd.nextLong(0, 50_000_000), rolloverPolicy = if (c % 3 == 0L) RolloverPolicy.CARRYOVER else RolloverPolicy.NONE, createdAt = 0)
+        } + Budget(id = 100, period = BudgetPeriod.MONTHLY, scope = BudgetScope.GLOBAL, categoryId = null, limitAmount = 0, rolloverPolicy = RolloverPolicy.CARRYOVER, createdAt = 0)
 
         val t0 = System.nanoTime()
         val statuses = BudgetPeriods.statuses(budgets, txs, payday, today, zone)

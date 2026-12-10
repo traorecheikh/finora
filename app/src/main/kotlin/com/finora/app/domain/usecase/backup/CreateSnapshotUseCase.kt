@@ -25,9 +25,6 @@ import javax.inject.Singleton
  * Snapshot format v2: a full, table-by-table dump of the Room database (every row, every column,
  * original ids), so a restore brings back debts, templates, merchant learning, Wave suggestions,
  * health history and every transaction <-> recurring rule link.
- *
- * Version 1 files ([com.finora.app.domain.model.FinoraSnapshot]) are still readable by
- * [RestoreSnapshotUseCase].
  */
 @Serializable
 data class FinoraSnapshotV2(

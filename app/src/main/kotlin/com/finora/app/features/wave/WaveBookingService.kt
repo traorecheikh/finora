@@ -36,8 +36,8 @@ object WaveAmounts {
         bookedAmount(suggestion.type, suggestion.amount, resolveFee(suggestion))
 
     fun note(suggestion: WaveSuggestion, fee: Long = resolveFee(suggestion)): String = buildString {
-        append("Wave: ${suggestion.counterparty}")
-        if (fee > 0) append(" (frais: ${fee}F)")
+        append("Wave · ${suggestion.counterparty}")
+        if (fee > 0) append(" (frais : ${com.finora.app.core.ui.formatFcfaFrOf(fee)})")
     }
 
     fun feeMetadata(fee: Long): Map<String, String>? =

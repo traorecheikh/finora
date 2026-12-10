@@ -34,7 +34,10 @@ class RootViewModel @Inject constructor(
     private val processRecurringRulesUseCase: ProcessRecurringRulesUseCase,
     private val createSnapshotUseCase: com.finora.app.domain.usecase.backup.CreateSnapshotUseCase,
     private val deviceSecurity: DeviceSecurity,
-    private val waveSuggestionRepository: com.finora.app.domain.repository.WaveSuggestionRepository
+    private val waveSuggestionRepository: com.finora.app.domain.repository.WaveSuggestionRepository,
+    private val categoryRepository: com.finora.app.domain.repository.CategoryRepository,
+    private val goalRepository: com.finora.app.domain.repository.GoalRepository,
+    private val transactionRepository: com.finora.app.domain.repository.TransactionRepository,
 ) : ViewModel() {
 
     val isOnboardingCompleted: StateFlow<Boolean?> = preferenceManager.isOnboardingCompleted
@@ -47,13 +50,14 @@ class RootViewModel @Inject constructor(
     val isDarkMode: StateFlow<Boolean> = preferenceManager.isDarkMode
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    /** "system", "light" or "dark"; starts on "system" so the first frame matches the phone. */
+    val themeMode: StateFlow<String> = preferenceManager.themeMode
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.finora.app.data.local.datastore.THEME_SYSTEM)
+
     /**
      * Whether the window must be FLAG_SECURE (hidden in Recents / screenshots).
      * Eagerly collected so it always reflects the stored preference.
      */
-    val secureWindow: StateFlow<Boolean> = preferenceManager.appLockEnabled
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
-
     private val _lockState = MutableStateFlow(AppLockState.Unknown)
     val lockState: StateFlow<AppLockState> = _lockState.asStateFlow()
 
@@ -65,6 +69,17 @@ class RootViewModel @Inject constructor(
     /** True when the lock is enabled but the device has no PIN/pattern/password: the app lets the user in. */
     private val _lockUnavailableOnDevice = MutableStateFlow(false)
     val lockUnavailableOnDevice: StateFlow<Boolean> = _lockUnavailableOnDevice.asStateFlow()
+
+    /**
+     * FLAG_SECURE follows the lock as the user sees it in Réglages: on only when the lock is
+     * enabled and the phone can actually enforce it (it has a PIN, pattern or password).
+     * Starts true, so nothing leaks before the decision is known.
+     */
+    val secureWindow: StateFlow<Boolean> = kotlinx.coroutines.flow.combine(
+        preferenceManager.appLockEnabled,
+        _lockUnavailableOnDevice,
+    ) { enabled, unavailable -> enabled && !unavailable }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     /** "Masquer les montants": provided once as LocalAmountsHidden so every MoneyText obeys. */
     val amountsHidden: StateFlow<Boolean> = preferenceManager.isBalanceVisible
@@ -84,6 +99,21 @@ class RootViewModel @Inject constructor(
     private var backgroundTimestamp: Long? = null
 
     init {
+        // A goal the balance covers is closed for good ("Atteint"), with its amount kept aside:
+        // a later purchase must not send it back to 0. One place, while the app is open.
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(goalRepository.getAllGoals(), transactionRepository.observeBalance()) { goals, balance ->
+                com.finora.app.features.goals.GoalAllocation.toClose(goals, balance)
+            }.collect { reached -> reached.forEach { runCatching { goalRepository.updateGoal(it) } } }
+        }
+        // Older installs created "Solde Initial"; French sentence case is "Solde initial".
+        viewModelScope.launch {
+            runCatching {
+                categoryRepository.getAllCategories().first()
+                    .filter { it.name == "Solde Initial" }
+                    .forEach { categoryRepository.updateCategory(it.copy(name = "Solde initial")) }
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        }
         viewModelScope.launch {
             try {
                 processRecurringRulesUseCase.invoke()

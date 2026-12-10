@@ -1,5 +1,10 @@
 package com.finora.app.core.ui
 
+import com.finora.app.ui.theme.FinoraRadius
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +30,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,7 +42,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -49,6 +56,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -60,7 +69,9 @@ import com.finora.app.ui.theme.FinoraBorder
 import com.finora.app.ui.theme.FinoraShapes
 import com.finora.app.ui.theme.FinoraSpacing
 import com.finora.app.ui.theme.FinoraTheme
+import com.finora.app.ui.theme.card
 import com.finora.app.ui.theme.divider
+import com.finora.app.ui.theme.negativeContainer
 import com.finora.app.ui.theme.pressScale
 import com.finora.app.ui.theme.surfacePressed
 import com.finora.app.ui.theme.warning
@@ -68,7 +79,7 @@ import com.finora.app.ui.theme.warning
 /**
  * Two concentric rings for goals and debts.
  * Outer ring = money progress (0..1), inner ring = time elapsed (0..1, optional).
- * Track is the divider token; fills are ink and muted text (neutral, no accent colours).
+ * Track is the divider token; fills are the accent and amber, with round caps.
  */
 @Composable
 fun FinoraDualRing(
@@ -88,7 +99,7 @@ fun FinoraDualRing(
             drawArc(track, 0f, 360f, false, style = Stroke(width = strokePx))
             drawArc(
                 progressColor, -90f, progress.coerceIn(0f, 1f) * 360f, false,
-                style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
             )
             if (timeProgress != null) {
                 val padding = strokePx + 4.dp.toPx()
@@ -96,7 +107,7 @@ fun FinoraDualRing(
                 drawArc(track, 0f, 360f, false, Offset(padding, padding), inner, style = Stroke(width = innerStrokePx))
                 drawArc(
                     timeColor, -90f, timeProgress.coerceIn(0f, 1f) * 360f, false, Offset(padding, padding), inner,
-                    style = Stroke(width = innerStrokePx, cap = StrokeCap.Butt),
+                    style = Stroke(width = innerStrokePx, cap = StrokeCap.Round),
                 )
             }
         }
@@ -104,11 +115,9 @@ fun FinoraDualRing(
 }
 
 /**
- * GOV.UK form group: optional bold [label], optional muted [hint], then the red [error]
- * message ABOVE the control, then [content]. With an error, a 4dp red bar runs down the
- * left of the whole group. Use it to wrap any custom control so errors look the same
- * everywhere. Text fields, radios and checkboxes in this package already use it.
- * [labelIsHeading] marks the label as a heading (QuestionPage: the question is the H1).
+ * Form group (HeroUI layout): optional [label], optional muted [hint], the control, then the
+ * red [error] with an icon UNDER the control. Wrap any custom control in it so labels and
+ * errors look the same everywhere. [labelIsHeading] marks the label as a heading.
  */
 @Composable
 fun FinoraFormGroup(
@@ -121,43 +130,36 @@ fun FinoraFormGroup(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val red = MaterialTheme.colorScheme.error
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .drawBehind {
-                if (error != null) drawRect(red, size = Size(FinoraBorder.bar.toPx(), size.height))
-            }
-            .padding(start = if (error != null) FinoraSpacing.m else 0.dp),
-        verticalArrangement = Arrangement.spacedBy(FinoraSpacing.xs),
-    ) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label != null) {
             Text(
-                label,
+                label.frTypo(),
                 style = labelStyle,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = if (labelIsHeading) Modifier.semantics { heading() } else Modifier,
             )
         }
         if (hint != null) {
-            Text(hint, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        // Label and hint hug each other (6dp); the control gets air above it (6 + 8 = 14dp).
+        Column(Modifier.padding(top = if (label != null || hint != null) 8.dp else 0.dp)) { content() }
         if (error != null) {
-            Text(
-                error,
-                style = MaterialTheme.typography.titleSmall,
-                color = red,
-                modifier = Modifier.semantics { contentDescription = "Erreur : $error" },
-            )
-        }
-        Column(Modifier.padding(top = if (label != null || hint != null || error != null) FinoraSpacing.xs else 0.dp)) {
-            content()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "Erreur : $error" },
+            ) {
+                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = red, modifier = Modifier.size(20.dp)) // inline status icons: 20dp everywhere
+                Text(error, style = MaterialTheme.typography.bodySmall, color = red)
+            }
         }
     }
 }
 
 /**
- * Text input. Label above (bold), optional [hint] and [error] (GOV.UK placement), 2dp border
- * in the border token, ink border plus yellow focus ring while editing, red border on error.
+ * Text input: 56dp, 18dp radius, subdued fill, persistent label above. No outline at rest,
+ * 2dp primary ring while editing, error ring + tint on error. One ring only.
  * Avoid [placeholder]: put guidance in [hint]. Pass `label = null` inside a [QuestionPage]
  * (the page title is the label) and give [placeholder] or rely on the page heading.
  */
@@ -179,7 +181,7 @@ fun FinoraTextField(
     enabled: Boolean = true,
     readOnly: Boolean = false,
     textStyle: TextStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     shape: Shape = FinoraShapes.small,
     error: String? = null,
     hint: String? = null,
@@ -190,13 +192,19 @@ fun FinoraTextField(
     val interaction = remember { MutableInteractionSource() }
     val isFocused by interaction.collectIsFocusedAsState()
     val a11yError = error ?: errorMessage
+    // Cursor at the end of a pre-filled value (editing "Loyer" types after it, not before).
+    // Selection is kept while the text matches; a change from outside lands the cursor at the end.
+    var editing by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val shown = if (editing.text == value) editing else TextFieldValue(value, TextRange(value.length))
     FinoraFormGroup(label = label, hint = hint, error = error, modifier = modifier) {
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = shown,
+            onValueChange = { next ->
+                editing = next
+                if (next.text != value) onValueChange(next.text)
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .finoraFocus(underline = false)
                 .semantics {
                     (label ?: accessibilityLabel ?: placeholder)?.let { contentDescription = it }
                     if (a11yError != null) error(a11yError)
@@ -212,19 +220,25 @@ fun FinoraTextField(
             interactionSource = interaction,
             cursorBrush = SolidColor(cs.primary),
             decorationBox = { innerTextField ->
-                val borderColor = when {
+                val ringColor = when {
                     error != null -> cs.error
                     isFocused -> cs.primary
-                    else -> cs.outline
+                    else -> Color.Transparent
+                }
+                val fill = when {
+                    !enabled -> cs.surfaceVariant.copy(alpha = com.finora.app.ui.theme.FinoraAlpha.disabled)
+                    error != null && !isFocused -> cs.negativeContainer
+                    else -> containerColor
                 }
                 Row(
                     modifier = Modifier
-                        .heightIn(min = FinoraSpacing.minTouch)
-                        .background(if (enabled) containerColor else cs.surfaceVariant, shape)
-                        .border(FinoraBorder.input, borderColor, shape)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .heightIn(min = 56.dp)
+                        .background(fill, shape)
+                        .border(FinoraBorder.input, ringColor, shape)
+                        .padding(horizontal = FinoraSpacing.m, vertical = if (singleLine) FinoraSpacing.sm else FinoraSpacing.m),
+                    // Multi-line fields write from the top, like paper; single-line ones centre.
+                    verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.sm),
                 ) {
                     if (leadingIconComposable != null) {
                         leadingIconComposable()
@@ -260,17 +274,17 @@ fun FinoraBottomSheet(
 
 /** Button styles. One Primary per screen; Warning only for destructive actions. */
 enum class FinoraButtonVariant {
-    /** Ink fill, background-coloured text. The main action ("Continuer", "Enregistrer"). */
+    /** Solid forest primary. The main action ("Continuer", "Enregistrer"). One per screen. */
     Primary,
-    /** Light grey fill, text colour, 2dp bottom edge. Secondary actions. */
+    /** Sage tinted surface. Secondary actions; never competes with Primary. */
     Secondary,
     /** Red fill. Destructive actions only ("Supprimer le budget"). */
     Warning,
 }
 
 /**
- * GOV.UK-style button. Full width by default (forms); min height 48dp; scales to 0.97 on
- * press; yellow focus ring for keyboard users. Label says what happens ("Ajouter la dépense").
+ * Capsule button. Full width by default (forms); 56dp min height, 24dp side padding; scales
+ * to 0.97 on press and springs back; focus ring for keyboard users only. Label says what happens ("Ajouter la dépense").
  * [containerColor]/[contentColor] are legacy overrides; prefer [variant].
  */
 @Composable
@@ -284,51 +298,54 @@ fun FinoraButton(
     variant: FinoraButtonVariant = FinoraButtonVariant.Primary,
     fullWidth: Boolean = true,
     leadingIcon: ImageVector? = null,
+    loading: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val (variantBg, variantFg) = when (variant) {
         FinoraButtonVariant.Primary -> cs.primary to cs.onPrimary
-        FinoraButtonVariant.Secondary -> (if (pressed) cs.surfacePressed else cs.surfaceVariant) to cs.onSurface
+        FinoraButtonVariant.Secondary -> cs.primaryContainer to cs.onPrimaryContainer
         FinoraButtonVariant.Warning -> cs.error to cs.onError
     }
-    val bg = if (containerColor.isSpecified) containerColor else variantBg
+    val baseBg = if (containerColor.isSpecified) containerColor else variantBg
     val fg = if (contentColor.isSpecified) contentColor else variantFg
-    val edge = cs.outline
+    // Subtle tonal response on press, on top of the scale (DESIGN.md section 9).
+    // Same for every variant: the secondary button no longer turns see-through when pressed.
+    val bg = if (pressed) fg.copy(alpha = com.finora.app.ui.theme.FinoraAlpha.pressed).compositeOver(baseBg) else baseBg
     Surface(
-        onClick = onClick,
+        onClick = { if (!loading) onClick() },
         modifier = modifier
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+            .semantics { if (loading) stateDescription = "En cours" }
             .pressScale(interaction, enabled)
-            .finoraFocus(),
+            .finoraFocus(cornerRadius = FinoraRadius.dialog),
         enabled = enabled,
-        shape = FinoraShapes.small,
-        color = if (enabled) bg else bg.copy(alpha = 0.5f),
-        contentColor = if (enabled) fg else fg.copy(alpha = 0.6f),
+        shape = FinoraShapes.pill,
+        color = if (enabled) bg else bg.copy(alpha = com.finora.app.ui.theme.FinoraAlpha.disabled),
+        contentColor = if (enabled) fg else fg.copy(alpha = com.finora.app.ui.theme.FinoraAlpha.disabled),
         interactionSource = interaction,
     ) {
         Row(
             modifier = Modifier
-                .heightIn(min = FinoraSpacing.minTouch)
-                .drawBehind {
-                    if (variant == FinoraButtonVariant.Secondary && !containerColor.isSpecified) {
-                        val h = 2.dp.toPx()
-                        drawRect(edge, topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
-                    }
-                }
-                .padding(horizontal = FinoraSpacing.m, vertical = 12.dp),
+                .heightIn(min = 56.dp)
+                .padding(horizontal = FinoraSpacing.l, vertical = FinoraSpacing.m),
             horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.s, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (leadingIcon != null) Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+            // Loading keeps the label (and so the width); a small spinner replaces the icon.
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+            } else if (leadingIcon != null) {
+                Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
             Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
         }
     }
 }
 
 /**
- * Link-style button: underlined text, no fill. For tertiary actions ("Annuler",
+ * Link-style button: accent bold text, no fill. For tertiary actions ("Annuler",
  * "Je ne connais pas le montant"). 48dp tall touch target.
  */
 @Composable
@@ -352,14 +369,14 @@ fun FinoraTextButton(
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
-            )
-            .padding(horizontal = FinoraSpacing.xs),
+            ),
+        // No inner side padding: the label lines up exactly with the text above it.
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
             text,
-            style = MaterialTheme.typography.bodyLarge.copy(textDecoration = TextDecoration.Underline),
-            color = if (enabled) tint else tint.copy(alpha = 0.5f),
+            style = MaterialTheme.typography.labelLarge,
+            color = if (enabled) tint else tint.copy(alpha = com.finora.app.ui.theme.FinoraAlpha.disabled),
         )
     }
 }
@@ -381,10 +398,10 @@ fun FinoraMenuOption(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = FinoraSpacing.minTouch)
-            .finoraFocus(cornerRadius = 0.dp)
-            .background(if (pressed) MaterialTheme.colorScheme.surfacePressed else Color.Transparent)
+            .finoraFocus()
+            .background(if (pressed) MaterialTheme.colorScheme.surfacePressed else Color.Transparent, FinoraShapes.small)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = FinoraSpacing.m, vertical = 12.dp),
+            .padding(horizontal = FinoraSpacing.m, vertical = FinoraSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
     ) {
@@ -406,11 +423,13 @@ fun FinoraIconButton(
     containerColor: Color = Color.Transparent,
     iconColor: Color = MaterialTheme.colorScheme.onSurface,
     size: Dp = 48.dp,
-    iconSize: Dp = 24.dp
+    iconSize: Dp = 24.dp,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier
             .size(size.coerceAtLeast(FinoraSpacing.minTouch))
             .pressScale(interaction)
@@ -420,7 +439,7 @@ fun FinoraIconButton(
         interactionSource = interaction,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(iconSize), tint = iconColor)
+            Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(iconSize), tint = if (enabled) iconColor else iconColor.copy(alpha = com.finora.app.ui.theme.FinoraAlpha.disabled))
         }
     }
 }

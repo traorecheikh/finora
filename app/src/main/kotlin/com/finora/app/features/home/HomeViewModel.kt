@@ -20,6 +20,7 @@ import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import com.finora.app.core.util.formatFcfa
+import com.finora.app.core.util.debounceAfterFirst
 
 data class HomeUiState(
     val balance: Long = 0L,
@@ -34,6 +35,10 @@ data class HomeUiState(
     val goals: List<Goal> = emptyList(),
     val todayIncome: Long = 0L,
     val todayExpense: Long = 0L,
+    /** Today's share before today's spending: above zero means today's spending used it up. */
+    val todayShare: Long = 0L,
+    /** Income minus expenses of the current payday cycle (opening balance excluded), for the "Bilan du mois" link. */
+    val monthNet: Long = 0L,
     val userName: String? = null,
     val pendingWaveCount: Int = 0,
     val safeToSpendToday: Long = 0L,
@@ -54,6 +59,15 @@ data class HomeUiState(
     /** Today's operations, newest first (at most [TODAY_LIMIT]); [todayCount] is the full count. */
     val todayEntries: List<Transaction> = emptyList(),
     val todayCount: Int = 0,
+    /** Categories by id, so "Aujourd'hui" rows show the same tile and name as Opérations. */
+    val categories: Map<Long, com.finora.app.domain.model.Category> = emptyMap(),
+    /** Day of the month the salary arrives (1..31); 0 when unknown. */
+    val payday: Int = 0,
+    /** "Premiers pas": an entry typed or imported (not the opening balance nor a recurring one). */
+    val hasOwnEntry: Boolean = false,
+    /** "Premiers pas": a recurring income (the salary) exists. */
+    val hasIncomeRule: Boolean = false,
+    val budgetCount: Int = 0,
     /** False until the first real computation: show placeholders, not "0 FCFA / 0 jours". */
     val isLoaded: Boolean = false
 )
@@ -93,7 +107,8 @@ class HomeViewModel @Inject constructor(
     private val computeSpendingCapacityUseCase: ComputeSpendingCapacityUseCase,
     private val predictSalaryUseCase: com.finora.app.domain.usecase.forecast.PredictSalaryUseCase,
     private val healthScoreHistoryRepository: com.finora.app.domain.repository.HealthScoreHistoryRepository,
-    private val detectDuplicatesUseCase: com.finora.app.domain.usecase.transaction.DetectDuplicatesUseCase
+    private val detectDuplicatesUseCase: com.finora.app.domain.usecase.transaction.DetectDuplicatesUseCase,
+    private val categoryRepository: com.finora.app.domain.repository.CategoryRepository,
 ) : ViewModel() {
 
     private val historyStartMs: Long = LocalDate.now(ZoneId.systemDefault())
@@ -103,7 +118,7 @@ class HomeViewModel @Inject constructor(
     private val computedState = combine(
         combine(
             // Only the recent window feeds the analytics; the balance comes from a SQL SUM.
-            transactionRepository.observeTransactionsSince(historyStartMs).distinctUntilChanged().debounce(200),
+            transactionRepository.observeTransactionsSince(historyStartMs).distinctUntilChanged().debounceAfterFirst(200),
             budgetRepository.getAllBudgets().distinctUntilChanged(),
             recurringRuleRepository.getAllRecurringRules().distinctUntilChanged(),
             goalRepository.getAllGoals().distinctUntilChanged(),
@@ -167,12 +182,14 @@ class HomeViewModel @Inject constructor(
             }
         }
 
-        val monthStartMs = today.withDayOfMonth(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        // "Ce mois-ci" = the payday cycle, like budgets and the spending capacity. The opening
+        // balance (source "initial") is money already there, not income of the period.
+        val cycle = com.finora.app.features.budgets.BudgetPeriods.window(BudgetPeriod.MONTHLY, meta.payday, today)
+        val monthFlow = cycleFlow(transactions, cycle.startMs(zoneId), cycle.endMs(zoneId))
         val thirtyDaysAgoMs = today.minusDays(30).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val txM = transactions.filter { t: Transaction -> t.occurredAt >= monthStartMs }
         val tx30 = transactions.filter { t: Transaction -> t.occurredAt >= thirtyDaysAgoMs }
-        val incM = txM.filter { t: Transaction -> t.type == TransactionType.INCOME }.fold(0L) { acc, tx -> acc + tx.amountPositive }
-        val expM = txM.filter { t: Transaction -> t.type == TransactionType.EXPENSE }.fold(0L) { acc, tx -> acc + tx.amountPositive }
+        val incM = monthFlow.first
+        val expM = monthFlow.second
         val flowM = incM - expM
         val flow30 = tx30.filter { t: Transaction -> t.type == TransactionType.INCOME }.fold(0L) { acc, tx -> acc + tx.amountPositive } -
                      tx30.filter { t: Transaction -> t.type == TransactionType.EXPENSE }.fold(0L) { acc, tx -> acc + tx.amountPositive }
@@ -220,7 +237,7 @@ class HomeViewModel @Inject constructor(
         val todayMs = today.atStartOfDay(zoneId).toInstant().toEpochMilli()
 
         val weekStartMs = today.minusDays(today.dayOfWeek.value - 1L).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val weekTx = transactions.filter { t: Transaction -> t.occurredAt >= weekStartMs }
+        val weekTx = transactions.filter { t: Transaction -> t.occurredAt >= weekStartMs && t.source != "initial" }
         val weekIncome = weekTx.filter { t: Transaction -> t.type == TransactionType.INCOME }.fold(0L) { acc, tx -> acc + tx.amountPositive }
         val weekExpense = weekTx.filter { t: Transaction -> t.type == TransactionType.EXPENSE }.fold(0L) { acc, tx -> acc + tx.amountPositive }
         val topMerchants = weekTx
@@ -312,14 +329,15 @@ class HomeViewModel @Inject constructor(
         val todayTx = transactions.filter { it.occurredAt in todayMs until tomorrowMs }
 
         HomeUiState(
+            payday = meta.payday,
             balance = balance,
             safeToSpend = safeToSpend,
             coPilotTip = run {
                 val firstOver = budgetStatuses.firstOrNull { it.isOverBudget }
                 when {
-                    firstOver != null -> "Budget dépassé de ${(firstOver.spent - firstOver.effectiveLimit).formatFcfa()} · Réduis tes dépenses variables."
-                    balance > 0L && expM > 0L && balance < expM -> "Solde inférieur à tes dépenses mensuelles. Surveille ta trésorerie."
-                    incM > 0L && flowM.toDouble() / incM.toDouble() > 0.20 -> "Excellent ! Tu épargnes ${((flowM.toDouble() / incM.toDouble()) * 100).toInt()}% ce mois."
+                    firstOver != null -> "Budget dépassé de ${(firstOver.spent - firstOver.effectiveLimit).formatFcfa()} · Réduisez vos dépenses variables."
+                    balance > 0L && expM > 0L && balance < expM -> "Solde inférieur à vos dépenses mensuelles. Surveillez votre trésorerie."
+                    incM > 0L && flowM.toDouble() / incM.toDouble() > 0.20 -> "Bravo : vous épargnez ${((flowM.toDouble() / incM.toDouble()) * 100).toInt()} % ce mois-ci.".replace(" %", "\u202F%")
                     else -> null
                 }
             },
@@ -336,6 +354,8 @@ class HomeViewModel @Inject constructor(
             userName = meta.userName,
             pendingWaveCount = meta.pendingWaveCount,
             safeToSpendToday = safeToSpendToday,
+            todayShare = rawDailyLimit,
+            monthNet = flowM,
             isBalanceVisible = meta.isBalanceVisible,
             hapticFeedbackEnabled = meta.hapticFeedbackEnabled,
             salaryPrediction = salaryPrediction,
@@ -347,6 +367,9 @@ class HomeViewModel @Inject constructor(
             nextDebtPaymentDate = nextDebtPaymentDate,
             nextDebtPaymentAmount = nextDebtPaymentAmount,
             overallDebtProgress = overallDebtProgress,
+            hasOwnEntry = transactions.any { it.source != "initial" && it.source != "recurring" },
+            hasIncomeRule = recurringRules.any { it.type == TransactionType.INCOME },
+            budgetCount = budgets.size,
             isLoaded = true
         )
     }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1)
@@ -361,11 +384,13 @@ class HomeViewModel @Inject constructor(
     val uiState: StateFlow<HomeUiState> = combine(
         computedState,
         healthScoreHistoryRepository.getAllHistory().distinctUntilChanged(),
-        duplicateCount
-    ) { state, history, duplicates ->
+        duplicateCount,
+        categoryRepository.getAllCategories().distinctUntilChanged(),
+    ) { state, history, duplicates, categories ->
         state.copy(
             healthScoreHistory = history.take(30).reversed(),
-            duplicateCount = duplicates
+            duplicateCount = duplicates,
+            categories = categories.associateBy { it.id },
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
@@ -391,6 +416,14 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** True when the user closed the "Premiers pas" card. Starts true so it never flashes. */
+    val setupChecklistDismissed: kotlinx.coroutines.flow.StateFlow<Boolean> = preferenceManager.setupChecklistDismissed
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    fun dismissSetupChecklist() {
+        viewModelScope.launch { preferenceManager.setSetupChecklistDismissed(true) }
+    }
+
     fun setBalanceVisibility(visible: Boolean) {
         viewModelScope.launch {
             preferenceManager.setBalanceVisible(visible)
@@ -398,6 +431,19 @@ class HomeViewModel @Inject constructor(
     }
 
     companion object {
+        /**
+         * (income, expenses) of [startMs, endMs), without the opening balance (source "initial").
+         */
+        internal fun cycleFlow(transactions: List<Transaction>, startMs: Long, endMs: Long): Pair<Long, Long> {
+            var income = 0L
+            var expense = 0L
+            for (tx in transactions) {
+                if (tx.occurredAt < startMs || tx.occurredAt >= endMs || tx.source == "initial") continue
+                if (tx.type == TransactionType.INCOME) income += tx.amountPositive else if (tx.type == TransactionType.EXPENSE) expense += tx.amountPositive
+            }
+            return income to expense
+        }
+
         private const val RUNWAY_HORIZON_DAYS = 365
         private const val RISK_HORIZON_DAYS = 90
         /** History used by salary prediction / forecast / weekly review (they look back <= 1 year). */

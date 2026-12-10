@@ -3,9 +3,6 @@ package com.finora.app.data.local
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
-import java.time.ZoneId
 import com.finora.app.data.local.dao.BudgetDao
 import com.finora.app.data.local.dao.CategoryDao
 import com.finora.app.data.local.dao.DebtDao
@@ -55,16 +52,5 @@ abstract class FinoraDatabase : RoomDatabase() {
         val db = openHelper.writableDatabase
         db.execSQL("VACUUM")
         db.execSQL("ANALYZE")
-    }
-
-    companion object {
-        fun SupportSQLiteDatabase.columnNames(table: String): Set<String> {
-            val names = mutableSetOf<String>()
-            query("PRAGMA table_info(`$table`)").use { c ->
-                val idx = c.getColumnIndex("name")
-                while (c.moveToNext()) names += c.getString(idx)
-            }
-            return names
-        }
     }
 }

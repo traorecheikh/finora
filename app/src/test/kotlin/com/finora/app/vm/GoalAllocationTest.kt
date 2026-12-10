@@ -6,7 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.YearMonth
 
 class GoalAllocationTest {
 
@@ -27,25 +26,66 @@ class GoalAllocationTest {
 
     @Test
     fun `total allocation never exceeds balance and negative balance allocates nothing`() {
-        val goals = listOf(goal(1, 50_000, current = 40_000), goal(2, 50_000, priority = 1, current = 40_000))
-        assertEquals(60_000L, GoalAllocation.allocate(goals, 60_000).values.sumOf { it.allocated })
-        assertEquals(0L, GoalAllocation.allocate(goals, -10_000).values.sumOf { it.allocated })
+        val goals = listOf(goal(1, 50_000), goal(2, 50_000, priority = 1))
+        assertEquals(60_000L, GoalAllocation.allocate(goals, 60_000).values.sumOf { it.reserved })
+        assertEquals(0L, GoalAllocation.allocate(goals, -10_000).values.sumOf { it.reserved })
+    }
+
+    private fun closed(id: Long, target: Long, kept: Long = target) =
+        goal(id, target).copy(isCompleted = true, currentAmount = kept)
+
+    @Test
+    fun `a reached goal stays reached when the balance drops`() {
+        val goals = listOf(closed(1, 150_000), goal(2, 500_000))
+        val r = GoalAllocation.allocate(goals, 100_000)
+        assertTrue(r[1]!!.isCompleted)
+        assertEquals(150_000L, r[1]!!.allocated)
+        assertEquals(100_000L, r[1]!!.reserved)
+        assertEquals(0L, r[2]!!.allocated)
     }
 
     @Test
-    fun `explicit contributions are honoured before the waterfall`() {
-        val goals = listOf(goal(1, 100_000, priority = 0), goal(2, 100_000, priority = 1, current = 30_000))
-        val result = GoalAllocation.allocate(goals, 50_000)
-        assertEquals(30_000L, result[2]!!.allocated)
-        assertEquals(20_000L, result[1]!!.allocated)
+    fun `a closed goal keeps its money aside before open goals`() {
+        val r = GoalAllocation.allocate(listOf(goal(1, 500_000), closed(2, 150_000)), 400_000)
+        assertEquals(150_000L, r[2]!!.reserved)
+        assertEquals(250_000L, r[1]!!.allocated)
     }
 
     @Test
-    fun `same priority is ordered by nearest deadline`() {
-        val goals = listOf(goal(1, 100_000, deadline = 2_000L), goal(2, 100_000, deadline = 1_000L))
+    fun `money used frees it for the other goals, the goal stays reached`() {
+        val released = GoalAllocation.release(closed(1, 150_000))
+        val r = GoalAllocation.allocate(listOf(released, goal(2, 500_000)), 400_000)
+        assertTrue(r[1]!!.isCompleted)
+        assertEquals(0L, r[1]!!.reserved)
+        assertEquals(400_000L, r[2]!!.allocated)
+    }
+
+    @Test
+    fun `goals the balance covers are closed once, with their target kept aside`() {
+        val goals = listOf(goal(1, 100_000), goal(2, 300_000), closed(3, 50_000))
+        val toClose = GoalAllocation.toClose(goals, 200_000)
+        assertEquals(listOf(1L), toClose.map { it.id })
+        assertTrue(toClose[0].isCompleted)
+        assertEquals(100_000L, toClose[0].currentAmount)
+    }
+
+    @Test
+    fun `raising a reached goal's target opens it again`() {
+        val edited = GoalAllocation.edit(closed(1, 150_000), "g1", 200_000, null)
+        assertFalse(edited.isCompleted)
+        assertEquals(0L, edited.currentAmount)
+        val lowered = GoalAllocation.edit(closed(1, 150_000), "g1", 100_000, null)
+        assertTrue(lowered.isCompleted)
+        assertEquals(100_000L, lowered.currentAmount)
+    }
+
+    @Test
+    fun `a deadline does not take money from an older goal`() {
+        // Setting a date on goal 2 must not empty goal 1 (it used to drop a reached goal to 0).
+        val goals = listOf(goal(1, 100_000), goal(2, 100_000, deadline = 1_000L))
         val result = GoalAllocation.allocate(goals, 100_000)
-        assertEquals(100_000L, result[2]!!.allocated)
-        assertEquals(0L, result[1]!!.allocated)
+        assertEquals(100_000L, result[1]!!.allocated)
+        assertEquals(0L, result[2]!!.allocated)
     }
 
     @Test
@@ -55,32 +95,5 @@ class GoalAllocationTest {
         assertFalse(result.hasValidTarget)
         assertEquals(0f, result.fraction)
         assertFalse(result.fraction.isNaN())
-    }
-
-    @Test
-    fun `contribution streak grows month to month and resets after a gap`() {
-        val dec = YearMonth.of(2026, 12)
-        var g = goal(1, 100_000)
-        g = GoalAllocation.contribute(g, 10_000, YearMonth.of(2026, 11))
-        assertEquals(1, g.streakCount)
-        g = GoalAllocation.contribute(g, 10_000, dec)
-        assertEquals(2, g.streakCount)
-        g = GoalAllocation.contribute(g, 10_000, dec)
-        assertEquals(2, g.streakCount)
-        assertEquals(30_000L, g.currentAmount)
-        assertEquals(2, GoalAllocation.effectiveStreak(g, YearMonth.of(2027, 1)))
-        assertEquals(0, GoalAllocation.effectiveStreak(g, YearMonth.of(2027, 3)))
-        g = GoalAllocation.contribute(g, 10_000, YearMonth.of(2027, 3))
-        assertEquals(1, g.streakCount)
-    }
-
-    @Test
-    fun `contribution is capped at target and withdraw never goes negative`() {
-        var g = GoalAllocation.contribute(goal(1, 50_000), 80_000, YearMonth.of(2026, 12))
-        assertEquals(50_000L, g.currentAmount)
-        assertTrue(g.isCompleted)
-        g = GoalAllocation.withdraw(g, 70_000)
-        assertEquals(0L, g.currentAmount)
-        assertFalse(g.isCompleted)
     }
 }

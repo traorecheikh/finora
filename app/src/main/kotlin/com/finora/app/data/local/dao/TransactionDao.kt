@@ -208,6 +208,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE metadata LIKE :debtMetadataPattern")
     suspend fun getByMetadataPattern(debtMetadataPattern: String): List<Transaction>
 
+    @Query("SELECT * FROM transactions WHERE recurringRuleId = :recurringRuleId")
+    suspend fun getByRecurringRule(recurringRuleId: Long): List<Transaction>
+
     @Query("UPDATE transactions SET recurringRuleId = NULL WHERE recurringRuleId = :recurringRuleId")
     suspend fun unlinkRecurringRule(recurringRuleId: Long)
 
@@ -228,6 +231,13 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET categoryId = :targetCategoryId WHERE categoryId = :sourceCategoryId")
     suspend fun reassignTransactions(sourceCategoryId: Long, targetCategoryId: Long)
+
+    /** Net of one time window (income minus expenses), for the day headers of Opérations. */
+    @Query(
+        "SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountPositive ELSE -amountPositive END), 0) " +
+            "FROM transactions WHERE occurredAt >= :startMs AND occurredAt < :endMs"
+    )
+    fun observeNetBetween(startMs: Long, endMs: Long): Flow<Long>
 
     @Query("SELECT SUM(amountPositive) FROM transactions WHERE type = :type")
     fun getTotalAmountByType(type: String): Flow<Long?>

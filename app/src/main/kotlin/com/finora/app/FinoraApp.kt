@@ -63,10 +63,10 @@ class FinoraApp : Application(), Configuration.Provider {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 "wave_transactions",
-                "Transactions Wave",
+                "Opérations Wave",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notifications pour les transactions Wave détectées"
+                description = "Propose d'enregistrer chaque paiement Wave détecté."
             }
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }

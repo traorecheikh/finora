@@ -21,6 +21,7 @@ import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.WaveSuggestion
+import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.WaveSuggestionRepository
@@ -141,6 +142,11 @@ class SettingsViewModel @Inject constructor(
     val userName: StateFlow<String?> = preferenceManager.userName
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    /** First name for the greeting on Accueil; blank clears it. */
+    fun setUserName(name: String) {
+        viewModelScope.launch { preferenceManager.setUserName(name.trim().replace(Regex("\\s+"), " ")) }
+    }
+
     val analyticsRefreshLastRunEpochMs: StateFlow<Long?> = preferenceManager.analyticsRefreshLastRunEpochMs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
@@ -161,6 +167,13 @@ class SettingsViewModel @Inject constructor(
 
     fun setDarkMode(enabled: Boolean) {
         viewModelScope.launch { preferenceManager.setDarkMode(enabled) }
+    }
+
+    val themeMode: StateFlow<String> = preferenceManager.themeMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.finora.app.data.local.datastore.THEME_SYSTEM)
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch { preferenceManager.setThemeMode(mode) }
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
@@ -210,8 +223,26 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferenceManager.setInsightGhostSubscriptionEnabled(enabled) }
     }
 
+    private val _paydayMessages = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** One short French line when changing the payday also moved the salary ("Salaire déplacé au 30"). */
+    val paydayMessages: kotlinx.coroutines.flow.SharedFlow<String> = _paydayMessages
+
+    /**
+     * Saves the payday and moves the monthly incomes anchored on the old payday (the salary) to
+     * the new day, so the salary keeps landing at the start of the budget cycle.
+     */
     fun setPaydayDay(day: Int) {
-        viewModelScope.launch { preferenceManager.setPaydayDay(day) }
+        viewModelScope.launch {
+            val oldDay = preferenceManager.paydayDay.first()
+            preferenceManager.setPaydayDay(day)
+            if (oldDay == day) return@launch
+            val zoneId = ZoneId.systemDefault()
+            val moved = movePaydayRules(
+                recurringRuleRepository.getAllRecurringRules().first(), oldDay, day, java.time.LocalDate.now(zoneId), zoneId
+            )
+            moved.forEach { recurringRuleRepository.insertRecurringRule(it) }
+            paydayMovedMessage(moved, day)?.let { _paydayMessages.tryEmit(it) }
+        }
     }
 
     fun setForecastHorizonDays(days: Int) {
@@ -320,11 +351,11 @@ class SettingsViewModel @Inject constructor(
                 BackupUiState.Failed("Fichier illisible.")
             } else {
                 importJsonUseCase(content).fold(
-                    onSuccess = { BackupUiState.Done("${it.importedCount} transactions importées.") },
+                    onSuccess = { BackupUiState.Done(if (it.importedCount == 1) "1 opération importée." else "${it.importedCount} opérations importées.") },
                     onFailure = { e ->
                         BackupUiState.Failed(
-                            if (e is com.finora.app.domain.usecase.imports.ImportTooLargeException) "Fichier trop gros."
-                            else "Fichier non reconnu."
+                            if (e is com.finora.app.domain.usecase.imports.ImportTooLargeException) "Ce fichier est trop volumineux."
+                            else "Ce fichier n'est pas une sauvegarde Finora."
                         )
                     }
                 )
@@ -431,8 +462,41 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    private companion object {
-        const val EXPORT_PAGE_SIZE = 2_000
+    companion object {
+        private const val EXPORT_PAGE_SIZE = 2_000
+
+        /**
+         * Active monthly incomes anchored on [oldDay], re-anchored on [newDay] (31 = last day of the
+         * month). The next date is the new day in the month of the pending occurrence, or the first
+         * such day from [today] on if that is already past: never in the past, and a salary already
+         * booked this cycle is not booked a second time when the day moves later.
+         */
+        internal fun movePaydayRules(
+            rules: List<RecurringRule>,
+            oldDay: Int,
+            newDay: Int,
+            today: java.time.LocalDate,
+            zoneId: ZoneId,
+        ): List<RecurringRule> {
+            if (oldDay == newDay) return emptyList()
+            val day = newDay.coerceIn(1, 31)
+            fun onDay(month: java.time.YearMonth) = month.atDay(day.coerceAtMost(month.lengthOfMonth()))
+            val fromToday = onDay(java.time.YearMonth.from(today)).let { if (it.isBefore(today)) onDay(java.time.YearMonth.from(today).plusMonths(1)) else it }
+            return rules
+                .filter { it.isActive && it.type == TransactionType.INCOME && it.cadence == Cadence.MONTHLY && it.effectiveAnchorDay(zoneId) == oldDay }
+                .map { rule ->
+                    val pending = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
+                    val sameMonth = onDay(java.time.YearMonth.from(pending))
+                    val next = if (sameMonth.isAfter(fromToday)) sameMonth else fromToday
+                    rule.copy(anchorDay = day, nextDate = next.atStartOfDay(zoneId).toInstant().toEpochMilli())
+                }
+        }
+
+        internal fun paydayMovedMessage(moved: List<RecurringRule>, newDay: Int): String? = when (moved.size) {
+            0 -> null
+            1 -> "${moved[0].label.ifBlank { "Salaire" }} déplacé au $newDay"
+            else -> "${moved.size} revenus déplacés au $newDay"
+        }
     }
 }
 

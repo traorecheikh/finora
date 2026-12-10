@@ -62,6 +62,7 @@ fun MoneyText(
     val resolved = when {
         color.isSpecified -> color
         hidden -> cs.onSurface
+        amount == 0L -> cs.onSurfaceVariant
         tone == FinoraTone.Positive -> cs.positive
         tone == FinoraTone.Negative -> cs.negative
         else -> cs.onSurface

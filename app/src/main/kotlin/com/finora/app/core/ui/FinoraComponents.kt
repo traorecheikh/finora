@@ -1,8 +1,13 @@
 // READY: signatures below are stable; other screens may depend on them.
 package com.finora.app.core.ui
 
+import com.finora.app.ui.theme.accent
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -148,7 +153,8 @@ fun FinoraAmountField(
         visualTransformation = FcfaGroupingTransformation,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = imeAction),
         keyboardActions = KeyboardActions(onAny = { onImeAction() }),
-        textStyle = MaterialTheme.typography.bodyLarge.tabular.copy(color = MaterialTheme.colorScheme.onSurface),
+        // Amounts are typed larger and semibold than ordinary text: the number is the point of the field.
+        textStyle = MaterialTheme.typography.titleMedium.tabular.copy(color = MaterialTheme.colorScheme.onSurface),
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged {
@@ -162,7 +168,9 @@ fun FinoraAmountField(
  * Confirmation dialog. [title] is a question naming the object ("Supprimer 3 dépenses ?"),
  * [body] states the consequence, [confirmLabel] is a verb ("Supprimer"). Dismiss = "Annuler".
  * [destructive] makes the confirm button red (Warning variant).
+ * Shown as a short bottom sheet so both answers are under the thumb.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FinoraConfirmDialog(
     title: String,
@@ -172,26 +180,46 @@ fun FinoraConfirmDialog(
     destructive: Boolean,
     body: String? = null,
     dismissLabel: String = "Annuler",
+    /** False for a plain acknowledgement: one button, never two that do the same thing. */
+    showDismiss: Boolean = true,
 ) {
-    AlertDialog(
+    // A question at the bottom of the screen, not a box in the middle: both answers are full-width
+    // capsules in the thumb zone. The decision comes first; "Annuler" sits just below it.
+    val haptics = rememberFinoraHaptics()
+    LaunchedEffect(Unit) { if (destructive) haptics.tick() }
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = FinoraShapes.dialog,
-        containerColor = MaterialTheme.colorScheme.surface,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp,
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
-        text = body?.let { { Text(it, style = MaterialTheme.typography.bodyLarge) } },
-        dismissButton = { FinoraTextButton(text = dismissLabel, onClick = onDismiss) },
-        confirmButton = {
+        dragHandle = { SheetHandle() },
+        shape = FinoraShapes.sheet,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FinoraSpacing.gutter)
+                .padding(top = FinoraSpacing.s, bottom = FinoraSpacing.l),
+            verticalArrangement = Arrangement.spacedBy(FinoraSpacing.s),
+        ) {
+            Text(
+                title.frTypo(),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (body != null) {
+                Text(body.frTypo(), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(FinoraSpacing.m))
             FinoraButton(
                 onClick = onConfirm,
                 text = confirmLabel,
-                fullWidth = false,
                 variant = if (destructive) FinoraButtonVariant.Warning else FinoraButtonVariant.Primary,
             )
-        },
-    )
+            if (showDismiss) FinoraButton(onClick = onDismiss, text = dismissLabel, variant = FinoraButtonVariant.Secondary)
+        }
+    }
 }
 
 /**
@@ -223,23 +251,28 @@ class FinoraUndoSnackbar(private val host: SnackbarHostState) {
 fun rememberUndoSnackbar(snackbarHostState: SnackbarHostState): FinoraUndoSnackbar =
     remember(snackbarHostState) { FinoraUndoSnackbar(snackbarHostState) }
 
-/** Snackbar host in Finora style: ink bar, square-ish, action in the same colour. Use in every Scaffold. */
+/** Snackbar host: floating 18dp-rounded dark surface, gutter margins, action in sage. Use in every Scaffold. */
 @Composable
 fun FinoraSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
     SnackbarHost(hostState, modifier) { data ->
         Snackbar(
             snackbarData = data,
+            modifier = Modifier.padding(horizontal = FinoraSpacing.gutter - FinoraSpacing.sm, vertical = FinoraSpacing.s),
             shape = FinoraShapes.small,
             containerColor = MaterialTheme.colorScheme.inverseSurface,
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            actionColor = MaterialTheme.colorScheme.inverseOnSurface,
-            actionContentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            actionColor = MaterialTheme.colorScheme.inversePrimary,
+            actionContentColor = MaterialTheme.colorScheme.inversePrimary,
             dismissActionContentColor = MaterialTheme.colorScheme.inverseOnSurface,
         )
     }
 }
 
-/** Empty list placeholder: icon, one short line, optional single action (Secondary button). */
+/**
+ * Empty list placeholder: icon, one short line, optional single action (Secondary button).
+ * Given the room, it sits a little below the middle of the screen (in reach of the thumb, near
+ * the bottom action it points to) rather than stuck under the title.
+ */
 @Composable
 fun FinoraEmptyState(
     icon: ImageVector,
@@ -247,34 +280,71 @@ fun FinoraEmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** One short line of guidance under the title: what to do next. */
+    body: String? = null,
+    /** The section's colour (0 sage, 1 lilac, 2 sand), so an empty Objectifs is lilac like Objectifs. */
+    accent: Int = 0,
 ) {
+    val tone = MaterialTheme.colorScheme.accent(accent)
+    Box(modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.BiasAlignment(0f, 0.2f)) {
     Column(
-        modifier = modifier.fillMaxWidth().padding(vertical = FinoraSpacing.xl, horizontal = FinoraSpacing.l),
+        modifier = Modifier.fillMaxWidth().padding(vertical = FinoraSpacing.xl, horizontal = FinoraSpacing.l),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(FinoraSpacing.m),
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
+        Box(
+            Modifier.size(64.dp).background(tone.container, androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tone.content, modifier = Modifier.size(32.dp))
+        }
+        // Title in full ink, guidance in muted ink: two levels, not two greys.
         Text(
             title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
+        if (body != null) {
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, // solid token: its 6:1 ratio is measured
+                textAlign = TextAlign.Center,
+                modifier = Modifier.offset(y = -FinoraSpacing.s),
+            )
+        }
         if (actionLabel != null && onAction != null) {
             FinoraButton(onClick = onAction, text = actionLabel, variant = FinoraButtonVariant.Secondary, fullWidth = false)
         }
     }
+    }
 }
 
-/** Skeleton placeholder shown while data loads. Announced once as "Chargement". No shimmer. */
+/**
+ * Skeleton placeholder shown while data loads. Announced once as "Chargement". No shimmer.
+ * It waits 250ms before appearing, then fades in: a fast load shows nothing at all instead
+ * of a skeleton blinking for one frame.
+ */
 @Composable
 fun FinoraLoading(modifier: Modifier = Modifier, rows: Int = 3) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); visible = true }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+        modifier = modifier,
+    ) { FinoraLoadingBlocks(rows) }
+}
+
+@Composable
+private fun FinoraLoadingBlocks(rows: Int) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(FinoraSpacing.m)
+            .padding(FinoraSpacing.gutter)
             .semantics { contentDescription = "Chargement" },
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(FinoraSpacing.sm),
     ) {
         SkeletonBlock(Modifier.fillMaxWidth().height(120.dp))
         repeat(rows) { SkeletonBlock(Modifier.fillMaxWidth(if (it % 2 == 0) 0.9f else 0.6f).height(20.dp)) }
@@ -283,13 +353,13 @@ fun FinoraLoading(modifier: Modifier = Modifier, rows: Int = 3) {
 
 @Composable
 private fun SkeletonBlock(modifier: Modifier) {
-    Box(modifier.background(MaterialTheme.colorScheme.surfacePressed, FinoraShapes.small))
+    Box(modifier.background(MaterialTheme.colorScheme.surfacePressed, FinoraShapes.card))
 }
 
 /**
  * Bottom sheet for forms. When [isDirty], drag-down, scrim tap, close button and Back
  * ask "Abandonner les modifications ?" before calling [onDismiss].
- * 12dp top corners, background colour, no tonal elevation.
+ * 28dp top corners, card colour, no tonal elevation.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -317,15 +387,17 @@ fun GuardedBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        // A tall sheet stops under the status bar instead of sliding beneath the clock.
+        modifier = Modifier.statusBarsPadding(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) },
+        dragHandle = { SheetHandle() },
         shape = FinoraShapes.sheet,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !isDirty),
     ) {
         BackHandler(enabled = isDirty) { askDiscard = true }
-        Column(Modifier.fillMaxWidth().padding(horizontal = FinoraSpacing.m).padding(bottom = FinoraSpacing.xl)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = FinoraSpacing.gutter).padding(bottom = FinoraSpacing.xl)) {
             if (title != null) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = FinoraSpacing.m),
@@ -333,11 +405,18 @@ fun GuardedBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        title,
+                        title.frTypo(),
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f).semantics { heading() },
                     )
-                    FinoraIconButton(onClick = requestClose, icon = Icons.Rounded.Close, contentDescription = "Fermer")
+                    FinoraIconButton(
+                        onClick = requestClose,
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "Fermer",
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        size = 40.dp,
+                        iconSize = 20.dp,
+                    )
                 }
             }
             content()
@@ -347,6 +426,7 @@ fun GuardedBottomSheet(
     if (askDiscard) {
         FinoraConfirmDialog(
             title = "Abandonner les modifications ?",
+            body = "Ce que vous avez saisi sera perdu.",
             confirmLabel = "Abandonner",
             dismissLabel = "Continuer",
             destructive = true,
@@ -374,11 +454,14 @@ fun FinoraTopBar(
             Spacer(Modifier.size(12.dp))
         }
         Text(
-            title,
+            title.frTypo(),
             style = MaterialTheme.typography.titleLarge,
+            maxLines = 2,
             modifier = Modifier.weight(1f).padding(vertical = FinoraSpacing.s).semantics { heading() },
         )
         actions()
+        // Text actions ("Historique") end on the gutter instead of touching the screen edge.
+        Spacer(Modifier.size(FinoraSpacing.gutter - FinoraSpacing.xs))
     }
 }
 
@@ -396,7 +479,7 @@ fun FinoraTimePickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = FinoraShapes.dialog,
-        containerColor = cs.surface,
+        containerColor = cs.surfaceContainer,
         tonalElevation = 0.dp,
         title = { Text("Heure", style = MaterialTheme.typography.titleLarge) },
         text = {
@@ -427,4 +510,24 @@ private fun AmountFieldPreview() = FinoraTheme {
         FinoraAmountField(value = "", onValueChange = {}, label = "Montant", error = "Entrez un montant")
         FinoraEmptyState(icon = Icons.Rounded.Close, title = "Aucune dépense ce mois-ci", actionLabel = "Ajouter une dépense", onAction = {})
     }
+}
+
+/**
+ * Quiet note under a capped text field, shown only in the last quarter of the limit, so a name
+ * is never cut off without warning: "Encore 5 caractères" … "Longueur maximale atteinte".
+ */
+@Composable
+fun ColumnScope.CharactersLeft(length: Int, max: Int) {
+    if (length < max * 3 / 4) return
+    val left = (max - length).coerceAtLeast(0)
+    Text(
+        when (left) {
+            0 -> "Longueur maximale atteinte"
+            1 -> "Encore 1 caractère"
+            else -> "Encore $left caractères"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.align(Alignment.End),
+    )
 }

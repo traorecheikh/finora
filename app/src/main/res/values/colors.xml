@@ -1,4 +1,6 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- Ivory canvas from /DESIGN.md, behind the launcher mark. -->
+    <color name="ic_launcher_background">#F3F1EB</color>
 </resources>

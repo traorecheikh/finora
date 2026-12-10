@@ -17,7 +17,9 @@ data class Budget(
 data class BudgetStatus(
     val budget: Budget,
     val spent: Long,
-    val effectiveLimit: Long = budget.limitAmount
+    val effectiveLimit: Long = budget.limitAmount,
+    /** Days left in the current period, today included (null when unknown). */
+    val daysLeft: Int? = null,
 ) {
     val isOverBudget: Boolean get() = spent > effectiveLimit
 }

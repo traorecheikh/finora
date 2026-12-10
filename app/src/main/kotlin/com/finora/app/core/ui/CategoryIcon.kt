@@ -1,5 +1,9 @@
 package com.finora.app.core.ui
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import com.finora.app.ui.theme.accent
 import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Category
@@ -15,7 +19,9 @@ import coil3.request.crossfade
 fun CategoryIcon(
     iconPath: String?,
     contentDescription: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Tint of the generic fallback glyph (the illustrated icons keep their own colours). */
+    fallbackTint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
 ) {
     val context = LocalContext.current
     val fallbackIcon = Icons.Default.Category
@@ -35,8 +41,25 @@ fun CategoryIcon(
         Icon(
             imageVector = fallbackIcon,
             contentDescription = contentDescription,
-            modifier = modifier
+            modifier = modifier,
+            tint = if (fallbackTint == androidx.compose.ui.graphics.Color.Unspecified) androidx.compose.material3.LocalContentColor.current else fallbackTint,
         )
+    }
+}
+
+/**
+ * A category's icon on its 44dp tile, the same footprint and radius as [IconBubble]. The tile
+ * colour (sage, lilac or sand) comes from the category id, so a category keeps one colour on
+ * every screen: Opérations, Accueil, Catégories, Paiements récurrents. Decorative.
+ */
+@Composable
+fun CategoryTile(categoryId: Long?, iconPath: String?, modifier: Modifier = Modifier) {
+    val tone = androidx.compose.material3.MaterialTheme.colorScheme.accent((categoryId ?: 0L).hashCode())
+    androidx.compose.foundation.layout.Box(
+        modifier.size(44.dp).background(tone.container, com.finora.app.ui.theme.FinoraShapes.tag),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        CategoryIcon(iconPath, null, Modifier.size(24.dp), fallbackTint = tone.content)
     }
 }
 

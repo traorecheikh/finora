@@ -14,6 +14,7 @@ import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import com.finora.app.domain.model.TransactionType
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -38,9 +39,9 @@ class ProcessRecurringRulesUseCase @Inject constructor(
     private val debtRepository: DebtRepository
 ) {
     suspend operator fun invoke() = withContext(Dispatchers.IO) {
-        val rules = recurringRuleRepository.getAllRecurringRules().first()
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
+        val rules = fileUncategorisedRules(repairIncomeEndDates(recurringRuleRepository.getAllRecurringRules().first(), zoneId, today))
         val fallbackCategoryId = resolveDefaultCategoryIdUseCase()
         val backfillFloor = today.minusDays(MAX_BACKFILL_DAYS)
 
@@ -69,12 +70,53 @@ class ProcessRecurringRulesUseCase @Inject constructor(
         var allDebts: List<Debt>? = null
 
         dueRules.forEach { snapshot ->
-            processRule(snapshot, zoneId, today, backfillFloor, fallbackCategoryId, bookedDaysByRule[snapshot.id].orEmpty()) {
+            // No category on the rule: guess from its name ("Salaire" → Salaire, "Loyer" → Logement)
+            // before falling back to "Sans catégorie".
+            val ruleFallback = if (snapshot.categoryId == null) resolveDefaultCategoryIdUseCase(snapshot.label) else fallbackCategoryId
+            processRule(snapshot, zoneId, today, backfillFloor, ruleFallback, bookedDaysByRule[snapshot.id].orEmpty()) {
                 snapshot.debtId?.let { debtRepository.getDebtById(it) }
                     ?: (allDebts ?: debtRepository.getAllDebts().first().also { allDebts = it })
                         .firstOrNull { it.recurringRuleId == snapshot.id }
             }
         }
+    }
+
+    /**
+     * Older versions saved an income's "Prochain versement" as its end date, so a salary stopped
+     * after one payment and the forecast dropped it. No income takes an end date from the sheet,
+     * so on any income that is not tied to a debt the end date is cleared, and a pay date still
+     * ahead becomes the next occurrence (and the anchor day). Runs until no rule needs it.
+     */
+    private suspend fun repairIncomeEndDates(rules: List<RecurringRule>, zoneId: ZoneId, today: LocalDate): List<RecurringRule> {
+        val suspects = rules.filter { it.type == TransactionType.INCOME && it.echeanceDate != null && it.debtId == null }
+        if (suspects.isEmpty()) return rules
+        val debtLinked = debtRepository.getAllDebts().first().mapNotNull { it.recurringRuleId }.toSet()
+        val repaired = suspects.filter { it.id !in debtLinked }.associate { rule ->
+            val payDate = Instant.ofEpochMilli(rule.echeanceDate!!).atZone(zoneId).toLocalDate()
+            val next = rule.nextLocalDate(zoneId)
+            val fixed = if (payDate.isAfter(today) && (next == null || payDate.isBefore(next))) {
+                rule.copy(echeanceDate = null, nextDate = payDate.atStartOfDay(zoneId).toInstant().toEpochMilli(), anchorDay = payDate.dayOfMonth)
+            } else rule.copy(echeanceDate = null)
+            recurringRuleRepository.insertRecurringRule(fixed)
+            rule.id to fixed
+        }
+        return rules.map { repaired[it.id] ?: it }
+    }
+
+    /**
+     * Rules saved without a category (older versions) get one from their name when it says
+     * something ("Loyer" → Logement), so the list shows the right tile; debt rules and names that
+     * match nothing keep none. A rule is looked at again only while it has no category.
+     */
+    private suspend fun fileUncategorisedRules(rules: List<RecurringRule>): List<RecurringRule> {
+        val bare = rules.filter { it.categoryId == null && it.debtId == null }
+        if (bare.isEmpty()) return rules
+        val fallback = resolveDefaultCategoryIdUseCase()
+        val filed = bare.mapNotNull { rule ->
+            val id = resolveDefaultCategoryIdUseCase(rule.label).takeIf { it != fallback } ?: return@mapNotNull null
+            rule.copy(categoryId = id).also { recurringRuleRepository.insertRecurringRule(it) }
+        }.associateBy { it.id }
+        return rules.map { filed[it.id] ?: it }
     }
 
     private suspend fun processRule(
@@ -111,7 +153,10 @@ class ProcessRecurringRulesUseCase @Inject constructor(
                         categoryId = snapshot.categoryId ?: debt?.categoryId ?: fallbackCategoryId,
                         recurringRuleId = snapshot.id,
                         source = "recurring",
-                        note = "Auto: ${snapshot.label}"
+                        // The rule's name is the title ("Salaire", not "Auto: Salaire"); the note
+                        // says where it came from.
+                        merchant = snapshot.label,
+                        note = "Paiement récurrent"
                     )
                     if (debtRemaining != null) {
                         debtRemaining -= amount

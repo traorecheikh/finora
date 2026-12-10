@@ -1,5 +1,6 @@
 package com.finora.app.ui.navigation
 
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
@@ -23,7 +24,6 @@ import com.finora.app.features.debts.DebtsScreen
 import com.finora.app.features.goals.GoalDetailScreen
 import com.finora.app.features.goals.GoalsScreen
 import com.finora.app.features.home.HomeScreen
-import com.finora.app.features.migration.MigrationScreen
 import com.finora.app.features.onboarding.OnboardingScreen
 import com.finora.app.features.plans.PlansScreen
 import com.finora.app.features.recurring.RecurringRulesScreen
@@ -59,9 +59,8 @@ sealed interface Screen {
     @Serializable data object Goals : Screen
     @Serializable data object Settings : Screen
     @Serializable data object Budgets : Screen
-    @Serializable data object RecurringRules : Screen
+    @Serializable data class RecurringRules(val addSalary: Boolean = false) : Screen
     @Serializable data object Categories : Screen
-    @Serializable data object Migration : Screen
     @Serializable data object BudgetHistory : Screen
     @Serializable data class GoalDetail(val goalId: Long) : Screen
     @Serializable data object Debts : Screen
@@ -97,8 +96,7 @@ fun FinoraNavHost(
                     navController.navigate(Screen.Home) {
                         popUpTo(Screen.Onboarding) { inclusive = true }
                     }
-                },
-                onNavigateToMigration = { navController.navigate(Screen.Migration) }
+                }
             )
         }
         composable<Screen.Home> {
@@ -111,7 +109,17 @@ fun FinoraNavHost(
                 onNavigateToBilan = { navController.navigate(Screen.Bilan) },
                 onNavigateToCapacity = { navController.navigate(Screen.Capacity) },
                 onNavigateToAssistant = { navController.navigate(Screen.Assistant()) },
+                onNavigateToGoals = { navController.navigate(Screen.Goals) },
+                onNavigateToRecurring = { navController.navigate(Screen.RecurringRules(addSalary = true)) },
                 onOpenTransaction = { id -> navController.navigate(Screen.TransactionDetail(transactionId = id)) },
+                // Same move as the tab bar: the Opérations tab keeps its own state.
+                onNavigateToTransactions = {
+                    navController.navigate(Screen.Transactions()) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
             )
         }
         composable<Screen.Transactions> { entry ->
@@ -141,7 +149,7 @@ fun FinoraNavHost(
                 onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
                 onNavigateToGoals = { navController.navigate(Screen.Goals) },
                 onNavigateToDebts = { navController.navigate(Screen.Debts) },
-                onNavigateToRecurring = { navController.navigate(Screen.RecurringRules) },
+                onNavigateToRecurring = { navController.navigate(Screen.RecurringRules()) },
                 onNavigateToCategories = { navController.navigate(Screen.Categories) },
                 onNavigateToCapacity = { navController.navigate(Screen.Capacity) },
             )
@@ -154,7 +162,7 @@ fun FinoraNavHost(
             )
         }
         composable<Screen.Capacity> {
-            CapacityScreen(onNavigateBack = back)
+            CapacityScreen(onNavigateBack = back, onNavigateToRecurring = { navController.navigate(Screen.RecurringRules()) })
         }
         composable<Screen.TransactionDetail> {
             val detailRoute: Screen.TransactionDetail = it.toRoute()
@@ -177,7 +185,9 @@ fun FinoraNavHost(
                 onDoneWithMessage = { message ->
                     if (returnsToJournal) previous?.savedStateHandle?.set(KEY_FLASH, message)
                     navController.navigateUp()
-                }
+                },
+                onOpenRecurring = { navController.navigate(Screen.RecurringRules()) },
+                onOpenDebt = { id -> navController.navigate(Screen.DebtDetail(id)) },
             )
         }
         composable<Screen.WaveInbox> {
@@ -194,31 +204,38 @@ fun FinoraNavHost(
                 initialPrompt = assistantRoute.initialPrompt,
                 onNavigateToTransactions = { navController.navigate(Screen.Transactions()) },
                 onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
-                onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
+                onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules()) },
                 onNavigateToGoals = { navController.navigate(Screen.Goals) },
                 onNavigateToForecast = { navController.navigate(Screen.Bilan) },
+                onNavigateToDebts = { navController.navigate(Screen.Debts) },
                 onToggleBottomBar = onToggleBottomBar,
                 onNavigateBack = back,
             )
         }
         composable<Screen.Goals> {
+            val handle = it.savedStateHandle
+            val flash by handle.getStateFlow<String?>(KEY_FLASH, null).collectAsState()
             GoalsScreen(
+                flashMessage = flash,
+                onFlashShown = { handle[KEY_FLASH] = null },
                 onNavigateBack = back,
                 onNavigateToDetail = { goalId -> navController.navigate(Screen.GoalDetail(goalId)) },
                 onNavigateToDebts = { navController.navigate(Screen.Debts) }
             )
         }
         composable<Screen.GoalDetail> {
-            GoalDetailScreen(onNavigateBack = back)
+            GoalDetailScreen(onNavigateBack = back, onDeleted = { msg ->
+                navController.previousBackStackEntry?.savedStateHandle?.set(KEY_FLASH, msg)
+                navController.navigateUp()
+            })
         }
         composable<Screen.Settings> {
             SettingsScreen(
                 onNavigateBack = back,
                 onNavigateToBudgets = { navController.navigate(Screen.Budgets) },
-                onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules) },
+                onNavigateToRecurringRules = { navController.navigate(Screen.RecurringRules()) },
                 onNavigateToCategories = { navController.navigate(Screen.Categories) },
-                onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) },
-                onNavigateToMigration = { navController.navigate(Screen.Migration) }
+                onNavigateToWaveInbox = { navController.navigate(Screen.WaveInbox) }
             )
         }
         composable<Screen.Budgets> {
@@ -230,30 +247,27 @@ fun FinoraNavHost(
         composable<Screen.BudgetHistory> {
             BudgetHistoryScreen(onNavigateBack = back)
         }
-        composable<Screen.RecurringRules> {
-            RecurringRulesScreen(onNavigateBack = back)
+        composable<Screen.RecurringRules> { entry ->
+            RecurringRulesScreen(onNavigateBack = back, addSalary = entry.toRoute<Screen.RecurringRules>().addSalary)
         }
         composable<Screen.Categories> {
             CategoriesScreen(onNavigateBack = back)
         }
-        composable<Screen.Migration> {
-            MigrationScreen(
-                onNavigateBack = back,
-                onSuccess = {
-                    navController.navigate(Screen.Home) {
-                        popUpTo(Screen.Migration) { inclusive = true }
-                    }
-                }
-            )
-        }
         composable<Screen.Debts> {
+            val handle = it.savedStateHandle
+            val flash by handle.getStateFlow<String?>(KEY_FLASH, null).collectAsState()
             DebtsScreen(
+                flashMessage = flash,
+                onFlashShown = { handle[KEY_FLASH] = null },
                 onNavigateBack = back,
                 onNavigateToDetail = { debtId -> navController.navigate(Screen.DebtDetail(debtId)) }
             )
         }
         composable<Screen.DebtDetail> {
-            DebtDetailScreen(onNavigateBack = back)
+            DebtDetailScreen(onNavigateBack = back, onDeleted = { msg ->
+                navController.previousBackStackEntry?.savedStateHandle?.set(KEY_FLASH, msg)
+                navController.navigateUp()
+            })
         }
     }
 }

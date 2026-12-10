@@ -110,4 +110,22 @@ class PurchasingPowerTest {
         assertEquals(108_625L, PurchasingPower.monthlyAmount(rule(1, TransactionType.EXPENSE, 25_000, Cadence.WEEKLY)))
         assertEquals(150_000L, PurchasingPower.monthlyAmount(rule(1, TransactionType.EXPENSE, 5_000, Cadence.DAILY)))
     }
+
+    @Test fun `a manual payment of a debt spread by deadline is not counted again as day-to-day spending`() {
+        val d = Debt(id = 7, label = "Ami", counterparty = "Moussa", direction = DebtDirection.I_OWE, originalAmount = 300_000, remainingAmount = 200_000, createdAt = 0, deadlineDate = ms(LocalDate.of(2027, 2, 15)))
+        val payment = tx(10, 100_000).copy(metadata = mapOf(com.finora.app.domain.repository.TransactionRepository.METADATA_DEBT_ID to "7"))
+        val b = PurchasingPower.from(emptyList(), listOf(d), listOf(payment, tx(3, 30_440)), 600_000L, today, zone)
+        assertEquals(100_000L, b.loanRepayments) // 200 000 over Dec -> Feb
+        assertEquals((30_440 / (90 / 30.44)).toLong(), b.dailySpending)
+    }
+
+    @Test fun `a rule whose end date is past no longer counts`() {
+        val ended = rule(1, TransactionType.EXPENSE, 50_000).copy(echeanceDate = ms(today.minusDays(1)))
+        val endsToday = rule(2, TransactionType.EXPENSE, 20_000).copy(echeanceDate = ms(today))
+        val oldSalary = rule(3, TransactionType.INCOME, 900_000).copy(echeanceDate = ms(today.minusMonths(2)))
+        val salary = rule(4, TransactionType.INCOME, 600_000)
+        val b = PurchasingPower.from(listOf(ended, endsToday, oldSalary, salary), emptyList(), emptyList(), null, today, zone)
+        assertEquals(20_000L, b.fixedCharges)
+        assertEquals(600_000L, b.income)
+    }
 }

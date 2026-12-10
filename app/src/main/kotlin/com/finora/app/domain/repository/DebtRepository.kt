@@ -34,6 +34,18 @@ interface DebtRepository {
         throw UnsupportedOperationException("recordPayment")
 
     /**
+     * Edits a debt in one DB transaction: [change] gets the current row and returns the new one
+     * (id kept). When the edit settles the debt, its repayment rule is stopped.
+     * Returns the saved debt, or null when it no longer exists.
+     */
+    suspend fun updateDebt(id: Long, change: (Debt) -> Debt): Debt? {
+        val current = getDebtById(id) ?: return null
+        val updated = change(current).copy(id = id)
+        insertDebt(updated)
+        return updated
+    }
+
+    /**
      * Deletes the debt and its repayment rule but keeps every booked payment:
      * transactions are unlinked (metadata debt_id removed, recurringRuleId cleared).
      */

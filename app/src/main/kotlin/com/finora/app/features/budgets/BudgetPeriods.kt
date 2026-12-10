@@ -67,17 +67,22 @@ object BudgetPeriods {
 
     /**
      * Status for the current period. CARRYOVER adds what was left (or removes the
-     * overspend) of the previous period only. It does not depend on Budget.createdAt,
-     * so restoring a backup (which resets createdAt) keeps the carryover.
+     * overspend) of the previous period only, and only when the budget already existed
+     * then: a budget created during the current period starts at its plain limit instead
+     * of limit + an untouched (fully "unspent") previous period.
+     * Backups keep Budget.createdAt (restore copies the column), so a restored budget keeps
+     * its carryover; only a backup without that column gets "now" and loses one carry.
      */
     fun status(budget: Budget, expenses: List<Transaction>, payday: Int, today: LocalDate, zoneId: ZoneId): BudgetStatus {
         val current = window(budget.period, payday, today)
         val spent = spentIn(budget, expenses, current, zoneId)
-        val carry = if (budget.rolloverPolicy == RolloverPolicy.CARRYOVER) {
-            val previous = window(budget.period, payday, today, 1)
+        val previous = window(budget.period, payday, today, 1)
+        val existedBefore = budget.createdAt < previous.endMs(zoneId)
+        val carry = if (budget.rolloverPolicy == RolloverPolicy.CARRYOVER && existedBefore) {
             budget.limitAmount - spentIn(budget, expenses, previous, zoneId)
         } else 0L
-        return BudgetStatus(budget = budget, spent = spent, effectiveLimit = budget.limitAmount + carry)
+        val daysLeft = java.time.temporal.ChronoUnit.DAYS.between(today, current.endExclusive).toInt().coerceAtLeast(1)
+        return BudgetStatus(budget = budget, spent = spent, effectiveLimit = budget.limitAmount + carry, daysLeft = daysLeft)
     }
 
     fun statuses(budgets: List<Budget>, expenses: List<Transaction>, payday: Int, today: LocalDate, zoneId: ZoneId): List<BudgetStatus> =

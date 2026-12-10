@@ -12,60 +12,69 @@ data class GoalProgress(
     val fraction: Float,
     val isCompleted: Boolean,
     /** False when targetAmount <= 0: never shown as completed, never NaN. */
-    val hasValidTarget: Boolean
+    val hasValidTarget: Boolean,
+    /** Part of the balance this goal actually holds (a closed goal whose money was used: 0). */
+    val reserved: Long = allocated,
 )
 
 /**
- * Single allocation rule shared by Goals, Goal detail, Home and the report.
+ * Single allocation rule shared by Goals, Goal detail, Home, Plans and the report.
  *
- * Money is never counted twice: the sum of all allocations is <= max(0, balance).
- * 1. Explicit contributions (Goal.currentAmount, written by contribute/withdraw) are
- *    honoured first, in goal order, capped by target and by what is left.
- * 2. Remaining balance fills goals as a waterfall in the same order.
- * Order: priority asc, then nearest deadline (no deadline last), then id.
+ * There are no separate accounts: goals share the user's balance.
+ * - A goal that is reached is closed for good ([Goal.isCompleted]). It stays "Atteint" even if
+ *   the balance drops later, and keeps its money aside ([Goal.currentAmount]) until the user says
+ *   it was used ([release]); then it reserves nothing but is still shown as reached.
+ * - Closed goals are served first, then open goals fill one after the other from what is left,
+ *   oldest first, so no money is counted twice and editing one goal never empties another.
+ * Order: priority asc, then creation (id).
  */
 object GoalAllocation {
 
     fun order(goals: List<Goal>): List<Goal> = goals.sortedWith(
         compareBy<Goal> { it.priority }
-            .thenBy { it.deadline ?: Long.MAX_VALUE }
             .thenBy { it.id }
     )
 
     fun allocate(goals: List<Goal>, balance: Long): Map<Long, GoalProgress> {
         val ordered = order(goals)
         var pool = balance.coerceAtLeast(0L)
-        val allocated = LinkedHashMap<Long, Long>()
+        val result = LinkedHashMap<Long, GoalProgress>()
 
-        // Pass 1: earmarked contributions.
-        for (goal in ordered) {
-            val target = goal.targetAmount.coerceAtLeast(0L)
-            val earmark = goal.currentAmount.coerceIn(0L, target).coerceAtMost(pool)
-            allocated[goal.id] = earmark
-            pool -= earmark
+        // Closed goals: reached for good, they take what they keep aside first.
+        for (goal in ordered.filter { it.isCompleted && it.targetAmount > 0L }) {
+            val reserved = goal.currentAmount.coerceIn(0L, goal.targetAmount).coerceAtMost(pool)
+            pool -= reserved
+            result[goal.id] = GoalProgress(goal.id, goal.targetAmount, 1f, isCompleted = true, hasValidTarget = true, reserved = reserved)
         }
-        // Pass 2: waterfall of what is left.
-        for (goal in ordered) {
-            if (pool <= 0L) break
-            val target = goal.targetAmount.coerceAtLeast(0L)
-            val current = allocated[goal.id] ?: 0L
-            val add = (target - current).coerceAtLeast(0L).coerceAtMost(pool)
-            allocated[goal.id] = current + add
-            pool -= add
-        }
-
-        return ordered.associate { goal ->
+        // Open goals fill from what is left, one after the other.
+        for (goal in ordered.filter { it.id !in result }) {
             val valid = goal.targetAmount > 0L
-            val amount = allocated[goal.id] ?: 0L
-            goal.id to GoalProgress(
+            val amount = if (valid) goal.targetAmount.coerceAtMost(pool) else 0L
+            pool -= amount
+            result[goal.id] = GoalProgress(
                 goalId = goal.id,
                 allocated = amount,
                 fraction = if (valid) (amount.toDouble() / goal.targetAmount.toDouble()).coerceIn(0.0, 1.0).toFloat() else 0f,
                 isCompleted = valid && amount >= goal.targetAmount,
-                hasValidTarget = valid
+                hasValidTarget = valid,
+                reserved = amount,
             )
         }
+        return ordered.associate { it.id to result.getValue(it.id) }
     }
+
+    /**
+     * Open goals the balance now covers, closed: reached for good with their target kept aside.
+     * Saved by whoever observes the goals, so "Atteint" never goes back to 0 after a purchase.
+     */
+    fun toClose(goals: List<Goal>, balance: Long): List<Goal> {
+        val progress = allocate(goals, balance)
+        return goals.filter { !it.isCompleted && progress[it.id]?.isCompleted == true }
+            .map { it.copy(isCompleted = true, currentAmount = it.targetAmount) }
+    }
+
+    /** "J'ai utilisé cet argent": the goal stays reached but no longer keeps money aside. */
+    fun release(goal: Goal): Goal = goal.copy(currentAmount = 0L)
 
     /** Goals copied with their allocated amount / completion, in allocation order. */
     fun applyTo(goals: List<Goal>, balance: Long): List<Goal> {
@@ -86,35 +95,19 @@ object GoalAllocation {
     }.getOrNull()
 
     /**
-     * Applies a contribution of [amount] (> 0). The earmark is capped at the target.
-     * Streak: +1 when the previous contribution was last month, unchanged in the same
-     * month, reset to 1 otherwise.
+     * New name, target and deadline. A closed goal whose target is raised opens again (and fills
+     * from the balance like the others); lowered, it stays reached and keeps less aside.
      */
-    fun contribute(goal: Goal, amount: Long, now: YearMonth): Goal {
-        require(amount > 0L) { "amount must be > 0" }
-        val target = goal.targetAmount.coerceAtLeast(0L)
-        val current = goal.currentAmount.coerceIn(0L, target)
-        // current + amount could overflow Long: compare against what is left instead.
-        val newAmount = if (amount >= target - current) target else current + amount
-        val last = goal.lastContributionMonth?.let { fromMonthKey(it) }
-        val newStreak = when {
-            last == now -> goal.streakCount.coerceAtLeast(1)
-            last == now.minusMonths(1) -> goal.streakCount + 1
-            else -> 1
-        }
+    fun edit(goal: Goal, name: String, targetAmount: Long, deadline: Long?): Goal {
+        require(targetAmount > 0L) { "targetAmount must be > 0" }
+        val reopen = goal.isCompleted && targetAmount > goal.targetAmount
         return goal.copy(
-            currentAmount = newAmount,
-            streakCount = newStreak,
-            lastContributionMonth = monthKey(now),
-            isCompleted = target > 0L && newAmount >= target
+            name = name.trim(),
+            targetAmount = targetAmount,
+            deadline = deadline,
+            isCompleted = goal.isCompleted && !reopen,
+            currentAmount = if (goal.isCompleted && !reopen) goal.currentAmount.coerceIn(0L, targetAmount) else 0L,
         )
-    }
-
-    /** Removes up to [amount] (> 0) from the goal's earmark. Streak is kept. */
-    fun withdraw(goal: Goal, amount: Long): Goal {
-        require(amount > 0L) { "amount must be > 0" }
-        val newAmount = (goal.currentAmount - amount).coerceAtLeast(0L)
-        return goal.copy(currentAmount = newAmount, isCompleted = false)
     }
 
     /** Streak is broken when no contribution happened this month or last month. */

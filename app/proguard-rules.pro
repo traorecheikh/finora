@@ -25,7 +25,7 @@
 -dontwarn androidx.room.paging.**
 
 # ---------------------------------------------------------------------------
-# kotlinx.serialization (snapshots, Koala import, JSON import/export, nav args)
+# kotlinx.serialization (snapshots, JSON import/export, nav args)
 # ---------------------------------------------------------------------------
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt

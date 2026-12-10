@@ -39,6 +39,33 @@ class BudgetViewModel @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val preferenceManager: com.finora.app.data.local.datastore.PreferenceManager
 ) : ViewModel() {
+    /** Raised after each successful save; the screen plays the success haptic then. */
+    val saveSignal = com.finora.app.core.ui.SaveSignal()
+
+    /**
+     * What was spent last calendar month, for the whole budget or one category: shown as a
+     * reference when choosing a limit, so the number is grounded in real spending.
+     */
+    /** Expenses of the last 30 days by category, to rank and annotate the category choice. */
+    suspend fun spentByCategoryLast30Days(): Map<Long, Long> {
+        val from = java.time.LocalDate.now().minusDays(30).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        return transactionRepository.getTransactionsSince(from)
+            .filter { it.type == com.finora.app.domain.model.TransactionType.EXPENSE && it.categoryId != null }
+            .groupBy { it.categoryId!! }
+            .mapValues { (_, txs) -> txs.sumOf { it.amountPositive } }
+    }
+
+    suspend fun spentLastMonth(categoryId: Long?): Long {
+        val zone = java.time.ZoneId.systemDefault()
+        val first = java.time.YearMonth.now().minusMonths(1).atDay(1)
+        val from = first.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = first.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return transactionRepository.getTransactionsSince(from)
+            .filter { it.occurredAt < to && it.type == com.finora.app.domain.model.TransactionType.EXPENSE }
+            .filter { categoryId == null || it.categoryId == categoryId }
+            .sumOf { it.amountPositive }
+    }
+
 
     val categories: StateFlow<List<Category>> = categoryRepository.getAllCategories()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -52,13 +79,22 @@ class BudgetViewModel @Inject constructor(
         transactionRepository.observeExpensesSince(from.atStartOfDay(zoneId).toInstant().toEpochMilli())
     }
 
-    val budgetStatuses: StateFlow<List<BudgetStatus>> = combine(
+    /** null until the first database answer, so the screen never flashes its empty state. */
+    private val loadedStatuses: StateFlow<List<BudgetStatus>?> = combine(
         budgetRepository.getAllBudgets(),
         recentExpenses,
         preferenceManager.paydayDay
     ) { budgets, expenses, payday ->
         BudgetPeriods.statuses(budgets, expenses, payday, LocalDate.now(zoneId), zoneId)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val budgetStatuses: StateFlow<List<BudgetStatus>> = loadedStatuses
+        .map { it.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val isLoading: StateFlow<Boolean> = loadedStatuses
+        .map { it == null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     /** Net flow (income - expense) of the current payday cycle. */
     val monthlyNetFlow: StateFlow<Long> = preferenceManager.paydayDay.flatMapLatest { payday ->
@@ -87,6 +123,7 @@ class BudgetViewModel @Inject constructor(
                 budgetRepository.insertBudget(
                     Budget(period = period, scope = scope, categoryId = if (scope == BudgetScope.CATEGORY) categoryId else null, limitAmount = limitAmount, rolloverPolicy = rolloverPolicy)
                 )
+                saveSignal.saved()
             } finally {
                 adding.set(false)
             }
@@ -110,6 +147,6 @@ class BudgetViewModel @Inject constructor(
 
     fun updateBudget(budget: Budget) {
         if (budget.scope == BudgetScope.CATEGORY && budget.categoryId == null) return
-        viewModelScope.launch { budgetRepository.insertBudget(budget) }
+        viewModelScope.launch { budgetRepository.insertBudget(budget); saveSignal.saved() }
     }
 }

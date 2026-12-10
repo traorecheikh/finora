@@ -33,6 +33,7 @@ object DatabaseModule {
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
                     super.onCreate(db)
+                    // Everyday French names (no "Business"/"Shopping"); the picker labels match these.
                     listOf(
                         Triple(1L,  "Sans catégorie",   null),
                         Triple(2L,  "Alimentation",     "icons/food.png"),
@@ -42,11 +43,11 @@ object DatabaseModule {
                         Triple(6L,  "Santé",            "icons/health.png"),
                         Triple(7L,  "Salaire",          "icons/salary.png"),
                         Triple(8L,  "Restaurant",       "icons/restaurant.png"),
-                        Triple(9L,  "Shopping",         "icons/shopping.png"),
+                        Triple(9L,  "Achats",           "icons/shopping.png"),
                         Triple(10L, "Courses",          "icons/groceries.png"),
                         Triple(11L, "Abonnements",      "icons/subscriptions.png"),
                         Triple(12L, "Factures",         "icons/bills.png"),
-                        Triple(13L, "Services",         "icons/utilities.png"),
+                        Triple(13L, "Eau et électricité", "icons/utilities.png"),
                         Triple(14L, "Investissement",   "icons/investment.png"),
                         Triple(15L, "Freelance",        "icons/freelance.png"),
                         Triple(16L, "Bonus",            "icons/bonus.png"),
@@ -59,11 +60,11 @@ object DatabaseModule {
                         Triple(23L, "Assurance",        "icons/insurance.png"),
                         Triple(24L, "Entretien",        "icons/maintenance.png"),
                         Triple(25L, "Famille",          "icons/family.png"),
-                        Triple(26L, "Charité",          "icons/charity.png"),
+                        Triple(26L, "Dons",             "icons/charity.png"),
                         Triple(27L, "Animaux",          "icons/pets.png"),
                         Triple(28L, "Cadeaux",          "icons/gift.png"),
                         Triple(29L, "Remboursement",    "icons/refund.png"),
-                        Triple(30L, "Business",         "icons/business.png"),
+                        Triple(30L, "Activité pro",     "icons/business.png"),
                         Triple(31L, "Autre",            "icons/other.png")
                     ).forEach { (id, name, icon) ->
                         val iconVal = if (icon != null) "'$icon'" else "NULL"

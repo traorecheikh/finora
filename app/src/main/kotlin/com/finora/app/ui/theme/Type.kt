@@ -2,75 +2,92 @@ package com.finora.app.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import com.finora.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-private val Sans = FontFamily.Default
+/**
+ * Manrope (SIL OFL 1.1, licence in assets/licenses/manrope-OFL.txt), one variable file.
+ * Each weight is an instance of the same file through the wght axis (API 26+).
+ */
+@OptIn(ExperimentalTextApi::class)
+private fun manrope(weight: Int) = Font(
+    R.font.manrope,
+    weight = FontWeight(weight),
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
+)
 
-private fun style(size: Int, line: Int, bold: Boolean, tnum: Boolean = false): TextStyle = TextStyle(
+private val Sans = FontFamily(
+    manrope(400), manrope(500), manrope(600), manrope(650), manrope(700), manrope(800),
+)
+
+private fun style(
+    size: Int,
+    line: Int,
+    weight: Int,
+    tracking: Float = 0f,
+    tnum: Boolean = false,
+): TextStyle = TextStyle(
     fontFamily = Sans,
-    fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+    fontWeight = FontWeight(weight),
     fontSize = size.sp,
     lineHeight = line.sp,
-    letterSpacing = 0.sp,
+    letterSpacing = tracking.sp,
     fontFeatureSettings = if (tnum) "tnum" else null,
 )
 
-private val Display = style(40, 44, bold = true, tnum = true)
-private val Headline = style(32, 38, bold = true)
-private val Title = style(24, 30, bold = true)
-private val Heading = style(19, 28, bold = true)
-private val BodyBold = style(16, 24, bold = true)
-private val Body = style(16, 24, bold = false)
-private val Lead = style(19, 28, bold = false)
-private val Caption = style(14, 20, bold = false)
+private val Lead = style(17, 25, 500)
+private val Caption = style(13, 18, 400)
 
 /**
- * GOV.UK-like type scale on the system sans. Two weights only: 400 (Normal) and 700 (Bold).
- * Line heights are in sp so they scale with the user's font size (tested to 200%).
+ * Editorial type scale (DESIGN.md section 4) in Manrope. Sizes and line heights in sp so they scale with the
+ * user's font size; let titles wrap, never fix heights.
  *
- * Which role for what:
- * | Role                           | Size/line | Weight | Use                                                        |
- * |--------------------------------|-----------|--------|------------------------------------------------------------|
- * | displayLarge                   | 40/44     | 700    | The balance figure (tabular figures). One per screen.      |
- * | displayMedium                  | 32/38     | 700    | Other hero amounts (tabular).                              |
- * | displaySmall                   | 24/30     | 700    | Amounts inside cards (tabular).                            |
- * | headlineLarge / headlineMedium | 32/38     | 700    | Page H1, the question on a QuestionPage, confirmation.     |
- * | headlineSmall / titleLarge     | 24/30     | 700    | Screen title (top bar), sheet and dialog titles.           |
- * | titleMedium                    | 19/28     | 700    | SectionHeading, card titles.                               |
- * | titleSmall                     | 16/24     | 700    | Row titles, emphasised body, SummaryList keys.             |
- * | bodyLarge / bodyMedium         | 16/24     | 400    | Body text. bodyLarge is the default for unstyled Text.     |
- * | [lead]                         | 19/28     | 400    | Intro paragraph under a heading (GOV.UK "lead").           |
- * | bodySmall ([caption])          | 14/20     | 400    | Captions, metadata; colour onSurfaceVariant.               |
- * | labelLarge                     | 16/24     | 700    | Button text.                                               |
- * | labelMedium                    | 14/20     | 700    | Tags, small bold labels.                                   |
- * | labelSmall                     | 14/20     | 400    | Small labels (nav bar).                                    |
+ * | Role                      | Size/line | Weight | Tracking | Use                                   |
+ * |---------------------------|-----------|--------|----------|---------------------------------------|
+ * | displayLarge              | 48/54     | 700    | -1.5     | Hero number (balance). One per screen.|
+ * | displayMedium             | 36/42     | 700    | -1.0     | Other big amounts (tabular).          |
+ * | displaySmall              | 26/32     | 700    | -0.5     | Amounts in cards (tabular).           |
+ * | headlineLarge/Medium      | 36/42     | 700    | -1.0     | Screen title, question, confirmation. |
+ * | headlineSmall / titleLarge| 26/32     | 700    | -0.5     | Large section, sheet and dialog title.|
+ * | titleMedium               | 20/26     | 650    | -0.2     | Section heading, card title.          |
+ * | titleSmall                | 17/25     | 600    | 0        | Row title, emphasised body.           |
+ * | bodyLarge                 | 17/25     | 400    | 0        | Body large (default Text style).      |
+ * | bodyMedium                | 15/22     | 400    | 0        | Body.                                 |
+ * | [lead]                    | 17/25     | 500    | 0        | Intro paragraph under a title.        |
+ * | bodySmall ([caption])     | 13/18     | 400    | 0        | Metadata; colour onSurfaceVariant.    |
+ * | labelLarge                | 16/22     | 600    | 0        | Buttons.                              |
+ * | labelMedium               | 13/18     | 500    | 0        | Labels, tags, nav labels.             |
+ * | labelSmall                | 12/17     | 500    | 0.1      | Captions.                             |
  *
- * Never go below 14sp. For any figure that changes or lines up in columns, use [tabular].
+ * Amounts that update or align use [tabular].
  */
 val Typography = Typography(
-    displayLarge = Display,
-    displayMedium = style(32, 38, bold = true, tnum = true),
-    displaySmall = style(24, 30, bold = true, tnum = true),
-    headlineLarge = Headline,
-    headlineMedium = Headline,
-    headlineSmall = Title,
-    titleLarge = Title,
-    titleMedium = Heading,
-    titleSmall = BodyBold,
-    bodyLarge = Body,
-    bodyMedium = Body,
+    displayLarge = style(48, 54, 700, -1.5f, tnum = true),
+    displayMedium = style(36, 42, 700, -1.0f, tnum = true),
+    displaySmall = style(26, 32, 700, -0.5f, tnum = true),
+    headlineLarge = style(36, 42, 700, -1.0f),
+    headlineMedium = style(36, 42, 700, -1.0f),
+    headlineSmall = style(26, 32, 700, -0.5f),
+    titleLarge = style(26, 32, 700, -0.5f),
+    titleMedium = style(20, 26, 650, -0.2f),
+    titleSmall = style(17, 25, 600),
+    bodyLarge = style(17, 25, 400),
+    bodyMedium = style(15, 22, 400),
     bodySmall = Caption,
-    labelLarge = BodyBold,
-    labelMedium = style(14, 20, bold = true),
-    labelSmall = Caption,
+    labelLarge = style(16, 22, 600),
+    labelMedium = style(13, 18, 500),
+    labelSmall = style(12, 17, 500, 0.1f),
 )
 
-/** GOV.UK "lead" paragraph: 19/28 regular. */
+/** Lead paragraph: 17/25 medium. */
 val Typography.lead: TextStyle get() = Lead
 
-/** Caption: 14/20 regular. Use with colorScheme.onSurfaceVariant. */
+/** Caption: 13/18 regular. Use with colorScheme.onSurfaceVariant. */
 val Typography.caption: TextStyle get() = Caption
 
 /** Same style with tabular (fixed-width) figures, for amounts that update or align. */

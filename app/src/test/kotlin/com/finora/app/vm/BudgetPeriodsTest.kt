@@ -38,12 +38,12 @@ class BudgetPeriodsTest {
     }
 
     @Test
-    fun `carryover uses previous cycle and ignores createdAt (restore safe)`() {
+    fun `carryover uses previous cycle when the budget existed then`() {
         val today = LocalDate.of(2026, 12, 7)
         val budget = Budget(
             period = BudgetPeriod.MONTHLY, scope = BudgetScope.CATEGORY, categoryId = 1L,
             limitAmount = 100_000, rolloverPolicy = RolloverPolicy.CARRYOVER,
-            createdAt = today.atStartOfDay(zone).toInstant().toEpochMilli() // as after a restore
+            createdAt = LocalDate.of(2026, 10, 1).atStartOfDay(zone).toInstant().toEpochMilli()
         )
         val expenses = listOf(
             expense(LocalDate.of(2026, 11, 1), 60_000), // previous cycle (Oct 25 - Nov 25)
@@ -53,6 +53,43 @@ class BudgetPeriodsTest {
         val status = BudgetPeriods.status(budget, expenses, payday = 25, today = today, zoneId = zone)
         assertEquals(10_000L, status.spent)
         assertEquals(140_000L, status.effectiveLimit)
+    }
+
+    @Test
+    fun `carryover of a budget created during the previous cycle still counts`() {
+        val today = LocalDate.of(2026, 12, 7)
+        val budget = Budget(
+            period = BudgetPeriod.MONTHLY, scope = BudgetScope.GLOBAL, categoryId = null,
+            limitAmount = 100_000, rolloverPolicy = RolloverPolicy.CARRYOVER,
+            createdAt = LocalDate.of(2026, 11, 20).atStartOfDay(zone).toInstant().toEpochMilli()
+        )
+        val status = BudgetPeriods.status(budget, listOf(expense(LocalDate.of(2026, 11, 21), 30_000)), 25, today, zone)
+        assertEquals(170_000L, status.effectiveLimit)
+    }
+
+    @Test
+    fun `a budget created this cycle does not get the whole previous limit as carryover`() {
+        val today = LocalDate.of(2026, 12, 7)
+        val budget = Budget(
+            period = BudgetPeriod.MONTHLY, scope = BudgetScope.GLOBAL, categoryId = null,
+            limitAmount = 100_000, rolloverPolicy = RolloverPolicy.CARRYOVER,
+            createdAt = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        )
+        val expenses = listOf(expense(LocalDate.of(2026, 11, 1), 20_000), expense(LocalDate.of(2026, 12, 1), 5_000))
+        val status = BudgetPeriods.status(budget, expenses, payday = 25, today = today, zoneId = zone)
+        assertEquals(5_000L, status.spent)
+        assertEquals(100_000L, status.effectiveLimit)
+    }
+
+    @Test
+    fun `weekly budget created on the current Monday has no carryover`() {
+        val today = LocalDate.of(2026, 12, 9) // Wednesday
+        val budget = Budget(
+            period = BudgetPeriod.WEEKLY, scope = BudgetScope.GLOBAL, categoryId = null,
+            limitAmount = 10_000, rolloverPolicy = RolloverPolicy.CARRYOVER,
+            createdAt = LocalDate.of(2026, 12, 7).atStartOfDay(zone).toInstant().toEpochMilli()
+        )
+        assertEquals(10_000L, BudgetPeriods.status(budget, emptyList(), 1, today, zone).effectiveLimit)
     }
 
     @Test

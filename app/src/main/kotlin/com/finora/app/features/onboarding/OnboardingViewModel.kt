@@ -55,6 +55,8 @@ data class OnboardingDraft(
     /** Raw text of the fields, as typed. */
     val balanceText: String = "",
     val lastSalaryBalanceText: String = "",
+    /** Monthly net salary as typed; optional. Becomes a recurring "Salaire" income on payday. */
+    val salaryText: String = "",
     val payday: Int = 1,
     /** Payday as typed (validated on "Continuer"). */
     val paydayText: String = "",
@@ -91,6 +93,7 @@ class OnboardingViewModel @Inject constructor(
     fun setStep(step: Int) = update { it.copy(step = step) }
     fun setUserName(name: String) = update { it.copy(userName = name) }
     fun setBalanceText(text: String) = update { it.copy(balanceText = text) }
+    fun setSalaryText(text: String) = update { it.copy(salaryText = text) }
     fun setLastSalaryBalanceText(text: String) = update { it.copy(lastSalaryBalanceText = text) }
     fun setPayday(day: Int) = update { it.copy(payday = day.coerceIn(1, 31)) }
     fun setPaydayText(text: String) = update { d ->
@@ -109,7 +112,8 @@ class OnboardingViewModel @Inject constructor(
                 lastSalaryBalance = d.lastSalaryBalanceText.toMoneyAmountOrNull() ?: 0L,
                 recurringRules = d.pendingRules,
                 name = d.userName,
-                payday = d.payday
+                payday = d.payday,
+                salary = d.salaryText.toMoneyAmountOrNull() ?: 0L,
             )
         )
     }

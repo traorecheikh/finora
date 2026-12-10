@@ -112,7 +112,7 @@ class GenerateInsightsUseCase @Inject constructor(
             insights += Insight(
                 id = "expenses_exceed_income",
                 kind = "warning",
-                title = "Dépenses > revenus",
+                title = "Plus de dépenses que de revenus",
                 action = "${expense30.formatFcfa()} dépensés pour ${income30.formatFcfa()} reçus.",
                 expectedImpact = expense30 - income30,
                 confidence = 0.95,
@@ -131,7 +131,7 @@ class GenerateInsightsUseCase @Inject constructor(
                     id = "low_savings_rate",
                     kind = "tip",
                     title = "Épargne faible",
-                    action = "Épargne : ${"%.1f".format(savingsRate * 100)} %. Visez 20 %.",
+                    action = "Épargne : ${"%.1f".format(java.util.Locale.FRENCH, savingsRate * 100).removeSuffix(",0")} %. Visez 20 %.",
                     expectedImpact = (targetSavings - currentSavings).coerceAtLeast(0L),
                     confidence = 0.9,
                     urgency = "modérée",
@@ -158,7 +158,7 @@ class GenerateInsightsUseCase @Inject constructor(
         // Rule 5: Large single expense
         if (income30 > 0L) {
             val largeExpense = recent
-                .filter { it.type == TransactionType.EXPENSE }
+                .filter { it.type == TransactionType.EXPENSE && !it.isDebtRepayment() }
                 .maxByOrNull { it.amountPositive }
             
             val sensitivityFactor = when (config.anomalySensitivity) {
@@ -188,7 +188,7 @@ class GenerateInsightsUseCase @Inject constructor(
                 id = "good_savings",
                 kind = "positive",
                 title = "Dépenses maîtrisées",
-                action = "Vous épargnez ${"%.1f".format(((income30 - expense30).toDouble() / income30.toDouble()) * 100)} % ce mois.",
+                action = "Vous épargnez ${"%.1f".format(java.util.Locale.FRENCH, ((income30 - expense30).toDouble() / income30.toDouble()) * 100).removeSuffix(",0")} % ce mois.",
                 expectedImpact = income30 - expense30,
                 confidence = 0.9,
                 urgency = "aucune",
@@ -247,7 +247,7 @@ class GenerateInsightsUseCase @Inject constructor(
             } else {
                 maxOf(10_000L, statThreshold)
             }
-            val weekendImpulse = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { val day = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).dayOfWeek; day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY }.maxByOrNull { it.amountPositive }
+            val weekendImpulse = recent.asSequence().filter { it.type == TransactionType.EXPENSE && !it.isDebtRepayment() }.filter { val day = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId).dayOfWeek; day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY }.maxByOrNull { it.amountPositive }
             if (weekendImpulse != null && weekendImpulse.amountPositive > dynamicThreshold) {
                 insights += Insight(
                     id = "weekend_impulse",
@@ -264,7 +264,7 @@ class GenerateInsightsUseCase @Inject constructor(
 
         // Rule 9: Late-night spike
         if (config.anomalyRulesEnabled && income30 > 0L) {
-            val lateNightExpense = recent.asSequence().filter { it.type == TransactionType.EXPENSE }.filter { it.source != "recurring" }.filter {
+            val lateNightExpense = recent.asSequence().filter { it.type == TransactionType.EXPENSE && !it.isDebtRepayment() }.filter { it.source != "recurring" }.filter {
                 // Exactly 00:00:00.000 is a date-only entry (manual date picker, import), not a purchase at midnight.
                 val time = Instant.ofEpochMilli(it.occurredAt).atZone(zoneId)
                 time.hour in 0..5 && !(time.hour == 0 && time.minute == 0 && time.second == 0 && time.nano == 0)
@@ -414,3 +414,9 @@ class GenerateInsightsUseCase @Inject constructor(
     private fun stdDevLong(values: List<Long>, median: Long): Double { if (values.size < 2) return 0.0; val variance = values.sumOf { val diff = it.toDouble() - median.toDouble(); diff * diff } / values.size; return kotlin.math.sqrt(variance) }
     private fun isDiscretionary(transaction: Transaction, categoriesById: Map<Long, Category>, customDiscretionaryCategoryIds: Set<Long>?): Boolean { if (customDiscretionaryCategoryIds != null) return transaction.categoryId in customDiscretionaryCategoryIds; val categoryName = categoriesById[transaction.categoryId]?.name?.trim()?.lowercase().orEmpty(); if (categoryName.isBlank()) return true; val essentialKeywords = listOf("loyer", "logement", "rent", "facture", "utilities", "service", "assurance", "insurance", "sante", "health", "education", "school", "impot", "tax", "transport", "carburant", "courses", "groceries", "alimentation"); return essentialKeywords.none { keyword -> categoryName.contains(keyword) } }
 }
+
+/**
+ * A repayment recorded from Dettes: paying back what is owed is not impulse spending, so it never
+ * triggers the "grosse dépense", week-end or late-night alerts.
+ */
+private fun Transaction.isDebtRepayment(): Boolean = metadata?.containsKey(TransactionRepository.METADATA_DEBT_ID) == true

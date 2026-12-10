@@ -1,0 +1,37 @@
+# Baseline Profile: methods ART compiles to machine code at install time instead of
+# interpreting them on first use. Finora is installed from APKs (no Play cloud profiles), so
+# without this every update starts slow: screens built by interpreted code take 2-3x longer.
+# ProfileInstaller (pulled in by Compose) applies it on first launch. Library profiles
+# (Compose, Navigation, Room...) are merged in automatically by the build.
+#
+# Flags H (hot), S (startup), P (post-startup), then the class descriptor "Lpkg/Class;".
+# "**" matches any class, method or signature. A bare "Lpkg/**;" line pre-loads the classes.
+
+# All of Finora's own code: screens, view models, use cases, repositories, workers.
+HSPLcom/finora/app/**;->**(**)**
+Lcom/finora/app/**;
+
+# Coroutines and Flow drive every screen's state.
+HSPLkotlinx/coroutines/**;->**(**)**
+Lkotlinx/coroutines/**;
+
+# Library code that runs on every screen change but is missing from the libraries' own
+# profiles (measured with simpleperf: it was still interpreted after the rules above).
+HSPLandroidx/navigation/**;->**(**)**
+Landroidx/navigation/**;
+HSPLandroidx/compose/animation/**;->**(**)**
+Landroidx/compose/animation/**;
+HSPLandroidx/compose/ui/**;->**(**)**
+Landroidx/compose/ui/**;
+HSPLandroidx/compose/foundation/**;->**(**)**
+Landroidx/compose/foundation/**;
+HSPLandroidx/compose/material3/**;->**(**)**
+Landroidx/compose/material3/**;
+HSPLandroidx/paging/**;->**(**)**
+Landroidx/paging/**;
+HSPLkotlin/**;->**(**)**
+Lkotlin/**;
+
+# Hilt/Dagger runtime used when each screen's ViewModel is created.
+HSPLdagger/**;->**(**)**
+Ldagger/**;

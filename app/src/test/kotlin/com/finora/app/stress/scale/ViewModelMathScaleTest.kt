@@ -134,7 +134,7 @@ class ViewModelMathScaleTest : DakarTest() {
     @Test fun `fixed - goal required monthly effort is floored and never reaches the target`() {
         val today = LocalDate.now(zone)
         val goal = Goal(id = 1, name = "Moto", targetAmount = 100_000, deadline = startMs(today.plusDays(90)), createdAt = 0)
-        val vm = GoalDetailViewModel(GoalRepo(listOf(goal)), FakeTxRepo(), SavedStateHandle(mapOf("goalId" to 1L)))
+        val vm = GoalDetailViewModel(GoalRepo(listOf(goal)), FakeTxRepo(), PreferenceManager(ApplicationProvider.getApplicationContext()), SavedStateHandle(mapOf("goalId" to 1L)))
         val s = await(vm.uiState) { !it.isLoading }
         val months = Math.ceil(ChronoUnit.DAYS.between(today, today.plusDays(90)) / 30.44).toLong()
         assertEquals(3L, months)

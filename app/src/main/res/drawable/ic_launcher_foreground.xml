@@ -1,9 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Finora mark (logo/finora.svg): a folded leaf on a rising stem. 256-unit artwork scaled
+     into the 66dp safe zone of the 108dp adaptive canvas. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#3DDC84"
-        android:pathData="M0,0h108v108h-108z" />
+    <group
+        android:scaleX="0.25"
+        android:scaleY="0.25"
+        android:translateX="22"
+        android:translateY="22">
+        <path
+            android:pathData="M48,210c30,-6 56,-24 70,-58"
+            android:strokeWidth="20"
+            android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="44" android:startY="214" android:endX="122" android:endY="150">
+                    <item android:offset="0" android:color="#F2F2B866" />
+                    <item android:offset="0.5" android:color="#FFB9C873" />
+                    <item android:offset="1" android:color="#FF3FA56A" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M112,152C94,96 140,50 208,48z"
+            android:strokeWidth="14"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="96" android:startY="110" android:endX="212" android:endY="40">
+                    <item android:offset="0" android:color="#FF3FA56A" />
+                    <item android:offset="0.55" android:color="#FF7CCB78" />
+                    <item android:offset="1" android:color="#FFD4EFA0" />
+                </gradient>
+            </aapt:attr>
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="96" android:startY="110" android:endX="212" android:endY="40">
+                    <item android:offset="0" android:color="#FF3FA56A" />
+                    <item android:offset="0.55" android:color="#FF7CCB78" />
+                    <item android:offset="1" android:color="#FFD4EFA0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M112,152c58,14 98,-30 96,-104z"
+            android:strokeWidth="14"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="112" android:startY="168" android:endX="210" android:endY="52">
+                    <item android:offset="0" android:color="#FF123A27" />
+                    <item android:offset="1" android:color="#FF25704A" />
+                </gradient>
+            </aapt:attr>
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="112" android:startY="168" android:endX="210" android:endY="52">
+                    <item android:offset="0" android:color="#FF123A27" />
+                    <item android:offset="1" android:color="#FF25704A" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

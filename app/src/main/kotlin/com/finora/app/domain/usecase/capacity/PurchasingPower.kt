@@ -6,6 +6,7 @@ import com.finora.app.domain.model.DebtDirection
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.repository.TransactionRepository
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -57,10 +58,10 @@ object PurchasingPower {
 
         /** The one sentence that explains the verdict. */
         val reason: String get() = when {
-            free < 0L -> "Tu dépenses plus que tu ne gagnes."
-            debtRatio > MAX_DEBT_RATIO -> "Tes crédits dépassent 30 % de ton revenu."
-            verdict == Verdict.TIGHT -> "Il te reste moins de 10 % de ton revenu."
-            else -> "Tes crédits restent sous 30 % de ton revenu."
+            free < 0L -> "Vous dépensez plus que vous ne gagnez."
+            debtRatio > MAX_DEBT_RATIO -> "Vos crédits dépassent 30 % de votre revenu."
+            verdict == Verdict.TIGHT -> "Il vous reste moins de 10 % de votre revenu."
+            else -> "Vos crédits restent sous 30 % de votre revenu."
         }
     }
 
@@ -116,6 +117,8 @@ object PurchasingPower {
      *  - loan repayments: recurring rules of debts I owe; a debt without a rule but with a deadline
      *    counts as what is left divided by the months to go;
      *  - day-to-day: expenses of the last 90 days that are not recurring occurrences, per month.
+     *    Debt payments (tagged with a debt id) are left out: the loan line already counts them.
+     * Rules past their end date (echeanceDate before today) no longer count.
      */
     fun from(
         rules: List<RecurringRule>,
@@ -125,13 +128,15 @@ object PurchasingPower {
         today: LocalDate,
         zoneId: ZoneId,
     ): Budget {
-        val active = rules.filter { it.isActive }
+        val active = rules.filter { it.isActive && !it.endedBefore(today, zoneId) }
         val owedDebts = debts.filter { !it.isCompleted && it.direction == DebtDirection.I_OWE && it.remainingAmount > 0L }
         val loanRuleIds = owedDebts.mapNotNull { it.recurringRuleId }.toSet()
 
         val windowStart = today.minusDays(VARIABLE_WINDOW_DAYS).atStartOfDay(zoneId).toInstant().toEpochMilli()
         val windowEnd = today.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val window = recentTransactions.filter { it.occurredAt in windowStart until windowEnd && it.source != "initial" }
+        val window = recentTransactions.filter {
+            it.occurredAt in windowStart until windowEnd && it.source != "initial" && !it.isDebtPayment()
+        }
         val months = VARIABLE_WINDOW_DAYS / 30.44
 
         val ruleIncome = active.filter { it.type == TransactionType.INCOME }.sumOf { monthlyAmount(it) }
@@ -165,4 +170,10 @@ object PurchasingPower {
 
         return Budget(income = income, fixedCharges = fixed, loanRepayments = loans, dailySpending = daily)
     }
+
+    private fun Transaction.isDebtPayment(): Boolean =
+        metadata?.containsKey(TransactionRepository.METADATA_DEBT_ID) == true
+
+    private fun RecurringRule.endedBefore(today: LocalDate, zoneId: ZoneId): Boolean =
+        echeanceDate?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate().isBefore(today) } == true
 }

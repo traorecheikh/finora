@@ -30,7 +30,7 @@ class WaveAmountsTest {
 
     @Test
     fun `note mentions the fee only when positive`() {
-        assertEquals("Wave: X (frais: 100F)", WaveAmounts.note(suggestion(TransactionType.EXPENSE, 5_000, 100)))
-        assertEquals("Wave: X", WaveAmounts.note(suggestion(TransactionType.EXPENSE, 5_000, 0)))
+        assertEquals("Wave · X (frais : 100 FCFA)", WaveAmounts.note(suggestion(TransactionType.EXPENSE, 5_000, 100)))
+        assertEquals("Wave · X", WaveAmounts.note(suggestion(TransactionType.EXPENSE, 5_000, 0)))
     }
 }

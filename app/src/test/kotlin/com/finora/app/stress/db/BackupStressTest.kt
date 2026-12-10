@@ -13,7 +13,6 @@ import com.finora.app.domain.model.MerchantCategoryLearning
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.RolloverPolicy
 import com.finora.app.domain.model.TransactionType
-import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.usecase.backup.CreateSnapshotUseCase
 import com.finora.app.domain.usecase.backup.RestoreSnapshotUseCase
 import com.finora.app.domain.usecase.backup.SnapshotKind
@@ -82,7 +81,6 @@ class BackupStressTest {
             populate(h, n)
             val kit = Kit(h)
             val before = h.tableHashes()
-            val rulesBefore = effectiveRules(h)
             val file = try {
                 Metrics.timeWithPeak("CreateSnapshotUseCase", n) { runBlocking { kit.create(SnapshotKind.REGULAR) } }.getOrThrow()
             } catch (e: OutOfMemoryError) {
@@ -101,12 +99,8 @@ class BackupStressTest {
             }
             assertTrue("restore failed: ${result.exceptionOrNull()?.cause}", result.isSuccess)
             val restored = h.tableHashes()
-            // recurring_rules: RecurringAnchorBackfill runs on every restore and fills NULL anchorDay
-            // (schedule-neutral); compare it on the effective anchor instead of raw bytes.
-            val diff = before.keys.filter { it != "recurring_rules" && before[it] != restored[it] }.map { "$it ${before[it]} -> ${restored[it]}" }
+            val diff = before.keys.filter { before[it] != restored[it] }.map { "$it ${before[it]} -> ${restored[it]}" }
             assertEquals("tables differ after restore: $diff", emptyList<String>(), diff)
-            assertEquals(rulesBefore, effectiveRules(h))
-            StressLog.line("[stress-db]   recurring_rules raw hash ${before["recurring_rules"]} -> ${restored["recurring_rules"]} (anchorDay backfilled)")
             // Every row still decodes through Room and the balance matches.
             assertEquals(n, runBlocking { h.txDao.getAllTransactions().first() }.size)
         }
@@ -161,9 +155,6 @@ class BackupStressTest {
             assertTrue("restore succeeded but reads now fail: ${read.exceptionOrNull()}", r.isFailure || read.isSuccess)
         }
     }
-
-    private fun effectiveRules(h: DbHarness) = runBlocking { h.db.recurringRuleDao().getAllRules().first() }
-        .map { it.copy(anchorDay = it.effectiveAnchorDay(DAKAR)) }.sortedBy { it.id }
 
     private fun String.replaceLast(old: String, new: String): String {
         val i = lastIndexOf(old)

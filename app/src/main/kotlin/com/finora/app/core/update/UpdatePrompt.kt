@@ -72,7 +72,7 @@ class UpdateViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = updater.check().fold(
                 onSuccess = { it?.let(UpdateState::Available) ?: UpdateState.UpToDate },
-                onFailure = { UpdateState.Failed("Vérification impossible. Vérifie ta connexion.") },
+                onFailure = { UpdateState.Failed("Vérifiez votre connexion, puis réessayez.") },
             )
         }
     }
@@ -92,7 +92,7 @@ class UpdateViewModel @Inject constructor(
         viewModelScope.launch {
             updater.download(release) { p -> _state.value = UpdateState.Downloading(release, p) }
                 .onSuccess { openInstaller(it) }
-                .onFailure { _state.value = UpdateState.Failed("Téléchargement impossible. Réessaie plus tard.") }
+                .onFailure { _state.value = UpdateState.Failed("Téléchargement impossible. Réessayez plus tard.") }
         }
     }
 
@@ -121,6 +121,7 @@ class UpdateViewModel @Inject constructor(
 }
 
 /** Dialogs for every update state; put it once at the root. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun UpdatePrompt(viewModel: UpdateViewModel, autoCheck: Boolean) {
     val state by viewModel.state.collectAsState()
@@ -143,23 +144,33 @@ fun UpdatePrompt(viewModel: UpdateViewModel, autoCheck: Boolean) {
             onDismiss = viewModel::later,
             destructive = false,
         )
-        is UpdateState.Downloading -> AlertDialog(
+        // A sheet like every other update state (not a centred dialog on the canvas colour), with the
+        // app's own progress bar; it cannot be swiped away while the file arrives.
+        is UpdateState.Downloading -> androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = {},
-            shape = FinoraShapes.dialog,
-            containerColor = MaterialTheme.colorScheme.surface,
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(
+                skipPartiallyExpanded = true,
+                confirmValueChange = { it != androidx.compose.material3.SheetValue.Hidden },
+            ),
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 0.dp,
-            title = { Text("Téléchargement…", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Column {
-                    LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                    Text("${(s.progress * 100).toInt()} %", style = MaterialTheme.typography.bodyLarge)
-                }
-            },
-            confirmButton = {},
-        )
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = com.finora.app.ui.theme.FinoraSpacing.gutter).padding(bottom = com.finora.app.ui.theme.FinoraSpacing.xl),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(com.finora.app.ui.theme.FinoraSpacing.m),
+            ) {
+                Text("Téléchargement de la mise à jour", style = MaterialTheme.typography.titleLarge)
+                com.finora.app.core.ui.FinoraProgressBar(progress = s.progress)
+                Text(
+                    "${(s.progress * 100).toInt()}\u202F% · Finora s'installera ensuite, vos données restent en place.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         is UpdateState.NeedsPermission -> FinoraConfirmDialog(
             title = "Autoriser la mise à jour ?",
-            body = "Android demande d'autoriser Finora à installer ses mises à jour. Active l'option, puis reviens.",
+            body = "Android demande d'autoriser Finora à installer ses mises à jour. Activez l'option, puis revenez.",
             confirmLabel = "Ouvrir les réglages",
             onConfirm = viewModel::openPermissionSettings,
             onDismiss = viewModel::dismiss,
@@ -167,17 +178,20 @@ fun UpdatePrompt(viewModel: UpdateViewModel, autoCheck: Boolean) {
         )
         is UpdateState.UpToDate -> FinoraConfirmDialog(
             title = "Finora est à jour",
+            // Which version, so the answer is checkable.
+            body = "Vous avez la dernière version (${com.finora.app.BuildConfig.VERSION_NAME}).",
             confirmLabel = "OK",
             onConfirm = viewModel::dismiss,
             onDismiss = viewModel::dismiss,
             destructive = false,
-            dismissLabel = "Fermer",
+            showDismiss = false,
         )
         is UpdateState.Failed -> FinoraConfirmDialog(
-            title = "Mise à jour",
+            title = "Vérification impossible",
             body = s.message,
-            confirmLabel = "OK",
-            onConfirm = viewModel::dismiss,
+            // A way forward, not just "OK".
+            confirmLabel = "Réessayer",
+            onConfirm = viewModel::checkNow,
             onDismiss = viewModel::dismiss,
             destructive = false,
             dismissLabel = "Fermer",

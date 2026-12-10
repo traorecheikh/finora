@@ -1,5 +1,7 @@
 package com.finora.app.features.flow
 
+import androidx.compose.foundation.layout.offset
+import com.finora.app.core.ui.focusOnAppear
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,9 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import com.finora.app.ui.theme.surfacePressed
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -61,6 +60,10 @@ import com.finora.app.core.ui.ErrorSummary
 import com.finora.app.core.ui.FinoraBackLink
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraButtonVariant
+import com.finora.app.core.ui.FinoraProgressBar
+import com.finora.app.core.ui.FinoraTone
+import com.finora.app.core.ui.frTypo
+import com.finora.app.core.ui.rememberFinoraHaptics
 import com.finora.app.core.ui.SummaryList
 import com.finora.app.core.ui.SummaryRow
 import com.finora.app.ui.theme.FinoraDuration
@@ -76,11 +79,15 @@ const val CHOOSE_FILE = "Choisissez un fichier"
 const val AMOUNT_QUESTION = "Quel montant ?"
 const val WHEN_QUESTION = "Pour quand ?"
 const val FILE_QUESTION = "Quel fichier importer ?"
-const val KOALA_IMPORT = "Importer depuis Koala"
 const val REPLACE_WARNING = "Vos données actuelles seront remplacées. Une copie est faite avant."
 
 /** Deadline answer in months from today; 0 means no date. */
 fun inMonthsLabel(months: Int) = if (months == 0) "Pas de date" else "Dans $months mois"
+
+/** "Dans 6 mois, en juin 2027": the relative choice plus the month it lands in. */
+fun inMonthsWithDateLabel(months: Int, today: java.time.LocalDate = java.time.LocalDate.now()): String =
+    if (months == 0) "Pas de date"
+    else "Dans $months mois, en " + java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.FRENCH).format(today.plusMonths(months.toLong()))
 
 /** Saved amount out of a target: 12 500 FCFA sur 50 000 FCFA. */
 fun progressLabel(current: Long, target: Long) = "${current.formatFcfaFr()} sur ${target.formatFcfaFr()}"
@@ -91,7 +98,16 @@ fun progressLabel(current: Long, target: Long) = "${current.formatFcfaFr()} sur 
  * 200 ms out, same as pushed screens. Fades only (150 ms) under reduced motion.
  */
 @Composable
-fun FlowSteps(step: Int, modifier: Modifier = Modifier, content: @Composable (Int) -> Unit) {
+fun FlowSteps(
+    step: Int,
+    modifier: Modifier = Modifier,
+    /** Name, icon and section colour: question pages get a coloured header panel. */
+    style: com.finora.app.core.ui.FlowStyle? = null,
+    /** Number of question steps (steps 1..[total] show "2 sur 4"; later pages show nothing). */
+    total: Int? = null,
+    content: @Composable (Int) -> Unit,
+) {
+  androidx.compose.runtime.CompositionLocalProvider(com.finora.app.core.ui.LocalFlowStyle provides style) {
     val reduced = LocalReducedMotion.current
     val slide = with(LocalDensity.current) { 24.dp.roundToPx() }
     AnimatedContent(
@@ -109,7 +125,12 @@ fun FlowSteps(step: Int, modifier: Modifier = Modifier, content: @Composable (In
             }
         },
         label = "flowStep",
-    ) { content(it) }
+    ) { page ->
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.finora.app.core.ui.LocalFlowProgress provides total?.let { com.finora.app.core.ui.FlowProgress(page, it) },
+        ) { content(page) }
+    }
+  }
 }
 
 /**
@@ -137,22 +158,32 @@ fun FlowPage(
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
     ) {
-        if (onBack != null) FinoraBackLink(onClick = onBack, modifier = Modifier.padding(horizontal = FinoraSpacing.s), enabled = backEnabled)
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(FinoraSpacing.m),
-            verticalArrangement = Arrangement.spacedBy(FinoraSpacing.l),
-        ) {
-            ErrorSummary(errors)
-            if (title != null) {
-                Text(title, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
+        // Same geometry as QuestionPage so moving between the two kinds of page never shifts.
+        if (title == null && onBack != null) FinoraBackLink(onClick = onBack, modifier = Modifier.padding(horizontal = FinoraSpacing.m), enabled = backEnabled)
+        if (title != null) {
+            // Title in the reading area, content from mid-screen down (see ThumbZoneColumn).
+            com.finora.app.core.ui.ThumbZoneColumn(
+                Modifier.weight(1f),
+                header = { com.finora.app.core.ui.FlowHeader(title = title, onBack = onBack, backEnabled = backEnabled) },
+            ) {
+                ErrorSummary(errors)
+                content()
             }
-            content()
+        } else {
+            // No title (confirmation): the panel itself is the header, at the top.
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = FinoraSpacing.gutter, vertical = FinoraSpacing.l),
+                verticalArrangement = Arrangement.spacedBy(FinoraSpacing.l),
+            ) {
+                ErrorSummary(errors)
+                content()
+            }
         }
-        Box(Modifier.fillMaxWidth().padding(FinoraSpacing.m)) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = FinoraSpacing.gutter, vertical = FinoraSpacing.m)) {
             FinoraButton(onClick = onPrimary, text = primaryLabel, variant = primaryVariant, enabled = primaryEnabled)
         }
     }
@@ -186,11 +217,26 @@ fun CheckAnswersPage(
     }
 }
 
-/** Last page of a flow: green-free ink confirmation panel, then one button to leave. */
+/** Last page of a flow: the confirmation panel, then one button to leave. */
 @Composable
-fun ConfirmationPage(title: String, body: String?, onDone: () -> Unit, doneLabel: String = "Terminé") {
+fun ConfirmationPage(
+    title: String,
+    body: String?,
+    onDone: () -> Unit,
+    doneLabel: String = "Terminé",
+    /** "What happens next", in one or two calm sentences under the panel. */
+    next: String? = null,
+) {
     FlowPage(title = null, onBack = null, primaryLabel = doneLabel, onPrimary = onDone) {
         ConfirmationPanel(title = title, body = body)
+        if (next != null) {
+            Text(
+                next.frTypo(),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = FinoraSpacing.l),
+            )
+        }
     }
 }
 
@@ -212,7 +258,8 @@ fun QuestionAmountField(
     FinoraTextField(
         value = value,
         onValueChange = { onValueChange(sanitizeAmountInput(it, allowNegative)) },
-        modifier = modifier,
+        // The step's only input: focused with the keyboard up, no extra tap.
+        modifier = modifier.focusOnAppear(),
         accessibilityLabel = accessibilityLabel,
         errorMessage = errorMessage,
         trailingIcon = {
@@ -251,25 +298,17 @@ fun errorLink(message: String, focus: androidx.compose.ui.focus.FocusRequester):
     message to { focus.requestFocus() }
 
 /**
- * Thin progress bar (4dp): ink fill on a pressed-grey track, square ends. [fraction] 0..1.
- * Static: it does not animate. Pair it with text ([progressLabel]), never alone.
+ * Progress bar kept for the screens that still call it: now the shared [FinoraProgressBar]
+ * (rounded, 8dp, eased fill, red when [over]). Pair it with text ([progressLabel]), never alone.
+ * New code should call [FinoraProgressBar] directly.
  */
 @Composable
 fun ThinProgressBar(fraction: Float, modifier: Modifier = Modifier, over: Boolean = false) {
-    val cs = MaterialTheme.colorScheme
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(com.finora.app.ui.theme.FinoraBorder.bar)
-            .background(cs.surfacePressed),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .background(if (over) cs.error else cs.primary),
-        )
-    }
+    FinoraProgressBar(
+        progress = fraction,
+        modifier = modifier,
+        tone = if (over) FinoraTone.Negative else FinoraTone.Neutral,
+    )
 }
 
 /**
@@ -282,22 +321,50 @@ fun PaydayQuestion(initial: String, maxDay: Int, onBack: (() -> Unit)?, primaryL
     val focus = remember { FocusRequester() }
     val title = "Quel jour êtes-vous payé ?"
     val error = "Entrez un jour entre 1 et $maxDay".takeIf { showError }
+    val haptics = rememberFinoraHaptics()
+    val submit = {
+        val day = text.toIntOrNull()?.takeIf { it in 1..maxDay }
+        if (day != null) onSave(day) else { showError = true; haptics.reject() }
+    }
     QuestionPage(
         title = title,
-        hint = "Entre 1 et $maxDay",
+        // Month-end pay is common: say plainly that 31 works in every month.
+        // Say what the day is for: people asked why the app wants it.
+        hint = if (maxDay == 31) "Entre 1 et 31. Ce jour-là, vos budgets repartent à zéro et le montant « Disponible aujourd'hui » est recalculé jusqu'à la paie suivante. Payé en fin de mois ? Indiquez 31.".frTypo() else "Entre 1 et $maxDay",
         error = error,
         onErrorClick = { focus.requestFocus() },
         onBack = onBack,
         primaryLabel = primaryLabel,
-        onPrimary = { text.toIntOrNull()?.takeIf { it in 1..maxDay }?.let(onSave) ?: run { showError = true } },
+        onPrimary = submit,
     ) {
         FinoraTextField(
             value = text,
-            onValueChange = { text = it.filter(Char::isDigit).take(2) },
+            // Clear the error as soon as the answer becomes valid, not only on the next press.
+            onValueChange = { v ->
+                text = v.filter(Char::isDigit).take(2)
+                if (showError && text.toIntOrNull()?.let { it in 1..maxDay } == true) showError = false
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            modifier = Modifier.focusRequester(focus),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier = Modifier.focusRequester(focus).focusOnAppear(),
             accessibilityLabel = title,
             errorMessage = error,
         )
+        // The answer made concrete: "Prochaine paie : jeudi 25 décembre" (month-end clamped).
+        val day = text.toIntOrNull()?.takeIf { it in 1..maxDay }
+        if (day != null && maxDay == 31) {
+            val today = java.time.LocalDate.now()
+            fun on(m: java.time.YearMonth) = m.atDay(minOf(day, m.lengthOfMonth()))
+            val thisMonth = on(java.time.YearMonth.from(today))
+            val next = if (thisMonth.isBefore(today)) on(java.time.YearMonth.from(today).plusMonths(1)) else thisMonth
+            val label = if (next == today) "aujourd'hui"
+            else java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.FRENCH).format(next)
+            Text(
+                "Prochaine paie : $label".frTypo(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = FinoraSpacing.s),
+            )
+        }
     }
 }

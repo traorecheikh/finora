@@ -38,7 +38,9 @@ data class OnboardingInput(
     val lastSalaryBalance: Long,
     val recurringRules: List<RecurringRule>,
     val name: String,
-    val payday: Int
+    val payday: Int,
+    /** Monthly salary; above 0 it becomes a recurring "Salaire" income on [payday]. */
+    val salary: Long = 0L,
 )
 
 /** Opening transactions so that the resulting balance always equals the current balance. */
@@ -55,12 +57,12 @@ internal object OnboardingMath {
             when {
                 diff < 0L -> entries += OpeningEntry(TransactionType.EXPENSE, -diff, false, "Dépenses accumulées ce mois (Auto)", "Dépense")
                 // Current balance above the salary left: keep the extra money (other income).
-                diff > 0L -> entries += OpeningEntry(TransactionType.INCOME, diff, false, "Autres entrées ce mois (Auto)", "Solde Initial")
+                diff > 0L -> entries += OpeningEntry(TransactionType.INCOME, diff, false, "Autres entrées ce mois (Auto)", "Solde initial")
             }
             return entries
         }
         return if (initialBalance > 0L) {
-            listOf(OpeningEntry(TransactionType.INCOME, initialBalance, false, "Solde initial", "Solde Initial"))
+            listOf(OpeningEntry(TransactionType.INCOME, initialBalance, false, "Solde initial", "Solde initial"))
         } else emptyList()
     }
 
@@ -139,7 +141,21 @@ class OnboardingCommitter @Inject constructor(
                 note = entry.note
             )
         }
-        val rules = input.recurringRules.map { rule ->
+        val salaryRule = input.salary.takeIf { it > 0L }?.let { amount ->
+            val day = input.payday.coerceIn(1, 31)
+            val month = YearMonth.from(today)
+            RecurringRule(
+                label = "Salaire",
+                type = TransactionType.INCOME,
+                amountPositive = amount,
+                cadence = com.finora.app.domain.model.Cadence.MONTHLY,
+                // This month's payday; moved past today below when it has already passed.
+                nextDate = month.atDay(day.coerceAtMost(month.lengthOfMonth())).atStartOfDay(zoneId).toInstant().toEpochMilli(),
+                anchorDay = day,
+                isActive = true,
+            )
+        }
+        val rules = (input.recurringRules + listOfNotNull(salaryRule)).map { rule ->
             rule.copy(
                 categoryId = rule.categoryId ?: resolveDefaultCategoryIdUseCase(rule.label),
                 nextDate = OnboardingMath.firstDueAfterToday(rule, today, zoneId),

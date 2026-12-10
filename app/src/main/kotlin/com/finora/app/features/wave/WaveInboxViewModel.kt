@@ -99,7 +99,7 @@ class WaveInboxViewModel @Inject constructor(
                 }
             }
             if (done.isNotEmpty()) {
-                publishUndo(WaveUndoToken(WaveUndoToken.Kind.IGNORED, done), "${done.size} opérations ignorées")
+                publishUndo(WaveUndoToken(WaveUndoToken.Kind.IGNORED, done), (if (done.size == 1) "1 opération ignorée" else "${done.size} opérations ignorées"))
             }
         }
     }
@@ -117,7 +117,7 @@ class WaveInboxViewModel @Inject constructor(
                 }
             }
             if (done.isNotEmpty()) {
-                publishUndo(WaveUndoToken(WaveUndoToken.Kind.ACCEPTED, done), "${done.size} opérations ajoutées")
+                publishUndo(WaveUndoToken(WaveUndoToken.Kind.ACCEPTED, done), (if (done.size == 1) "1 opération ajoutée" else "${done.size} opérations ajoutées"))
             }
         }
     }

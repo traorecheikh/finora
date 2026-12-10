@@ -42,9 +42,21 @@ class DebtsViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val paymentSupport: DebtPaymentSupport
 ) : ViewModel() {
+    /** Raised after each successful save; the screen plays the success haptic then. */
+    val saveSignal = com.finora.app.core.ui.SaveSignal()
 
-    val debts: StateFlow<List<Debt>> = debtRepository.getAllDebts()
+
+    /** null until the first database answer, so the screen never flashes its empty state. */
+    private val loadedDebts: StateFlow<List<Debt>?> = debtRepository.getAllDebts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val debts: StateFlow<List<Debt>> = loadedDebts
+        .map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val isLoading: StateFlow<Boolean> = loadedDebts
+        .map { it == null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val allRules: StateFlow<List<RecurringRule>> = recurringRuleRepository.getAllRecurringRules()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -94,7 +106,12 @@ class DebtsViewModel @Inject constructor(
         notes: String?,
         selectedPlan: ReimbursementPlan?,
         startDate: LocalDate?,
-        categoryId: Long?
+        categoryId: Long?,
+        /** Repaid before it was noted here; the debt starts at amount - alreadyPaid. */
+        alreadyPaid: Long = 0L,
+        interestRatePercent: Double? = null,
+        /** Day of the month of a month-based plan (31 = last day); the start date's day when null. */
+        anchorDay: Int? = null
     ) {
         if (!_isSaving.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
@@ -108,31 +125,33 @@ class DebtsViewModel @Inject constructor(
                 val nextDateMs = resolvedStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
                 ruleId = recurringRuleRepository.insertRecurringRuleAndGetId(
                     RecurringRule(
-                        label = "Remboursement: $label",
+                        label = "Remboursement · $label",
                         type = TransactionType.EXPENSE,
                         amountPositive = selectedPlan.amountPerPeriod,
                         cadence = selectedPlan.cadence,
                         nextDate = nextDateMs,
                         categoryId = categoryId,
                         isActive = true,
-                        anchorDay = resolvedStart.dayOfMonth
+                        anchorDay = anchorDay ?: resolvedStart.dayOfMonth
                     )
                 )
             }
 
+            val remaining = com.finora.app.domain.usecase.debt.DebtAmounts.remainingForNew(amount, alreadyPaid)
             val debtId = debtRepository.insertDebt(
                 Debt(
                     label = label,
                     counterparty = counterparty,
                     direction = direction,
                     originalAmount = amount,
-                    remainingAmount = amount,
+                    remainingAmount = remaining,
                     createdAt = now,
                     deadlineDate = deadlineDate,
                     notes = notes?.takeIf { it.isNotBlank() },
-                    isCompleted = false,
+                    isCompleted = remaining == 0L,
                     recurringRuleId = ruleId,
-                    categoryId = categoryId
+                    categoryId = categoryId,
+                    interestRatePercent = interestRatePercent?.takeIf { it > 0.0 }
                 )
             )
 
@@ -142,7 +161,7 @@ class DebtsViewModel @Inject constructor(
                 recurringRuleRepository.insertRecurringRule(
                     RecurringRule(
                         id = ruleId,
-                        label = "Remboursement: $label",
+                        label = "Remboursement · $label",
                         type = TransactionType.EXPENSE,
                         amountPositive = selectedPlan.amountPerPeriod,
                         cadence = selectedPlan.cadence,
@@ -150,10 +169,11 @@ class DebtsViewModel @Inject constructor(
                         categoryId = categoryId,
                         isActive = true,
                         debtId = debtId,
-                        anchorDay = resolvedStart.dayOfMonth
+                        anchorDay = anchorDay ?: resolvedStart.dayOfMonth
                     )
                 )
             }
+            saveSignal.saved()
           } finally {
             _isSaving.value = false
           }
@@ -178,7 +198,7 @@ class DebtsViewModel @Inject constructor(
     }
 
     /** One payment at a time per debt; capped at the remaining amount; income when they owe me. */
-    fun recordManualPayment(debt: Debt, amount: Long) {
+    fun recordManualPayment(debt: Debt, amount: Long, occurredAt: Long = System.currentTimeMillis()) {
         var acquired = false
         _busyDebtIds.update { current ->
             acquired = debt.id !in current
@@ -187,7 +207,7 @@ class DebtsViewModel @Inject constructor(
         if (!acquired) return
         viewModelScope.launch {
             try {
-                _events.emit(paymentSupport.record(debt, amount))
+                _events.emit(paymentSupport.record(debt, amount, occurredAt))
             } finally {
                 _busyDebtIds.update { it - debt.id }
             }

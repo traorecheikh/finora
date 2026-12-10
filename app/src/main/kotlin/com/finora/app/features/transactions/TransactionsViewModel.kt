@@ -9,6 +9,7 @@ import com.finora.app.domain.model.Category
 import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
+import com.finora.app.domain.model.fits
 import com.finora.app.domain.model.WaveSuggestion
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.MerchantCategoryLearningRepository
@@ -55,6 +56,8 @@ sealed class TransactionEvent {
         val fee: Long? = null
     ) : TransactionEvent()
     data class Message(val text: String) : TransactionEvent()
+    /** The write really landed: the screen confirms (haptic + short message) only now. */
+    data class Saved(val type: TransactionType, val amount: Long, val edited: Boolean = false) : TransactionEvent()
 }
 
 /** Prefill for the "Modifier" form of a Wave suggestion. Book [totalAmount]. */
@@ -80,6 +83,28 @@ class TransactionsViewModel @Inject constructor(
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
     private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase
 ) : ViewModel() {
+
+    /** The person's own frequent names (last 90 days, most used first), for quick fill-in. */
+    val recentMerchants: kotlinx.coroutines.flow.StateFlow<List<String>> = kotlinx.coroutines.flow.flow {
+        val since = System.currentTimeMillis() - 90L * 24 * 3600 * 1000
+        val names = runCatching { repository.getTransactionsSince(since) }.getOrDefault(emptyList())
+            .mapNotNull { it.merchant?.trim()?.takeIf(String::isNotEmpty) }
+            .groupingBy { it.lowercase() }.aggregate { _, acc: Pair<String, Int>?, name, _ -> (acc?.first ?: name) to ((acc?.second ?: 0) + 1) }
+            .values.sortedByDescending { it.second }.map { it.first }.take(40)
+        emit(names)
+    }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val dayNets = java.util.concurrent.ConcurrentHashMap<java.time.LocalDate, kotlinx.coroutines.flow.StateFlow<Long?>>()
+
+    /** Net of one calendar day (income minus expenses), cached per day for the list headers. */
+    fun dayNet(day: java.time.LocalDate): kotlinx.coroutines.flow.StateFlow<Long?> = dayNets.getOrPut(day) {
+        val zone = java.time.ZoneId.systemDefault()
+        repository.observeNetBetween(
+            day.atStartOfDay(zone).toInstant().toEpochMilli(),
+            day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+        ).stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), null)
+    }
+
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -249,6 +274,14 @@ class TransactionsViewModel @Inject constructor(
                 }
             }
             
+            // Then from the name typed ("Salaire" → Salaire, "Taxi" → Transport), only when the
+            // guess fits the type: "Salaire de la bonne" paid out stays an expense category.
+            if (resolvedCategoryId == null && !merchant.isNullOrBlank()) {
+                val guess = resolveDefaultCategoryIdUseCase(merchant)
+                val guessed = categoryRepository.getAllCategories().first().firstOrNull { it.id == guess }
+                if (guessed != null && guessed.id != 1L && guessed.fits(type)) resolvedCategoryId = guess
+            }
+
             // Fallback to default if still null
             if (resolvedCategoryId == null) {
                 resolvedCategoryId = resolveDefaultCategoryIdUseCase()
@@ -306,6 +339,7 @@ class TransactionsViewModel @Inject constructor(
             }
 
             if (!persistNewTransaction(newTransaction, waveSuggestionId)) return@launch
+            _event.emit(TransactionEvent.Saved(newTransaction.type, newTransaction.amountPositive))
             maybeLearnCategory(
                 transaction = newTransaction,
                 allowLearning = categoryId != null
@@ -339,6 +373,7 @@ class TransactionsViewModel @Inject constructor(
     fun forceSaveTransaction(transaction: Transaction, waveSuggestionId: Long? = null) {
         viewModelScope.launch {
             if (!persistNewTransaction(transaction, waveSuggestionId)) return@launch
+            _event.emit(TransactionEvent.Saved(transaction.type, transaction.amountPositive))
             maybeLearnCategory(transaction = transaction, allowLearning = true)
         }
     }
@@ -346,13 +381,14 @@ class TransactionsViewModel @Inject constructor(
     fun forceSaveAfterRisk(transaction: Transaction, waveSuggestionId: Long? = null) {
         viewModelScope.launch {
             if (!persistNewTransaction(transaction, waveSuggestionId)) return@launch
+            _event.emit(TransactionEvent.Saved(transaction.type, transaction.amountPositive))
             transaction.normalizedMerchant?.let { merchant ->
                 preferenceManager.addCoPilotRiskOverrideMerchant(merchant)
             }
             maybeLearnCategory(transaction = transaction, allowLearning = true)
             _event.emit(
                 TransactionEvent.Message(
-                    "Compris. Je réduirai les alertes pour ce type de dépense."
+                    "Finora vous alertera moins pour ce type de dépense."
                 )
             )
         }
@@ -378,6 +414,7 @@ class TransactionsViewModel @Inject constructor(
                 _event.emit(TransactionEvent.Message(RECURRING_DATE_CONFLICT_MESSAGE))
                 return@launch
             }
+            _event.emit(TransactionEvent.Saved(updated.type, updated.amountPositive, edited = true))
 
             val merchantKey = updated.normalizedMerchant?.trim()?.lowercase().orEmpty()
             if (merchantKey.isNotBlank()) {
@@ -437,7 +474,7 @@ class TransactionsViewModel @Inject constructor(
     }
 
     companion object {
-        const val RECURRING_DATE_CONFLICT_MESSAGE = "Une occurrence existe déjà à cette date"
+        const val RECURRING_DATE_CONFLICT_MESSAGE = "Ce paiement est déjà enregistré pour cette date."
         const val PAGING_ERROR_MESSAGE = "Chargement impossible. Réessayez."
     }
 

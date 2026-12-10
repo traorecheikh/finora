@@ -30,14 +30,17 @@ class DebtPaymentSupport @Inject constructor(
         else -> DebtPaymentCheck.Ok
     }
 
-    suspend fun record(debt: Debt, amount: Long): DebtPaymentEvent {
+    /** [occurredAt]: when the money moved (the date picked in the payment page), now by default. */
+    suspend fun record(debt: Debt, amount: Long, occurredAt: Long = System.currentTimeMillis()): DebtPaymentEvent {
         if (amount <= 0L) return DebtPaymentEvent.Message("Montant invalide")
-        val categoryId = debt.categoryId ?: resolveDefaultCategoryIdUseCase()
+        // Filed under "Remboursement" (not "Sans catégorie") so the payment reads right in Opérations
+        // and Bilan; falls back to the default category if the user deleted or renamed it.
+        val categoryId = debt.categoryId ?: resolveDefaultCategoryIdUseCase("Remboursement")
         val result = debtRepository.recordPayment(
             debtId = debt.id,
             requestedAmount = amount,
             categoryId = categoryId,
-            occurredAt = System.currentTimeMillis()
+            occurredAt = occurredAt
         ) ?: return DebtPaymentEvent.Message("Dette déjà soldée")
         return DebtPaymentEvent.Recorded(
             applied = result.appliedAmount,

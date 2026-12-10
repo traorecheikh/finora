@@ -110,7 +110,7 @@ class CoreIdentityEngine @Inject constructor(
         }
 
         SimulationResult(
-            overallRecommendation = if (goalResults.all { it.confidenceScore > 0.8 }) "Trajectoire d'élite confirmée." else "Ajustements stratégiques recommandés.",
+            overallRecommendation = if (goalResults.all { it.confidenceScore > 0.8 }) "Vos objectifs sont dans les temps." else "Certains objectifs prendront du retard : voyez le détail ci-dessous.",
             goalResults = goalResults,
             horizonDays = maxDeadlineDays
         )
@@ -177,7 +177,7 @@ class CoreIdentityEngine @Inject constructor(
     }
 
     private fun formatGoalAmount(target: Long): String = when {
-        target >= 1_000_000_000 -> "${"%.1f".format(target / 1_000_000_000.0)} Mrd"
+        target >= 1_000_000_000 -> "${"%.1f".format(java.util.Locale.FRENCH, target / 1_000_000_000.0).removeSuffix(",0")} Mrd"
         target >= 1_000_000 -> "${(target / 1_000_000)}M"
         else -> target.formatFcfa()
     }

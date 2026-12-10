@@ -1,5 +1,6 @@
 package com.finora.app.data.worker
 
+import com.finora.app.core.ui.frTypo
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -51,11 +52,12 @@ class BehavioralReminderWorker @AssistedInject constructor(
             val remaining = (WEEKLY_LOG_TARGET - weeklyCount).coerceAtLeast(0)
 
             val message = when {
-                weeklyCount == 0 -> "Commencez votre semaine: ajoutez votre première transaction."
-                remaining in 1..3 -> "$remaining transactions restantes cette semaine pour garder votre streak."
-                remaining > 3 -> "Continuez votre rythme: $remaining transactions à logger cette semaine."
-                else -> "Streak validé cette semaine. Continuez demain pour garder l'élan."
-            }
+                weeklyCount == 0 -> "Nouvelle semaine : notez votre première dépense, ça prend dix secondes."
+                remaining == 1 -> "Encore 1 opération à noter cette semaine pour garder le rythme."
+                remaining in 2..3 -> "Encore $remaining opérations à noter cette semaine pour garder le rythme."
+                remaining > 3 -> "Pensez à noter vos dépenses du jour : vos chiffres restent justes."
+                else -> "Belle semaine : vos opérations sont à jour. Continuez demain."
+            }.frTypo()
 
             ensureChannel()
             if (NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) {
@@ -68,8 +70,8 @@ class BehavioralReminderWorker @AssistedInject constructor(
                     getPendingIntent(REQUEST_CODE, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
                 }
                 val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle("Finora Co-pilot")
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Finora")
                     .setContentText(message)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(message))
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -100,10 +102,10 @@ class BehavioralReminderWorker @AssistedInject constructor(
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Rappels comportementaux",
+            "Rappels",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Nudges Finora pour maintenir la discipline financière."
+            description = "Un petit rappel pour noter vos dépenses."
         }
         manager.createNotificationChannel(channel)
     }

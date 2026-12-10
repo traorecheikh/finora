@@ -1,5 +1,6 @@
 package com.finora.app.features.goals
 
+import kotlinx.coroutines.flow.receiveAsFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -39,7 +40,7 @@ data class GoalDetailUiState(
     val nextAction: String = "",
     val monthlySurplus: Long = 0L,
     val savingsDefinition: String = "",
-    /** Earmarked by explicit contributions (stored on the goal). */
+    /** Reached goal: the amount still kept aside for it (0 once the money was used). */
     val contributedAmount: Long = 0L,
     val hasValidTarget: Boolean = true,
     val isLoading: Boolean = true,
@@ -50,13 +51,17 @@ data class GoalDetailUiState(
 class GoalDetailViewModel @Inject constructor(
     private val goalRepository: GoalRepository,
     private val transactionRepository: TransactionRepository,
+    private val preferenceManager: com.finora.app.data.local.datastore.PreferenceManager,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+    /** Raised after each successful save; the screen plays the success haptic then. */
+    val saveSignal = com.finora.app.core.ui.SaveSignal()
+
 
     private val goalId: Long = savedStateHandle.toRoute<Screen.GoalDetail>().goalId
 
-    private val monthStartMs: Long = LocalDate.now(ZoneId.systemDefault()).withDayOfMonth(1)
-        .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    // Enough history for the current pay cycle (see GoalPace).
+    private val monthStartMs: Long = GoalPace.observeFromMs(LocalDate.now(ZoneId.systemDefault()))
 
     private val busy = MutableStateFlow(false)
 
@@ -64,8 +69,9 @@ class GoalDetailViewModel @Inject constructor(
         goalRepository.getAllGoals(),
         transactionRepository.observeBalance(),
         transactionRepository.observeTransactionsSince(monthStartMs),
-        busy
-    ) { goals, totalBalance, monthTransactions, isBusy ->
+        busy,
+        preferenceManager.paydayDay
+    ) { goals, totalBalance, monthTransactions, isBusy, payday ->
         val goal = goals.find { it.id == goalId } ?: return@combine GoalDetailUiState(isLoading = false)
 
         // Same allocation as the goals list and home: no double counting.
@@ -77,28 +83,22 @@ class GoalDetailViewModel @Inject constructor(
 
         val zoneId = ZoneId.systemDefault()
         val today = LocalDate.now(zoneId)
-        val recentIncome = monthTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPositive }
-        val recentExpense = monthTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPositive }
-        val monthlySurplus = recentIncome - recentExpense
+        val monthlySurplus = GoalPace.monthlySurplus(monthTransactions, payday, today, zoneId)
         val remaining2 = (goal.targetAmount - allocatedToThisGoal).coerceAtLeast(0L)
         val projectedLabel = when {
             !hasValidTarget -> "Montant cible manquant"
             isCompleted -> "Atteint"
             monthlySurplus <= 0 -> "Non estimable"
             else -> {
-                val months = kotlin.math.ceil(remaining2.toDouble() / monthlySurplus.toDouble()).toLong().coerceAtLeast(1L)
-                val completionDate = today.plusMonths(months)
+                val completionDate = GoalPace.reachDate(remaining2, today, monthlySurplus)!!
                 completionDate.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.FRENCH))
             }
         }
-        val requiredMonthly = if (!isCompleted) {
-            val deadlineDate = goal.deadline?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
-            if (deadlineDate != null) {
-                val daysLeft = java.time.temporal.ChronoUnit.DAYS.between(today, deadlineDate).coerceAtLeast(1L)
-                val monthsLeft = kotlin.math.max(1L, kotlin.math.ceil(daysLeft.toDouble() / 30.44).toLong())
-                // Rounded up: following the advice must reach the target.
-                ((remaining2.coerceAtLeast(0L) + monthsLeft - 1) / monthsLeft)
-            } else 0L
+        val deadlineDate = goal.deadline?.let { GoalDeadline.fromMillis(it, zoneId) }
+        val deadlinePassed = deadlineDate != null && deadlineDate.isBefore(today)
+        // Same math as when the date was chosen; a passed deadline has no monthly pace left.
+        val requiredMonthly = if (!isCompleted && hasValidTarget && deadlineDate != null && !deadlinePassed) {
+            GoalDeadline.monthlyEffort(remaining2, today, deadlineDate)
         } else 0L
 
         val streak = GoalAllocation.effectiveStreak(goal, YearMonth.now(zoneId))
@@ -110,9 +110,14 @@ class GoalDetailViewModel @Inject constructor(
         val gap = (requiredMonthly - monthlySurplus).formatFcfa()
         val nextAction = when {
             isCompleted -> ""
-            monthlySurplus <= 0 -> "Dépenses supérieures aux revenus ce mois"
-            requiredMonthly > monthlySurplus -> "Mettez $gap de plus par mois"
-            else -> "Vous êtes dans les temps"
+            !hasValidTarget -> ""
+            deadlinePassed -> "L'échéance est passée. Choisissez une nouvelle date avec « Modifier l'objectif »."
+            monthlySurplus <= 0 -> "Ce mois-ci, les dépenses dépassent les revenus : l'objectif peut attendre un peu."
+            requiredMonthly > monthlySurplus -> "Mettez $gap de plus de côté chaque mois pour tenir l'échéance."
+            // "Dans les temps" needs a deadline; without one, say what the current pace gives.
+            goal.deadline == null && monthlySurplus > 0 ->
+                "Au rythme actuel, avec ${monthlySurplus.formatFcfa()} qui restent chaque mois, vous y serez en $projectedLabel."
+            else -> "Vous êtes dans les temps. Continuez comme ça."
         }
         val savingsDefinition = if (goal.kind == GoalKind.DEBT) {
             "Ici, l'épargne nette correspond au cash disponible mensuel pouvant servir au remboursement."
@@ -135,21 +140,33 @@ class GoalDetailViewModel @Inject constructor(
             nextAction = nextAction,
             monthlySurplus = monthlySurplus,
             savingsDefinition = savingsDefinition,
-            contributedAmount = goal.currentAmount.coerceAtLeast(0L),
+            contributedAmount = if (goal.isCompleted) goal.currentAmount.coerceAtLeast(0L) else 0L,
             hasValidTarget = hasValidTarget,
             isLoading = false,
             isBusy = isBusy
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GoalDetailUiState())
 
-    /** Earmarks [amount] for this goal (capped at target) and updates the streak. */
-    fun contribute(amount: Long) = mutate { goal ->
-        if (amount <= 0L) null else GoalAllocation.contribute(goal, amount, YearMonth.now())
+    /** One-off receipts for the snackbar ("Objectif modifié"). */
+    private val _messages = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    val messages: kotlinx.coroutines.flow.Flow<String> = _messages.receiveAsFlow()
+
+    /** "J'ai utilisé cet argent": the reached goal stays reached and frees its amount. */
+    fun release() = mutate({ g -> "« ${g.name} » : argent libéré pour vos autres objectifs" }) { goal ->
+        if (!goal.isCompleted || goal.currentAmount <= 0L) null else GoalAllocation.release(goal)
     }
 
-    /** Releases up to [amount] from this goal's earmark. */
-    fun withdraw(amount: Long) = mutate { goal ->
-        if (amount <= 0L) null else GoalAllocation.withdraw(goal, amount)
+    /**
+     * Changes name, target and deadline ([deadline] is a start-of-day millis, null for none).
+     * Completion follows the new target: at or below what is set aside, the goal is reached;
+     * above it, the goal is active again and the monthly effort comes back.
+     */
+    fun updateGoal(name: String, targetAmount: Long, deadline: Long?) {
+        if (name.isBlank() || targetAmount <= 0L) {
+            _messages.trySend("Entrez un nom et un montant")
+            return
+        }
+        mutate({ "Objectif modifié" }) { goal -> GoalAllocation.edit(goal, name, targetAmount, deadline) }
     }
 
     private val _deleted = MutableStateFlow(false)
@@ -169,13 +186,21 @@ class GoalDetailViewModel @Inject constructor(
         }
     }
 
-    private fun mutate(transform: (Goal) -> Goal?) {
+    private fun mutate(receipt: ((Goal) -> String)? = null, transform: (Goal) -> Goal?) {
         if (busy.value) return
         busy.value = true
         viewModelScope.launch {
             try {
                 val goal = goalRepository.getGoalById(goalId) ?: return@launch
-                transform(goal)?.let { goalRepository.updateGoal(it) }
+                transform(goal)?.let { updated ->
+                    goalRepository.updateGoal(updated)
+                    saveSignal.saved()
+                    // Crossing the target is a moment: say it, instead of the usual receipt.
+                    val reached = goal.currentAmount < goal.targetAmount && updated.targetAmount > 0L &&
+                        updated.currentAmount >= updated.targetAmount
+                    val text = if (reached) "Objectif « ${updated.name} » atteint. Bravo !" else receipt?.invoke(goal)
+                    text?.let { t -> _messages.trySend(t.replace(Regex("""«\s*"""), "«\u202F").replace(Regex("""\s*»"""), "\u202F»").replace(" !", "\u202F!")) }
+                }
             } finally {
                 busy.value = false
             }

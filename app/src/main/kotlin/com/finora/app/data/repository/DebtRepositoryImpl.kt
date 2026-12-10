@@ -56,7 +56,7 @@ class DebtRepositoryImpl @Inject constructor(
                     type = if (theyOweMe) TransactionType.INCOME else TransactionType.EXPENSE,
                     categoryId = categoryId,
                     merchant = debt.counterparty.ifBlank { debt.label },
-                    note = if (theyOweMe) "Remboursement reçu: ${debt.label}" else "Remboursement: ${debt.label}",
+                    note = if (theyOweMe) "Remboursement reçu · ${debt.label}" else "Remboursement · ${debt.label}",
                     source = "manual",
                     metadata = mapOf(TransactionRepository.METADATA_DEBT_ID to debt.id.toString())
                 )
@@ -69,6 +69,15 @@ class DebtRepositoryImpl @Inject constructor(
                 transactionId = txId
             )
         }
+    }
+
+    override suspend fun updateDebt(id: Long, change: (Debt) -> Debt): Debt? = database.withTransaction {
+        val current = dao.getDebtById(id) ?: return@withTransaction null
+        val updated = change(current).copy(id = id)
+        dao.updateDebt(updated)
+        DebtRuleSync.onDirectionChange(current, updated, transactionDao, recurringRuleDao)
+        DebtRuleSync.onSettledChange(current, updated, recurringRuleDao)
+        updated
     }
 
     override suspend fun deleteDebtKeepingPayments(debtId: Long) {

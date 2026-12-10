@@ -27,16 +27,16 @@ class ResolveDefaultCategoryIdUseCase @Inject constructor(
                 "loyer" to "Logement",
                 "rent" to "Logement",
                 "courses" to "Courses",
-                "shopping" to "Shopping",
+                "shopping" to "Achats",
                 "resto" to "Restaurant",
                 "restaurant" to "Restaurant",
                 "alimentation" to "Courses",
-                "internet" to "Services",
+                "internet" to "Factures",
                 "facture" to "Factures",
-                "edf" to "Services",
-                "sde" to "Services",
-                "senelec" to "Services",
-                "eau" to "Services",
+                "edf" to "Eau et électricité",
+                "sde" to "Eau et électricité",
+                "senelec" to "Eau et électricité",
+                "eau" to "Eau et électricité",
                 "transport" to "Transport",
                 "brt" to "Transport",
                 "bus" to "Transport",
@@ -59,7 +59,7 @@ class ResolveDefaultCategoryIdUseCase @Inject constructor(
 
             if (targetName.equals("Solde Initial", ignoreCase = true)) {
                 val newId = categoryRepository.insertCategory(
-                    Category(name = "Solde Initial", icon = "icons/investment.png", color = null)
+                    Category(name = "Solde initial", icon = "icons/investment.png", color = null)
                 )
                 if (newId > 0) return newId
             }

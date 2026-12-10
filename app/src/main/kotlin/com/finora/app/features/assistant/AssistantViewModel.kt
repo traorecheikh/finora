@@ -48,7 +48,7 @@ data class InsightAnchor(val dayIndex: Int, val label: String, val type: AnchorT
 data class CategorySpend(val categoryName: String, val amount: Long, val color: Color, val percentage: Float)
 data class DailySpend(val day: String, val amount: Long)
 
-enum class InsightDestination { TRANSACTIONS, BUDGETS, RECURRING_RULES, GOALS, FORECAST }
+enum class InsightDestination { TRANSACTIONS, BUDGETS, RECURRING_RULES, GOALS, FORECAST, DEBTS }
 data class AssistantEvent(val destination: InsightDestination)
 data class InsightActionPlan(val buttonLabel: String, val destination: InsightDestination)
 
@@ -206,7 +206,7 @@ class AssistantViewModel @Inject constructor(
         val spendingDist = if (exp30 > 0) {
             tx30.filter { it.type == TransactionType.EXPENSE }.groupBy { it.categoryId }.map { (id, list) ->
                 val amt = list.sumOf { it.amountPositive }
-                CategorySpend(catMap[id]?.name ?: "Autre", amt, catMap[id]?.color?.let { Color(it) } ?: Color(0xFF64748B), amt.toFloat() / exp30.toFloat())
+                CategorySpend(catMap[id]?.name ?: "Sans catégorie", amt, catMap[id]?.color?.let { Color(it) } ?: Color.Unspecified, amt.toFloat() / exp30.toFloat())
             }.sortedByDescending { it.amount }.take(5)
         } else emptyList()
 
@@ -260,7 +260,7 @@ class AssistantViewModel @Inject constructor(
 
         val dailyTrend = (13 downTo 0).map { d ->
             val dt = now.minusDays(d.toLong()); val s = dt.atStartOfDay(zoneId).toInstant().toEpochMilli(); val e = dt.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            DailySpend(dt.format(DateTimeFormatter.ofPattern("dd/MM")), txs.filter { it.type == TransactionType.EXPENSE && it.occurredAt in s until e }.sumOf { it.amountPositive })
+            DailySpend(dt.format(DAY_MONTH_SHORT), txs.filter { it.type == TransactionType.EXPENSE && it.occurredAt in s until e }.sumOf { it.amountPositive })
         }
 
         val trendPoints = LongArray(30)
@@ -306,12 +306,12 @@ class AssistantViewModel @Inject constructor(
                     dl.isBefore(now) || (reachDate?.isAfter(dl) ?: false) || ((goalSim?.confidenceScore ?: 0f) < 0.7f)
                 } else (goalSim?.confidenceScore ?: 0f) < 0.5f
                 val estimatedMonths = reachDate?.let { rd -> val m = ChronoUnit.MONTHS.between(now, rd); if (m > 0) m.toDouble() else null }
-                GoalWithEta(effectiveGoal, estimatedMonths, goalSim?.estimatedDateLabel ?: "Calcul en cours...", isDelayed)
+                GoalWithEta(effectiveGoal, estimatedMonths, goalSim?.estimatedDateLabel ?: "Calcul en cours…", isDelayed)
             }
         }
 
         val trendAvg = if (trendPoints.isNotEmpty()) trendPoints.average() else 0.0
-        val anchorFormatter = DateTimeFormatter.ofPattern("dd/MM", java.util.Locale.FRENCH)
+        val anchorFormatter = DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.FRENCH)
         val computedAnchors = buildList {
             if (trendPoints.size >= 3) {
                 for (i in 1 until trendPoints.size - 1) {
@@ -320,7 +320,7 @@ class AssistantViewModel @Inject constructor(
                     val isValley = curr.toDouble() < prev.toDouble() && curr.toDouble() < next.toDouble() && curr.toDouble() < trendAvg * 0.95
                     if (isPeak || isValley) {
                         val date = now.minusDays((29 - i).toLong())
-                        add(InsightAnchor(i, if (isPeak) "+${(curr - prev).formatFcfa()}" else "-${(prev - curr).formatFcfa()}", if (isPeak) AnchorType.PEAK else AnchorType.VALLEY, if (isPeak) curr - prev else prev - curr, date.format(anchorFormatter)))
+                        add(InsightAnchor(i, if (isPeak) "+${(curr - prev).formatFcfa()}" else "−${(prev - curr).formatFcfa()}", if (isPeak) AnchorType.PEAK else AnchorType.VALLEY, if (isPeak) curr - prev else prev - curr, date.format(anchorFormatter)))
                     }
                 }
             }
@@ -491,7 +491,7 @@ class AssistantViewModel @Inject constructor(
     fun onModeSelected(m: AssistantMode) { _selectedMode.value = m }
     fun onAnchorClicked(a: InsightAnchor) {
         _selectedMode.value = AssistantMode.ANALYSE
-        onSendMessage(if (a.type == AnchorType.PEAK) "Explique cette hausse du ${a.formattedDate}" else "Pourquoi cette baisse du ${a.formattedDate} ?")
+        onSendMessage(if (a.type == AnchorType.PEAK) "Pourquoi cette hausse du ${a.formattedDate} ?" else "Pourquoi cette baisse du ${a.formattedDate} ?")
     }
     fun onSendMessage(t: String) {
         if (t.isBlank()) return
@@ -546,6 +546,8 @@ class AssistantViewModel @Inject constructor(
         viewModelScope.launch {
             val dest = when {
                 i.reasonCode == "NEW_RECURRING_CHARGE_PATTERN" -> InsightDestination.RECURRING_RULES
+                // Advice about a debt opens the debts, not the list of operations.
+                i.reasonCode.startsWith("DEBT_") || i.reasonCode == "CREDITOR_OVERDUE" -> InsightDestination.DEBTS
                 i.reasonCode.contains("BUDGET") || i.reasonCode == "DISCRETIONARY_GROWTH_OVER_INCOME" || i.reasonCode == "SAVINGS_RATE_BELOW_TARGET" -> InsightDestination.BUDGETS
                 else -> InsightDestination.TRANSACTIONS
             }
@@ -554,8 +556,11 @@ class AssistantViewModel @Inject constructor(
     }
     fun onDismissInsight(i: Insight) { viewModelScope.launch { preferenceManager.dismissInsight(i.id) } }
     fun actionLabelFor(i: Insight): String = when {
-        i.reasonCode == "NEW_RECURRING_CHARGE_PATTERN" -> "Gérer abonnements"
-        i.reasonCode == "SAVINGS_RATE_BELOW_TARGET" || i.reasonCode == "DISCRETIONARY_GROWTH_OVER_INCOME" -> "Voir budgets"
-        else -> "Voir transactions"
+        i.reasonCode == "NEW_RECURRING_CHARGE_PATTERN" -> "Voir les paiements récurrents"
+        i.reasonCode.startsWith("DEBT_") || i.reasonCode == "CREDITOR_OVERDUE" -> "Voir les dettes"
+        i.reasonCode == "SAVINGS_RATE_BELOW_TARGET" || i.reasonCode == "DISCRETIONARY_GROWTH_OVER_INCOME" -> "Voir les budgets"
+        else -> "Voir les opérations"
     }
 }
+
+private val DAY_MONTH_SHORT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.FRENCH)

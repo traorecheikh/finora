@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import com.finora.app.domain.model.Debt
 import kotlinx.coroutines.flow.Flow
 
@@ -24,6 +25,12 @@ interface DebtDao {
 
     @Delete
     suspend fun deleteDebt(debt: Debt)
+
+    @Query("SELECT * FROM debts WHERE recurringRuleId = :ruleId LIMIT 1")
+    suspend fun getDebtByRecurringRuleId(ruleId: Long): Debt?
+
+    @Update
+    suspend fun updateDebt(debt: Debt)
 
     @Query("UPDATE debts SET remainingAmount = :remaining, isCompleted = :completed WHERE id = :id")
     suspend fun updateProgress(id: Long, remaining: Long, completed: Boolean)

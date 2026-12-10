@@ -5,11 +5,13 @@ import java.math.RoundingMode
 
 typealias MoneyAmount = Long
 
-fun Long.formatFcfa(): String = "%,d FCFA".format(this)
+/** Same output on every phone ("12 500 FCFA"), whatever the device language. */
+fun Long.formatFcfa(): String = with(this) { com.finora.app.core.ui.formatFcfaFrOf(this) }
 fun Long.formatAmount(): String = "%,d".format(this)
 
 /** Non-finite values (NaN, infinities from a division by zero) never reach the UI as "NaN FCFA". */
-fun Double.formatFcfa(): String = if (isFinite()) "%,.0f FCFA".format(this) else "$NON_FINITE_PLACEHOLDER FCFA"
+fun Double.formatFcfa(): String =
+    if (isFinite()) Math.round(this).formatFcfa() else "$NON_FINITE_PLACEHOLDER FCFA"
 fun Double.formatAmount(): String = if (isFinite()) "%,.0f".format(this) else NON_FINITE_PLACEHOLDER
 
 private const val NON_FINITE_PLACEHOLDER = "—"

@@ -63,20 +63,19 @@ class BudgetHistoryViewModel @Inject constructor(
         val today = LocalDate.now(zoneId)
 
         val entries = budgets.map { budget ->
-            val raw = (HISTORY_PERIODS - 1 downTo 0).map { back ->
+            // Newest first: the period people look for is the one that just ended.
+            val raw = (0 until HISTORY_PERIODS).map { back ->
                 // Same period definition as the budget screen (payday cycle / ISO week).
                 val window = BudgetPeriods.window(budget.period, payday, today, back)
-                val label = when (budget.period) {
-                    BudgetPeriod.WEEKLY -> "S-$back"
-                    BudgetPeriod.MONTHLY -> window.start.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
-                }
+                val label = periodLabel(budget.period, window, today, current = back == 0)
                 Triple(label, BudgetPeriods.spentIn(budget, expenses, window, zoneId), budget.limitAmount)
             }
             val maxValue = raw.maxOfOrNull { maxOf(it.second, it.third) }?.coerceAtLeast(1L) ?: 1L
             BudgetHistoryEntry(
                 budget = budget,
-                categoryName = if (budget.scope == BudgetScope.GLOBAL) "Global"
-                else catMap[budget.categoryId]?.name ?: "Budget",
+                // Same words as the budget list.
+                categoryName = if (budget.scope == BudgetScope.GLOBAL) "Toutes les dépenses"
+                else catMap[budget.categoryId]?.name ?: "Sans catégorie",
                 periods = raw.map { (label, spent, limit) ->
                     BudgetPeriodHistory(
                         label = label,
@@ -92,5 +91,23 @@ class BudgetHistoryViewModel @Inject constructor(
 
     companion object {
         private const val HISTORY_PERIODS = 3
+        private val FR = java.util.Locale.FRENCH
+
+        /**
+         * A list label, in words: "Décembre (en cours)", "Novembre", "Octobre 2025",
+         * "Semaine du 2 décembre". A payday cycle (25 Oct → 24 Nov) is named after the month it
+         * mostly covers.
+         */
+        internal fun periodLabel(period: BudgetPeriod, window: BudgetPeriods.Window, today: LocalDate, current: Boolean): String {
+            val base = when (period) {
+                BudgetPeriod.WEEKLY -> "Semaine du " + window.start.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", FR))
+                BudgetPeriod.MONTHLY -> {
+                    val mid = window.start.plusDays(java.time.temporal.ChronoUnit.DAYS.between(window.start, window.endExclusive) / 2)
+                    val pattern = if (mid.year == today.year) "MMMM" else "MMMM yyyy"
+                    mid.format(java.time.format.DateTimeFormatter.ofPattern(pattern, FR)).replaceFirstChar { it.uppercase() }
+                }
+            }
+            return if (current) "$base (en cours)" else base
+        }
     }
 }

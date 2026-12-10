@@ -38,7 +38,7 @@ class DebtGoalRecurringStressTest {
     @Before fun zone() = useDakar()
 
     private fun repos(h: DbHarness) = object {
-        val tx = TransactionRepositoryImpl(h.db.transactionDao())
+        val tx = TransactionRepositoryImpl(h.db.transactionDao(), h.db.debtDao(), h.db.recurringRuleDao(), h.db)
         val rules = RecurringRuleRepositoryImpl(h.db.recurringRuleDao())
         val debts = DebtRepositoryImpl(h.db.debtDao(), h.db.transactionDao(), h.db.recurringRuleDao(), h.db)
         val cats = CategoryRepositoryImpl(h.db.categoryDao(), h.db, h.db.transactionDao(), h.db.recurringRuleDao(),

@@ -14,6 +14,8 @@ data class MerchantCategoryObservation(
 )
 
 interface TransactionRepository {
+    /** Income minus expenses in [startMs, endMs). */
+    fun observeNetBetween(startMs: Long, endMs: Long): Flow<Long> = kotlinx.coroutines.flow.flowOf(0L)
     fun getAllTransactions(): Flow<List<Transaction>>
     fun getPagedTransactions(
         query: String,

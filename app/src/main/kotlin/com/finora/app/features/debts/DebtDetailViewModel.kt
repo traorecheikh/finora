@@ -77,11 +77,11 @@ class DebtDetailViewModel @Inject constructor(
      * Books one payment. Ignored while another one is running (double tap). The amount
      * is capped at the remaining amount; money they repay me is booked as income.
      */
-    fun recordManualPayment(debt: Debt, amount: Long) {
+    fun recordManualPayment(debt: Debt, amount: Long, occurredAt: Long = System.currentTimeMillis()) {
         if (!recording.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
-                when (val event = paymentSupport.record(debt, amount)) {
+                when (val event = paymentSupport.record(debt, amount, occurredAt)) {
                     is DebtPaymentEvent.Recorded -> _events.emit(event)
                     is DebtPaymentEvent.Message -> _events.emit(event)
                 }
@@ -91,13 +91,39 @@ class DebtDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Saves the edit sheet. The remaining amount follows [DebtEdit.alreadyPaid] when it was
+     * changed, otherwise what was already repaid is kept against the new starting amount.
+     * The repayment rule's name follows the debt's.
+     */
+    fun editDebt(edit: DebtEdit) {
+        viewModelScope.launch {
+            val before = uiState.value.debt
+            val saved = debtRepository.updateDebt(debtId) { it.withEdit(edit) }
+            if (saved == null) {
+                _events.emit(DebtPaymentEvent.Message("Dette introuvable"))
+                return@launch
+            }
+            val rule = uiState.value.recurringRule?.takeIf { it.id == saved.recurringRuleId }
+            if (rule != null && before != null && saved.label != before.label && rule.label == "Remboursement · ${before.label}") {
+                recurringRuleRepository.insertRecurringRule(rule.copy(label = "Remboursement · ${saved.label}"))
+            }
+            _events.emit(DebtPaymentEvent.Message(if (saved.isCompleted && before?.isCompleted == false) "Dette modifiée et soldée" else "Dette modifiée"))
+        }
+    }
+
     /** Marks the debt as settled without booking any payment; stops its repayment rule. */
     fun markCompleted(debt: Debt) {
         viewModelScope.launch {
             debtRepository.updateProgress(debt.id, 0L, true)
-            uiState.value.recurringRule?.takeIf { it.id == debt.recurringRuleId }?.let {
+            val paused = uiState.value.recurringRule?.takeIf { it.id == debt.recurringRuleId }?.let {
                 recurringRuleRepository.insertRecurringRule(it.copy(isActive = false))
-            }
+                true
+            } ?: false
+            // A milestone deserves a word, and the side effect is said, not discovered later.
+            _events.emit(DebtPaymentEvent.Message(
+                if (paused) "Dette soldée. Le remboursement automatique est arrêté." else "Dette soldée. Bravo."
+            ))
         }
     }
 
@@ -136,4 +162,27 @@ class DebtDetailViewModel @Inject constructor(
             isLoading = false
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DebtDetailUiState())
+}
+
+/**
+ * [edit] applied to this debt. The remaining amount comes from the typed "Déjà remboursé" when it
+ * was changed, otherwise what was already repaid stays repaid against the new starting amount.
+ * A debt named after its counterparty (the add flow does that) is renamed with it.
+ */
+internal fun Debt.withEdit(edit: DebtEdit, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Debt {
+    val remaining = if (edit.alreadyPaid != null) {
+        com.finora.app.domain.usecase.debt.DebtAmounts.remainingForNew(edit.originalAmount, edit.alreadyPaid)
+    } else {
+        com.finora.app.domain.usecase.debt.DebtAmounts.remainingAfterOriginalChange(originalAmount, remainingAmount, edit.originalAmount)
+    }
+    return copy(
+        label = if (label == counterparty || label.isBlank()) edit.counterparty else label,
+        counterparty = edit.counterparty,
+        direction = edit.direction,
+        originalAmount = edit.originalAmount,
+        remainingAmount = remaining,
+        isCompleted = remaining == 0L,
+        deadlineDate = edit.deadline?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),
+        interestRatePercent = edit.interestRatePercent,
+    )
 }

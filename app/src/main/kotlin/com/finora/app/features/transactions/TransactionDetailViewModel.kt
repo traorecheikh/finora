@@ -75,11 +75,12 @@ class TransactionDetailViewModel @Inject constructor(
         viewModelScope.launch { repository.insertTransaction(toRestore) }
     }
 
-    fun duplicateTransaction() {
+    /** Copies the operation; [onDone] runs only once the copy is written. */
+    fun duplicateTransaction(onDone: (String) -> Unit = {}) {
         val tx = _uiState.value.transaction ?: return
         viewModelScope.launch {
             // A copy is a plain manual entry: not an occurrence of a rule, not a debt payment.
-            repository.insertTransaction(
+            runCatching { repository.insertTransaction(
                 tx.copy(
                     id = 0,
                     occurredAt = System.currentTimeMillis(),
@@ -87,13 +88,22 @@ class TransactionDetailViewModel @Inject constructor(
                     recurringRuleId = null,
                     metadata = tx.metadata?.minus(TransactionRepository.METADATA_DEBT_ID)?.takeIf { it.isNotEmpty() }
                 )
-            )
-            _events.send("Transaction dupliquée")
+            ) }
+                .onSuccess { onDone("Opération dupliquée") }
+                .onFailure { _events.send("La copie n'a pas pu être enregistrée. Réessayez.") }
         }
     }
 
+    /** Set once the rule exists: a second tap must not create a twin rule. */
+    private var repeated = false
+
     fun convertToRecurring() {
         val tx = _uiState.value.transaction ?: return
+        if (repeated) {
+            viewModelScope.launch { _events.send("Cette opération est déjà répétée chaque mois") }
+            return
+        }
+        repeated = true
         viewModelScope.launch {
             val zoneId = ZoneId.systemDefault()
             val today = LocalDate.now(zoneId)
@@ -117,7 +127,8 @@ class TransactionDetailViewModel @Inject constructor(
                     anchorDay = first.dayOfMonth
                 )
             )
-            _events.send("Règle récurrente créée")
+            // Say exactly when it will come back.
+            _events.send("Paiement récurrent créé · le ${first.dayOfMonth} de chaque mois")
         }
     }
 }

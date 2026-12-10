@@ -153,6 +153,15 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Release-optimised (R8, not debuggable) but signed with the debug key, so it installs
+        // over a debug build and keeps its data. Use it to judge speed: debug Compose is much slower.
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+            proguardFile("proguard-benchmark.pro")
+        }
     }
 
     compileOptions {

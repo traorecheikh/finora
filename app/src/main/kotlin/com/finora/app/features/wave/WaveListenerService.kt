@@ -122,8 +122,14 @@ class WaveListenerService : NotificationListenerService() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         ensureChannel(nm)
 
-        val typeLabel = if (draft.type == TransactionType.INCOME) "Reçu" else "Payé"
-        val contentText = "$typeLabel ${draft.amount.formatFcfa()} (${draft.counterparty})"
+        // "Payé 5 000 FCFA à Awa" / "Reçu 5 000 FCFA de Awa": a sentence, not a code.
+        val who = draft.counterparty.trim()
+        val contentText = when {
+            draft.type == TransactionType.INCOME && who.isNotEmpty() -> "Reçu ${draft.amount.formatFcfa()} de $who"
+            draft.type == TransactionType.INCOME -> "Reçu ${draft.amount.formatFcfa()}"
+            who.isNotEmpty() -> "Payé ${draft.amount.formatFcfa()} à $who"
+            else -> "Payé ${draft.amount.formatFcfa()}"
+        }
 
         val addIntent = Intent(this, WaveActionReceiver::class.java).apply {
             action = WaveActionReceiver.ACTION_ADD
@@ -140,13 +146,22 @@ class WaveListenerService : NotificationListenerService() {
 
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val addPi = PendingIntent.getBroadcast(this, suggestionId.toInt() * 10, addIntent, flags)
-        val editPi = PendingIntent.getBroadcast(this, suggestionId.toInt() * 10 + 1, editIntent, flags)
+        // Opens the app directly: Android 12+ blocks starting an activity from a broadcast
+        // fired by a notification, so a receiver "trampoline" here would do nothing.
+        val editPi = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            putExtra(WaveActionReceiver.EXTRA_SUGGESTION_ID, suggestionId)
+            putExtra(WaveActionReceiver.EXTRA_OPEN_EDIT, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }?.let { PendingIntent.getActivity(this, suggestionId.toInt() * 10 + 1, it, flags) }
+            ?: PendingIntent.getBroadcast(this, suggestionId.toInt() * 10 + 1, editIntent, flags)
         val ignorePi = PendingIntent.getBroadcast(this, suggestionId.toInt() * 10 + 2, ignoreIntent, flags)
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Transaction Wave")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Opération Wave")
             .setContentText(contentText)
+            // Tapping the notification itself opens it for review.
+            .setContentIntent(editPi)
             .setAutoCancel(true)
             .addAction(0, "Ajouter", addPi)
             .addAction(0, "Modifier", editPi)
@@ -162,10 +177,10 @@ class WaveListenerService : NotificationListenerService() {
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
-                    "Transactions Wave",
+                    "Opérations Wave",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Notifications pour les transactions Wave"
+                    description = "Propose d'enregistrer chaque paiement Wave détecté."
                 }
                 nm.createNotificationChannel(channel)
             }

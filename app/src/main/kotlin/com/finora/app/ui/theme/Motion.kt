@@ -74,7 +74,7 @@ object FinoraEasing {
 
 /** Durations in milliseconds. */
 object FinoraDuration {
-    const val PRESS = 120
+    const val PRESS = 100
     const val SMALL = 180
     const val SHEET_ENTER = 320
     const val SHEET_EXIT = 220
@@ -133,14 +133,19 @@ fun <T> finoraTween(
 fun Modifier.pressScale(
     interactionSource: InteractionSource,
     enabled: Boolean = true,
-    pressedScale: Float = 0.97f,
+    pressedScale: Float = 0.97f, // 0.98 for large surfaces
 ): Modifier = composed {
     val reduced = LocalReducedMotion.current
     val pressed by interactionSource.collectIsPressedAsState()
     val target = if (enabled && pressed && !reduced) pressedScale else 1f
+    // Press down: quick ease-out. Release: spring (damping ~0.8, stiffness ~450), no bounce.
     val scale by animateFloatAsState(
         targetValue = target,
-        animationSpec = tween(FinoraDuration.PRESS, easing = FinoraEasing.Out),
+        animationSpec = if (target < 1f) {
+            tween(FinoraDuration.PRESS, easing = FinoraEasing.Out)
+        } else {
+            androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 450f)
+        },
         label = "pressScale",
     )
     graphicsLayer {

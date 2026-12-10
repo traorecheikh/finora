@@ -26,9 +26,17 @@ import javax.inject.Inject
 data class PlansUiState(
     val budgets: Int = 0,
     val budgetsOver: Int = 0,
+    /** What is left in the budget that sums things up (the global one, or the only one); null otherwise. */
+    val budgetLeft: Long? = null,
     val goalsInProgress: Int = 0,
+    /** Reached goals still kept: counted too, so a list with only reached goals never reads "Aucun". */
+    val goalsReached: Int = 0,
     val debtsActive: Int = 0,
+    val iOwe: Long = 0L,
+    val owedToMe: Long = 0L,
     val recurringActive: Int = 0,
+    /** "Salaire, le 10 janvier": the next active recurring payment, null when none. */
+    val nextRecurring: String? = null,
     val categories: Int = 0,
     val isLoaded: Boolean = false,
 )
@@ -54,11 +62,14 @@ class PlansViewModel @Inject constructor(
         preferenceManager.paydayDay,
     ) { budgets, expenses, payday ->
         val statuses = BudgetPeriods.statuses(budgets, expenses, payday, LocalDate.now(zoneId), zoneId)
-        budgets.size to statuses.count { it.isOverBudget }
+        val headline = statuses.firstOrNull { it.budget.scope == com.finora.app.domain.model.BudgetScope.GLOBAL }
+            ?: statuses.singleOrNull()
+        Triple(budgets.size, statuses.count { it.isOverBudget }, headline?.let { it.effectiveLimit - it.spent })
     }
 
     private val goalCount = combine(goalRepository.getAllGoals(), transactionRepository.observeBalance()) { goals, balance ->
-        GoalAllocation.applyTo(goals, balance).count { !it.isCompleted }
+        val all = GoalAllocation.applyTo(goals, balance)
+        all.count { !it.isCompleted } to all.count { it.isCompleted }
     }
 
     val uiState: StateFlow<PlansUiState> = combine(
@@ -67,13 +78,27 @@ class PlansViewModel @Inject constructor(
         debtRepository.getAllDebts(),
         recurringRuleRepository.getAllRecurringRules(),
         categoryRepository.getAllCategories(),
-    ) { (budgets, over), goals, debts, rules, categories ->
+    ) { (budgets, over, left), (goals, reached), debts, rules, categories ->
         PlansUiState(
             budgets = budgets,
             budgetsOver = over,
+            budgetLeft = left,
             goalsInProgress = goals,
+            goalsReached = reached,
             debtsActive = debts.count { !it.isCompleted },
+            iOwe = debts.filter { !it.isCompleted && it.direction == com.finora.app.domain.model.DebtDirection.I_OWE }.sumOf { it.remainingAmount },
+            owedToMe = debts.filter { !it.isCompleted && it.direction == com.finora.app.domain.model.DebtDirection.THEY_OWE }.sumOf { it.remainingAmount },
             recurringActive = rules.count { it.isActive },
+            nextRecurring = rules.filter { it.isActive }.minByOrNull { it.nextDate }?.let { r ->
+                val day = java.time.Instant.ofEpochMilli(r.nextDate).atZone(zoneId).toLocalDate()
+                val today = LocalDate.now(zoneId)
+                val whenLabel = when (day) {
+                    today -> "aujourd'hui"
+                    today.plusDays(1) -> "demain"
+                    else -> "le " + java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.FRENCH).format(day)
+                }
+                "${r.label}, $whenLabel"
+            },
             categories = categories.size,
             isLoaded = true,
         )
