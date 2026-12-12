@@ -25,7 +25,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -40,7 +39,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 sealed class TransactionEvent {
     data class DuplicateDetected(
@@ -69,9 +67,8 @@ data class WaveDraftPrefill(
     val fee: Long
 )
 
-@HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
-class TransactionsViewModel @Inject constructor(
+class TransactionsViewModel(
     private val repository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val waveSuggestionRepository: WaveSuggestionRepository,

@@ -11,7 +11,6 @@ import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.features.budgets.BudgetPeriods
 import com.finora.app.features.goals.GoalAllocation
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +19,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 
 /** One count per plan, for the one-line status of each row. Null until loaded. */
 data class PlansUiState(
@@ -41,8 +39,7 @@ data class PlansUiState(
     val isLoaded: Boolean = false,
 )
 
-@HiltViewModel
-class PlansViewModel @Inject constructor(
+class PlansViewModel(
     budgetRepository: BudgetRepository,
     goalRepository: GoalRepository,
     debtRepository: DebtRepository,

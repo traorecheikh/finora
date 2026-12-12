@@ -7,7 +7,6 @@ import com.finora.app.domain.model.GoalKind
 import com.finora.app.domain.repository.GoalRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.SimulationRepository
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -20,7 +19,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.finora.app.core.util.formatFcfa
-import javax.inject.Inject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -53,8 +51,7 @@ data class GoalWithEta(
     val hasValidTarget: Boolean = true
 )
 
-@HiltViewModel
-class GoalsViewModel @Inject constructor(
+class GoalsViewModel(
     private val goalRepository: GoalRepository,
     private val transactionRepository: TransactionRepository,
     private val preferenceManager: com.finora.app.data.local.datastore.PreferenceManager,

@@ -1,5 +1,6 @@
 package com.finora.app.features.assistant
 
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.ui.unit.dp
 import com.finora.app.core.ui.FinoraTone
 import androidx.compose.ui.graphics.compositeOver
@@ -65,7 +66,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraButtonVariant
 import com.finora.app.core.ui.FinoraConfirmDialog
@@ -119,7 +119,7 @@ private fun daysLabel(days: Int): String = when {
 @Composable
 fun AssistantScreen(
     initialPrompt: String? = null,
-    viewModel: AssistantViewModel = hiltViewModel(),
+    viewModel: AssistantViewModel = koinViewModel(),
     onNavigateToTransactions: () -> Unit = {},
     onNavigateToBudgets: () -> Unit = {},
     onNavigateToRecurringRules: () -> Unit = {},

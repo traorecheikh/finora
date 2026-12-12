@@ -7,12 +7,10 @@ import com.finora.app.domain.model.*
 import com.finora.app.domain.repository.BudgetRepository
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.TransactionRepository
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 
 data class BudgetPeriodHistory(
     val label: String,
@@ -34,9 +32,8 @@ data class BudgetHistoryUiState(
     val isLoading: Boolean = true
 )
 
-@HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
-class BudgetHistoryViewModel @Inject constructor(
+class BudgetHistoryViewModel(
     private val budgetRepository: BudgetRepository,
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,

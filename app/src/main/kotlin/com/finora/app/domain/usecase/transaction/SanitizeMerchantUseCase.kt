@@ -2,14 +2,13 @@ package com.finora.app.domain.usecase.transaction
 
 import java.text.Normalizer
 import java.util.Locale
-import javax.inject.Inject
 
 data class MerchantNormalization(
     val displayName: String?,
     val normalizedKey: String?
 )
 
-class SanitizeMerchantUseCase @Inject constructor() {
+class SanitizeMerchantUseCase() {
     private val removableTokens = setOf(
         "cb", "card", "visa", "mastercard", "payment", "paiement", "txn", "transaction",
         "ref", "id", "batch", "pos", "xof", "fcfa", "www", "com", "trip"

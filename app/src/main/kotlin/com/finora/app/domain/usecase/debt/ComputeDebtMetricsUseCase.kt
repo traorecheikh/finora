@@ -7,7 +7,6 @@ import com.finora.app.domain.model.effectiveAnchorDay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 import kotlin.math.ln
 
 data class DebtMetrics(
@@ -23,7 +22,7 @@ data class DebtMetrics(
     val neverPaidOff: Boolean = false
 )
 
-class ComputeDebtMetricsUseCase @Inject constructor() {
+class ComputeDebtMetricsUseCase() {
 
     operator fun invoke(
         debt: Debt,

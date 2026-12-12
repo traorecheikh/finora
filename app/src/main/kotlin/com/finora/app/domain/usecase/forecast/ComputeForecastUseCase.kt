@@ -19,11 +19,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
-class ComputeForecastUseCase @Inject constructor() {
+class ComputeForecastUseCase() {
     operator fun invoke(
         currentBalance: Long,
         recentTransactions: List<Transaction>,

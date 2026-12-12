@@ -7,7 +7,6 @@ import java.time.Duration
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.abs
-import javax.inject.Inject
 
 data class DuplicateMatch(
     val existing: Transaction,
@@ -24,7 +23,7 @@ data class DuplicateMatch(
  * Cost: one cheap pass (type, time window, amount) over the list; string similarity is computed
  * only for the few candidates that survive, so 100k existing rows are checked in milliseconds.
  */
-class DetectDuplicatesUseCase @Inject constructor() {
+class DetectDuplicatesUseCase() {
     operator fun invoke(newTransaction: Transaction, existingTransactions: List<Transaction>): DuplicateMatch? {
         var best: DuplicateMatch? = null
         for (existing in existingTransactions) {

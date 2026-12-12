@@ -13,7 +13,6 @@ import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 
 data class SpendingCapacityMetrics(
     val budgetStatuses: List<BudgetStatus>,
@@ -30,7 +29,7 @@ data class SpendingCapacityMetrics(
     val liquidityRatio: Double
 )
 
-class ComputeSpendingCapacityUseCase @Inject constructor() {
+class ComputeSpendingCapacityUseCase() {
     operator fun invoke(
         currentBalance: Long,
         transactions: List<Transaction>,

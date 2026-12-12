@@ -1,5 +1,6 @@
 package com.finora.app.features.recurring
 
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.foundation.selection.selectableGroup
 import com.finora.app.core.ui.groupedItem
 import com.finora.app.ui.theme.negative
@@ -60,7 +61,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.bleedHorizontally
 import com.finora.app.core.ui.CategoryIcon
 import com.finora.app.core.ui.ErrorSummary
@@ -136,7 +136,7 @@ private fun Long.dayLabel(): String =
 
 @Composable
 fun RecurringRulesScreen(
-    viewModel: RecurringRulesViewModel = hiltViewModel(),
+    viewModel: RecurringRulesViewModel = koinViewModel(),
     onNavigateBack: () -> Unit = {},
     /** Opened from "Enregistrer votre salaire": the add sheet opens pre-filled for a salary. */
     addSalary: Boolean = false,

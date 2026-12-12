@@ -8,7 +8,6 @@ import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.capacity.PurchasingPower
 import com.finora.app.domain.usecase.forecast.PredictSalaryUseCase
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,7 +19,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 
 /** What-if inputs, as typed (digits only). Empty = unchanged. */
 data class ScenarioInput(
@@ -56,8 +54,7 @@ data class CapacityUiState(
     val maxLoan: Long get() = budget?.let { PurchasingPower.maxPrincipal(it.roomForNewLoan, input.months, input.rate) } ?: 0L
 }
 
-@HiltViewModel
-class CapacityViewModel @Inject constructor(
+class CapacityViewModel(
     transactionRepository: TransactionRepository,
     recurringRuleRepository: RecurringRuleRepository,
     debtRepository: DebtRepository,

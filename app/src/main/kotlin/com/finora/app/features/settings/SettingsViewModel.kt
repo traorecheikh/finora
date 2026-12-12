@@ -34,7 +34,6 @@ import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
 import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
 import com.finora.app.features.wave.WaveParser
 import com.github.doyaaaaaken.kotlincsv.dsl.csvWriter
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -49,10 +48,8 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import javax.inject.Inject
 
-@HiltViewModel
-class SettingsViewModel @Inject constructor(
+class SettingsViewModel(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val budgetRepository: com.finora.app.domain.repository.BudgetRepository,

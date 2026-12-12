@@ -15,7 +15,6 @@ import com.finora.app.domain.usecase.debt.ComputeDebtMetricsUseCase
 import com.finora.app.domain.usecase.debt.DebtMetrics
 import com.finora.app.domain.usecase.debt.ReimbursementPlan
 import com.finora.app.domain.usecase.debt.SuggestDebtReimbursementUseCase
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,10 +29,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 
-@HiltViewModel
-class DebtsViewModel @Inject constructor(
+class DebtsViewModel(
     private val debtRepository: DebtRepository,
     private val recurringRuleRepository: RecurringRuleRepository,
     private val suggestReimbursement: SuggestDebtReimbursementUseCase,

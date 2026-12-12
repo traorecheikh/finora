@@ -1,5 +1,6 @@
 package com.finora.app.features.debts
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.features.recurring.everyLabel
 import com.finora.app.core.ui.formatRelativeDateFr
 import com.finora.app.ui.theme.negative
@@ -39,7 +40,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraCard
@@ -85,7 +85,7 @@ private const val DELETE_DEBT = "Supprimer la dette"
 
 @Composable
 fun DebtDetailScreen(
-    viewModel: DebtDetailViewModel = hiltViewModel(),
+    viewModel: DebtDetailViewModel = koinViewModel(),
     onNavigateBack: () -> Unit = {},
     /** Called after a delete with the receipt for the list below. */
     onDeleted: (String) -> Unit = { onNavigateBack() },

@@ -4,9 +4,8 @@ import com.finora.app.data.local.dao.BudgetDao
 import com.finora.app.domain.model.Budget
 import com.finora.app.domain.repository.BudgetRepository
 import kotlinx.coroutines.flow.Flow
-import javax.inject.Inject
 
-class BudgetRepositoryImpl @Inject constructor(
+class BudgetRepositoryImpl(
     private val dao: BudgetDao
 ) : BudgetRepository {
     override fun getAllBudgets(): Flow<List<Budget>> = dao.getAllBudgets()

@@ -9,7 +9,6 @@ import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.usecase.category.DeleteCategoryUseCase
 import com.finora.app.domain.usecase.category.MergeCategoriesUseCase
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -19,7 +18,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /** Shown in the confirm dialog before deleting/merging. */
 data class CategoryDeletionPreview(
@@ -36,8 +34,7 @@ sealed interface CategoryEvent {
     data class Message(val text: String) : CategoryEvent
 }
 
-@HiltViewModel
-class CategoriesViewModel @Inject constructor(
+class CategoriesViewModel(
     private val repository: CategoryRepository,
     private val deleteCategoryUseCase: DeleteCategoryUseCase,
     private val mergeCategoriesUseCase: MergeCategoriesUseCase,

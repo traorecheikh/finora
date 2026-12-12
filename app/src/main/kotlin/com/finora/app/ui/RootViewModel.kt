@@ -7,7 +7,6 @@ import com.finora.app.core.security.DeviceSecurity
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.usecase.recurring.ProcessRecurringRulesUseCase
 import com.finora.app.ui.navigation.Screen
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +17,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import javax.inject.Inject
 
 /**
  * Single source of truth for the app lock.
@@ -28,8 +26,7 @@ import javax.inject.Inject
  */
 enum class AppLockState { Unknown, Locked, Unlocked }
 
-@HiltViewModel
-class RootViewModel @Inject constructor(
+class RootViewModel(
     private val preferenceManager: PreferenceManager,
     private val processRecurringRulesUseCase: ProcessRecurringRulesUseCase,
     private val createSnapshotUseCase: com.finora.app.domain.usecase.backup.CreateSnapshotUseCase,

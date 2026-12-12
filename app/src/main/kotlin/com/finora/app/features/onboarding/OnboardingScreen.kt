@@ -1,5 +1,6 @@
 package com.finora.app.features.onboarding
 
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.material.icons.rounded.Spa
 import com.finora.app.core.ui.CharactersLeft
 import com.finora.app.core.ui.focusOnAppear
@@ -34,7 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.FinoraAmountField
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraButtonVariant
@@ -79,7 +79,7 @@ private const val WELCOME = "Bienvenue sur Finora. Quatre questions, et vous sau
 
 @Composable
 fun OnboardingScreen(
-    viewModel: OnboardingViewModel = hiltViewModel(),
+    viewModel: OnboardingViewModel = koinViewModel(),
     onCompleted: () -> Unit = {},
 ) {
     val draft by viewModel.draft.collectAsState()

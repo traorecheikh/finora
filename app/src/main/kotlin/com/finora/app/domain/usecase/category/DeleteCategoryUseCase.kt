@@ -3,9 +3,8 @@ package com.finora.app.domain.usecase.category
 import com.finora.app.domain.repository.CategoryRemoval
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.TransactionRepository
-import javax.inject.Inject
 
-class DeleteCategoryUseCase @Inject constructor(
+class DeleteCategoryUseCase(
     private val categoryRepository: CategoryRepository,
     private val transactionRepository: TransactionRepository,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase

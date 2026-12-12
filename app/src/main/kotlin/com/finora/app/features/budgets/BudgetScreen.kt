@@ -1,5 +1,6 @@
 package com.finora.app.features.budgets
 
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.runtime.produceState
 import com.finora.app.core.ui.groupedItem
 import androidx.compose.ui.unit.dp
@@ -44,7 +45,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finora.app.core.ui.FinoraCard
 import com.finora.app.core.ui.FinoraCardTone
@@ -92,7 +92,7 @@ private const val LIMIT_QUESTION = "Combien au maximum ?"
 
 @Composable
 fun BudgetScreen(
-    viewModel: BudgetViewModel = hiltViewModel(),
+    viewModel: BudgetViewModel = koinViewModel(),
     onNavigateBack: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {}
 ) {

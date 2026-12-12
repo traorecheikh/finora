@@ -3,7 +3,6 @@ package com.finora.app.features.debts
 import com.finora.app.domain.model.Debt
 import com.finora.app.domain.repository.DebtRepository
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
-import javax.inject.Inject
 
 /** Outcome shown to the user after a manual payment. */
 sealed interface DebtPaymentEvent {
@@ -20,7 +19,7 @@ sealed interface DebtPaymentCheck {
 }
 
 /** Shared by the debts list and the debt detail screens. */
-class DebtPaymentSupport @Inject constructor(
+class DebtPaymentSupport(
     private val debtRepository: DebtRepository,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase
 ) {

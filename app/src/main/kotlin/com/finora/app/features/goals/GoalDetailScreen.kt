@@ -1,5 +1,6 @@
 package com.finora.app.features.goals
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.ui.theme.negative
 import androidx.compose.material.icons.rounded.Flag
 import com.finora.app.core.ui.ConfirmOnSave
@@ -37,7 +38,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraButtonVariant
@@ -74,7 +74,7 @@ private const val DETAIL = 0
 @Composable
 fun GoalDetailScreen(
     onNavigateBack: () -> Unit,
-    viewModel: GoalDetailViewModel = hiltViewModel(),
+    viewModel: GoalDetailViewModel = koinViewModel(),
     /** Called after a delete with the receipt for the list below ("« Voyage » supprimé"). */
     onDeleted: (String) -> Unit = { onNavigateBack() },
 ) {

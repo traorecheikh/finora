@@ -9,14 +9,12 @@ import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 
 data class TransactionDetailUiState(
     val transaction: Transaction? = null,
@@ -24,8 +22,7 @@ data class TransactionDetailUiState(
     val isLoading: Boolean = true
 )
 
-@HiltViewModel
-class TransactionDetailViewModel @Inject constructor(
+class TransactionDetailViewModel(
     private val repository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val recurringRuleRepository: RecurringRuleRepository

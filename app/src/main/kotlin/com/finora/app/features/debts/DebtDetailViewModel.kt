@@ -13,7 +13,6 @@ import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.debt.ComputeDebtMetricsUseCase
 import com.finora.app.domain.usecase.debt.DebtMetrics
 import com.finora.app.ui.navigation.Screen
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +27,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class DebtDetailUiState(
     val debt: Debt? = null,
@@ -42,9 +40,8 @@ data class DebtDetailUiState(
     val isLoading: Boolean = true
 )
 
-@HiltViewModel
 @OptIn(ExperimentalCoroutinesApi::class)
-class DebtDetailViewModel @Inject constructor(
+class DebtDetailViewModel(
     savedStateHandle: SavedStateHandle,
     private val debtRepository: DebtRepository,
     private val recurringRuleRepository: RecurringRuleRepository,

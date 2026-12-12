@@ -22,8 +22,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
-import javax.inject.Inject
-import javax.inject.Singleton
 
 sealed interface OnboardingCommitState {
     data object Idle : OnboardingCommitState
@@ -93,8 +91,7 @@ internal object OnboardingMath {
  * Saves onboarding on an app-wide scope, so leaving the screen (navigation, rotation)
  * cannot cancel it half way. Data first (one DB transaction), "completed" flag last.
  */
-@Singleton
-class OnboardingCommitter @Inject constructor(
+class OnboardingCommitter(
     private val preferenceManager: PreferenceManager,
     private val transactionRepository: TransactionRepository,
     private val recurringRuleRepository: RecurringRuleRepository,

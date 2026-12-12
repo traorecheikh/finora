@@ -4,7 +4,6 @@ import com.finora.app.domain.model.SuggestionAction
 import com.finora.app.domain.repository.MerchantCategoryLearningRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
-import javax.inject.Inject
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -15,7 +14,7 @@ data class CategorySuggestion(
     val observations: Int
 )
 
-class SuggestCategoryForMerchantUseCase @Inject constructor(
+class SuggestCategoryForMerchantUseCase(
     private val transactionRepository: TransactionRepository,
     private val learningRepository: MerchantCategoryLearningRepository,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,

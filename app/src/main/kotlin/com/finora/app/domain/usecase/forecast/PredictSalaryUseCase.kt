@@ -7,7 +7,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import javax.inject.Inject
 
 data class SalaryPrediction(
     val amount: Long,
@@ -28,7 +27,7 @@ data class SalaryPrediction(
  *   whichever is more stable.
  * Only the last [HISTORY_DAYS] days are considered, so the cost stays flat on large histories.
  */
-class PredictSalaryUseCase @Inject constructor() {
+class PredictSalaryUseCase() {
     private data class Payment(val date: LocalDate, val amount: Long, val merchant: String?)
 
     operator fun invoke(transactions: List<Transaction>, now: LocalDate = LocalDate.now(ZoneId.systemDefault())): SalaryPrediction? {

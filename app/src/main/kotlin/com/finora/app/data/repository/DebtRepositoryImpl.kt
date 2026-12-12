@@ -13,11 +13,8 @@ import com.finora.app.domain.repository.DebtPaymentResult
 import com.finora.app.domain.repository.DebtRepository
 import com.finora.app.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
-import javax.inject.Inject
-import javax.inject.Singleton
 
-@Singleton
-class DebtRepositoryImpl @Inject constructor(
+class DebtRepositoryImpl(
     private val dao: DebtDao,
     private val transactionDao: TransactionDao,
     private val recurringRuleDao: RecurringRuleDao,

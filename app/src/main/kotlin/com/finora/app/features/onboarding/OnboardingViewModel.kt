@@ -6,7 +6,6 @@ import com.finora.app.core.util.toMoneyAmountOrNull
 import com.finora.app.domain.model.Cadence
 import com.finora.app.domain.model.RecurringRule
 import com.finora.app.domain.model.TransactionType
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,7 +13,6 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import javax.inject.Inject
 
 /** A recurring rule typed during onboarding (serializable for SavedStateHandle). */
 @Serializable
@@ -65,8 +63,7 @@ data class OnboardingDraft(
     val pendingRules: List<RecurringRule> get() = rules.map { it.toRule() }
 }
 
-@HiltViewModel
-class OnboardingViewModel @Inject constructor(
+class OnboardingViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val committer: OnboardingCommitter
 ) : ViewModel() {

@@ -17,7 +17,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import javax.inject.Inject
 import android.util.Log
 
 data class Insight(
@@ -39,7 +38,7 @@ data class InsightConfig(
     val ghostSubscriptionEnabled: Boolean = true
 )
 
-class GenerateInsightsUseCase @Inject constructor(
+class GenerateInsightsUseCase(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val debtRepository: DebtRepository

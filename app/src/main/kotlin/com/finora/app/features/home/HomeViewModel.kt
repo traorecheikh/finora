@@ -12,11 +12,9 @@ import com.finora.app.domain.repository.*
 import com.finora.app.domain.usecase.forecast.ComputeForecastUseCase
 import com.finora.app.domain.usecase.health.ComputeHealthScoreUseCase
 import com.finora.app.domain.usecase.health.ComputeSpendingCapacityUseCase
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import com.finora.app.core.util.formatFcfa
@@ -93,8 +91,7 @@ private data class HomeMetadata(
     val forecastConservatism: Float
 )
 
-@HiltViewModel
-class HomeViewModel @Inject constructor(
+class HomeViewModel(
     private val transactionRepository: TransactionRepository,
     private val budgetRepository: BudgetRepository,
     private val recurringRuleRepository: RecurringRuleRepository,

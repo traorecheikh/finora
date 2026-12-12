@@ -1,5 +1,6 @@
 package com.finora.app.features.bilan
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.core.ui.floorThousand
 import com.finora.app.ui.theme.card
 import com.finora.app.ui.theme.accent
@@ -37,7 +38,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.Details
 import com.finora.app.core.ui.FinoraCard
 import com.finora.app.core.ui.FinoraCardTone
@@ -73,7 +73,7 @@ private val ZeroDashOff = 4.dp
  */
 @Composable
 fun BilanScreen(
-    viewModel: BilanViewModel = hiltViewModel(),
+    viewModel: BilanViewModel = koinViewModel(),
     onNavigateBack: () -> Unit,
     onNavigateToCapacity: () -> Unit = {},
     onNavigateToDebts: () -> Unit = {},

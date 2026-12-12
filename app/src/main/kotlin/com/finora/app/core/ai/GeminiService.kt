@@ -25,8 +25,6 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
-import javax.inject.Inject
-import javax.inject.Singleton
 import javax.net.ssl.SSLException
 
 /** Error carrying a short French message that can be shown to the user as-is. */
@@ -44,8 +42,7 @@ object AssistantMessages {
     const val GENERIC = "Une erreur s'est produite avec l'assistant. Réessayez dans un moment."
 }
 
-@Singleton
-class GeminiService @Inject constructor(
+class GeminiService(
     private val keyVault: KeyVault,
     private val preferenceManager: PreferenceManager
 ) {

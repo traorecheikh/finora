@@ -40,4 +40,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Finora"
 include(":app")
+include(":shared")
 include(":web")

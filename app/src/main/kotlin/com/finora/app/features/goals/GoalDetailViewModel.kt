@@ -10,7 +10,6 @@ import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.GoalRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.ui.navigation.Screen
-import dagger.hilt.android.lifecycle.HiltViewModel
 import com.finora.app.domain.model.Goal
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,7 +21,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 import com.finora.app.core.util.formatFcfa
 
 data class GoalDetailUiState(
@@ -47,8 +45,7 @@ data class GoalDetailUiState(
     val isBusy: Boolean = false
 )
 
-@HiltViewModel
-class GoalDetailViewModel @Inject constructor(
+class GoalDetailViewModel(
     private val goalRepository: GoalRepository,
     private val transactionRepository: TransactionRepository,
     private val preferenceManager: com.finora.app.data.local.datastore.PreferenceManager,

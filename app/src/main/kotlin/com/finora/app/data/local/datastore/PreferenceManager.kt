@@ -4,12 +4,9 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
-import dagger.hilt.android.qualifiers.ApplicationContext
 import com.finora.app.domain.model.AnomalySensitivity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import javax.inject.Inject
-import javax.inject.Singleton
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "finora_preferences")
 
@@ -20,9 +17,8 @@ data class JsonImportSummarySnapshot(
     val runEpochMs: Long
 )
 
-@Singleton
-class PreferenceManager @Inject constructor(
-    @ApplicationContext private val context: Context
+class PreferenceManager(
+    private val context: Context
 ) {
     private val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     private val LAST_HEALTH_SCORE = intPreferencesKey("last_health_score")

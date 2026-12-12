@@ -6,10 +6,9 @@ import com.finora.app.domain.usecase.shared.buildExpenseWindowProfile
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 import kotlin.math.roundToInt
 
-class ComputeHealthScoreUseCase @Inject constructor() {
+class ComputeHealthScoreUseCase() {
 
     operator fun invoke(
         recentTransactions: List<Transaction>,

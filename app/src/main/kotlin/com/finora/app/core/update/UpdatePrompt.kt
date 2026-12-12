@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
@@ -24,14 +23,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.finora.app.core.ui.FinoraConfirmDialog
 import com.finora.app.ui.theme.FinoraShapes
-import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
-import javax.inject.Inject
 
 sealed interface UpdateState {
     data object Idle : UpdateState
@@ -45,10 +41,9 @@ sealed interface UpdateState {
     data class Failed(val message: String) : UpdateState
 }
 
-@HiltViewModel
-class UpdateViewModel @Inject constructor(
+class UpdateViewModel(
     private val updater: AppUpdater,
-    @ApplicationContext private val context: Context,
+    private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()

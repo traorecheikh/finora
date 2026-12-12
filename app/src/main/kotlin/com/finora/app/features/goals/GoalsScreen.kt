@@ -1,5 +1,6 @@
 package com.finora.app.features.goals
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.core.ui.groupedItem
 import com.finora.app.core.ui.CharactersLeft
 import com.finora.app.core.ui.FinoraConfirmDialog
@@ -48,7 +49,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finora.app.core.ui.ActionRow
 import com.finora.app.core.ui.FinoraCard
@@ -106,7 +106,7 @@ internal fun LocalDate.formatFr(): String =
 
 @Composable
 fun GoalsScreen(
-    viewModel: GoalsViewModel = hiltViewModel(),
+    viewModel: GoalsViewModel = koinViewModel(),
     onNavigateToDetail: (Long) -> Unit = {},
     onNavigateToDebts: () -> Unit = {},
     onNavigateBack: (() -> Unit)? = null,

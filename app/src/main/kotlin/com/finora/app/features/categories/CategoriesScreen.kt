@@ -1,5 +1,6 @@
 package com.finora.app.features.categories
 
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import com.finora.app.core.ui.groupedItem
 import com.finora.app.ui.theme.negative
@@ -60,7 +61,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finora.app.core.ui.CategoryIcon
 import com.finora.app.core.ui.FinoraButton
@@ -98,7 +98,7 @@ private const val DEFAULT_ICON = "icons/other.png"
 
 @Composable
 fun CategoriesScreen(
-    viewModel: CategoriesViewModel = hiltViewModel(),
+    viewModel: CategoriesViewModel = koinViewModel(),
     onNavigateBack: () -> Unit = {}
 ) {
     ConfirmOnSave(viewModel.saveSignal)

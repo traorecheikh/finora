@@ -1,5 +1,6 @@
 package com.finora.app.features.wave
 
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.foundation.layout.size
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -48,7 +49,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.finora.app.BuildConfig
 import com.finora.app.core.ui.FinoraButton
@@ -86,7 +86,7 @@ private const val IGNORE = "Ignorer"
 
 @Composable
 fun WaveInboxScreen(
-    viewModel: WaveInboxViewModel = hiltViewModel(),
+    viewModel: WaveInboxViewModel = koinViewModel(),
     onNavigateBack: () -> Unit,
     onNavigateToEdit: (Long) -> Unit
 ) {

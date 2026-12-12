@@ -1,5 +1,6 @@
 package com.finora.app.features.capacity
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.core.ui.floorThousand
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +33,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.FinoraAmountField
 import com.finora.app.core.ui.FinoraCard
 import com.finora.app.core.ui.FinoraCardTone
@@ -60,7 +60,7 @@ import kotlin.math.roundToInt
 @Composable
 fun CapacityScreen(
     onNavigateBack: () -> Unit,
-    viewModel: CapacityViewModel = hiltViewModel(),
+    viewModel: CapacityViewModel = koinViewModel(),
     onNavigateToRecurring: () -> Unit = {},
 ) {
     val s by viewModel.uiState.collectAsState()

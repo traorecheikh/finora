@@ -17,7 +17,6 @@ import com.finora.app.domain.usecase.insight.GenerateInsightsUseCase
 import com.finora.app.domain.usecase.insight.InsightConfig
 import com.finora.app.domain.usecase.insight.Insight
 import com.finora.app.features.goals.GoalWithEta
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -29,7 +28,6 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.WeekFields
-import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -109,8 +107,7 @@ data class AssistantUiState(
     val showAiConsentDialog: Boolean = false
 )
 
-@HiltViewModel
-class AssistantViewModel @Inject constructor(
+class AssistantViewModel(
     private val transactionRepository: TransactionRepository,
     private val budgetRepository: BudgetRepository,
     private val categoryRepository: CategoryRepository,

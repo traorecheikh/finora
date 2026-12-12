@@ -7,7 +7,6 @@ import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.time.Instant
@@ -15,13 +14,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.*
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlin.math.abs
 
-@Singleton
-class CoreIdentityEngine @Inject constructor(
-    @ApplicationContext private val context: Context,
+class CoreIdentityEngine(
+    private val context: Context,
     private val transactionRepository: TransactionRepository,
     private val recurringRuleRepository: RecurringRuleRepository
 ) {

@@ -4,7 +4,6 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
-import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -18,20 +17,24 @@ import com.finora.app.data.worker.DatabaseMaintenanceWorker
 import com.finora.app.data.worker.RecurringDiscoveryWorker
 import com.finora.app.data.worker.RecurringRulesWorker
 import com.finora.app.data.worker.SpendingVelocityWorker
-import dagger.hilt.android.HiltAndroidApp
 import java.util.concurrent.TimeUnit
-import javax.inject.Inject
+import com.finora.app.di.appModule
+import org.koin.android.ext.koin.androidContext
+import org.koin.androidx.workmanager.factory.KoinWorkerFactory
+import org.koin.androidx.workmanager.koin.workManagerFactory
+import org.koin.core.context.startKoin
 
-@HiltAndroidApp
 class FinoraApp : Application(), Configuration.Provider {
 
-    @Inject lateinit var workerFactory: HiltWorkerFactory
-
     override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
+        get() = Configuration.Builder().setWorkerFactory(KoinWorkerFactory()).build()
 
     override fun onCreate() {
         super.onCreate()
+        startKoin {
+            androidContext(this@FinoraApp)
+            modules(appModule)
+        }
         createWaveNotificationChannel()
         scheduleRecurringRules()
         scheduleRecurringDiscovery()

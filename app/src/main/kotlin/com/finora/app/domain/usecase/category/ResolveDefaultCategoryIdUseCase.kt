@@ -2,10 +2,9 @@ package com.finora.app.domain.usecase.category
 
 import com.finora.app.domain.model.Category
 import com.finora.app.domain.repository.CategoryRepository
-import javax.inject.Inject
 import kotlinx.coroutines.flow.first
 
-class ResolveDefaultCategoryIdUseCase @Inject constructor(
+class ResolveDefaultCategoryIdUseCase(
     private val categoryRepository: CategoryRepository
 ) {
     suspend operator fun invoke(targetName: String? = null): Long {

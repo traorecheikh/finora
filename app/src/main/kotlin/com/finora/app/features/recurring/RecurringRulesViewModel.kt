@@ -15,7 +15,6 @@ import com.finora.app.domain.repository.CategoryRepository
 import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,10 +26,8 @@ import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.temporal.ChronoUnit
-import javax.inject.Inject
 
-@HiltViewModel
-class RecurringRulesViewModel @Inject constructor(
+class RecurringRulesViewModel(
     private val repository: RecurringRuleRepository,
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,

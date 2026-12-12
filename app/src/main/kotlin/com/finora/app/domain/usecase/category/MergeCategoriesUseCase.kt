@@ -2,9 +2,8 @@ package com.finora.app.domain.usecase.category
 
 import com.finora.app.domain.repository.CategoryRemoval
 import com.finora.app.domain.repository.CategoryRepository
-import javax.inject.Inject
 
-class MergeCategoriesUseCase @Inject constructor(
+class MergeCategoriesUseCase(
     private val categoryRepository: CategoryRepository
 ) {
     /**

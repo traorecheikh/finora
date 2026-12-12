@@ -1,5 +1,6 @@
 package com.finora.app.ui
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.ui.theme.shadowTint
 import com.finora.app.ui.theme.FinoraRadius
 import androidx.compose.ui.graphics.graphicsLayer
@@ -66,7 +67,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -123,7 +123,7 @@ private const val UNLOCK_TITLE = "Déverrouiller Finora"
 private const val UNLOCK_UNAVAILABLE = "Déverrouillage indisponible"
 
 @Composable
-fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
+fun RootScreen(viewModel: RootViewModel = koinViewModel()) {
     val isOnboardingCompleted by viewModel.isOnboardingCompleted.collectAsState()
     val lockState by viewModel.lockState.collectAsState()
     val isBottomBarVisible by viewModel.isBottomBarVisible.collectAsState()
@@ -169,7 +169,7 @@ fun RootScreen(viewModel: RootViewModel = hiltViewModel()) {
                 }
                 // Checks GitHub Releases on launch (every 6 h at most) and offers the update.
                 if (unlocked && isOnboardingCompleted == true) {
-                    UpdatePrompt(hiltViewModel<UpdateViewModel>(), autoCheck = true)
+                    UpdatePrompt(koinViewModel<UpdateViewModel>(), autoCheck = true)
                 }
             }
             LaunchedEffect(waveEditRequestId, unlocked) {

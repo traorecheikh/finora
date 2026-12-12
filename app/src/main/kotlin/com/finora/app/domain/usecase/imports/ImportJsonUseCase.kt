@@ -18,7 +18,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.time.format.ResolverStyle
-import javax.inject.Inject
 
 @Serializable
 data class TransactionDto(
@@ -55,7 +54,7 @@ class ImportJsonUseCase(
     private val recordSummary: suspend (ImportJsonSummary) -> Unit,
     private val sanitizeMerchantUseCase: SanitizeMerchantUseCase
 ) {
-    @Inject constructor(
+    constructor(
         transactionRepository: TransactionRepository,
         resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,
         preferenceManager: PreferenceManager,

@@ -18,7 +18,6 @@ import com.finora.app.domain.model.TransactionType
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import javax.inject.Inject
 
 /**
  * Books every due occurrence of the active recurring rules, up to and including today.
@@ -32,7 +31,7 @@ import javax.inject.Inject
  * - The rule is re-read before writing, and only its nextDate/isActive (and a missing anchorDay)
  *   are changed, so an edit made while the worker runs is not overwritten.
  */
-class ProcessRecurringRulesUseCase @Inject constructor(
+class ProcessRecurringRulesUseCase(
     private val recurringRuleRepository: RecurringRuleRepository,
     private val transactionRepository: TransactionRepository,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,

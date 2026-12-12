@@ -3,7 +3,6 @@ package com.finora.app.domain.usecase.debt
 import com.finora.app.domain.model.Cadence
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
-import javax.inject.Inject
 
 data class ReimbursementPlan(
     val cadence: Cadence,
@@ -22,7 +21,7 @@ data class ReimbursementPlan(
     val totalAmount: Long get() = amountPerPeriod * (totalPeriods - 1).coerceAtLeast(0) + lastPaymentAmount
 }
 
-class SuggestDebtReimbursementUseCase @Inject constructor() {
+class SuggestDebtReimbursementUseCase() {
 
     operator fun invoke(
         debtAmount: Long,

@@ -1,5 +1,6 @@
 package com.finora.app.features.home
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.core.ui.formatTimeOrNullFr
 import com.finora.app.ui.theme.heroInset
 import com.finora.app.core.ui.FinoraTextButton
@@ -60,7 +61,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.ActionRow
 import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.Transaction
@@ -98,8 +98,8 @@ import java.time.temporal.ChronoUnit
  */
 @Composable
 fun HomeScreen(
-    viewModel: HomeViewModel = hiltViewModel(),
-    transactionsViewModel: TransactionsViewModel = hiltViewModel(),
+    viewModel: HomeViewModel = koinViewModel(),
+    transactionsViewModel: TransactionsViewModel = koinViewModel(),
     onNavigateToSettings: () -> Unit = {},
     onNavigateToWaveInbox: () -> Unit = {},
     onNavigateToBudgets: () -> Unit = {},

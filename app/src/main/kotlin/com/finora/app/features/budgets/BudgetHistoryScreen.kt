@@ -1,5 +1,6 @@
 package com.finora.app.features.budgets
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.core.ui.FinoraGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finora.app.core.ui.FinoraEmptyState
 import com.finora.app.core.ui.FinoraLoading
@@ -47,7 +47,7 @@ import com.finora.app.ui.theme.tabular
 @Composable
 fun BudgetHistoryScreen(
     onNavigateBack: () -> Unit,
-    viewModel: BudgetHistoryViewModel = hiltViewModel()
+    viewModel: BudgetHistoryViewModel = koinViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 

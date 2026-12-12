@@ -16,7 +16,6 @@ import com.finora.app.domain.repository.RecurringRuleRepository
 import com.finora.app.domain.repository.TransactionRepository
 import com.finora.app.domain.usecase.forecast.ComputeForecastUseCase
 import com.finora.app.domain.usecase.forecast.PredictSalaryUseCase
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,7 +28,6 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
-import javax.inject.Inject
 
 data class CategorySpend(val name: String, val amount: Long, val categoryId: Long? = null, val icon: String? = null)
 
@@ -73,8 +71,7 @@ data class BilanUiState(
  * the year (was the annual report). Same rules as before: forecast via [ComputeForecastUseCase]
  * with the salary prediction and conservatism setting; year window [Jan 1, next Jan 1).
  */
-@HiltViewModel
-class BilanViewModel @Inject constructor(
+class BilanViewModel(
     transactionRepository: TransactionRepository,
     recurringRuleRepository: RecurringRuleRepository,
     categoryRepository: CategoryRepository,

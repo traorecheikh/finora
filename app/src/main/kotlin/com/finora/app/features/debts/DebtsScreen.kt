@@ -1,5 +1,6 @@
 package com.finora.app.features.debts
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.ui.theme.accent
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
@@ -55,7 +56,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.finora.app.core.ui.FinoraCard
 import com.finora.app.core.ui.FinoraCardTone
@@ -113,7 +113,7 @@ internal fun DebtDirection.label() = if (this == DebtDirection.I_OWE) I_OWE_LABE
 
 @Composable
 fun DebtsScreen(
-    viewModel: DebtsViewModel = hiltViewModel(),
+    viewModel: DebtsViewModel = koinViewModel(),
     onNavigateBack: () -> Unit = {},
     onNavigateToDetail: (Long) -> Unit = {},
     flashMessage: String? = null,

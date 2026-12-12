@@ -12,10 +12,7 @@ import com.finora.app.domain.repository.WaveSuggestionRepository
 import com.finora.app.domain.usecase.category.ResolveDefaultCategoryIdUseCase
 import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
 import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Single money rule for Wave suggestions, shared by the notification actions,
@@ -52,9 +49,8 @@ sealed interface WaveHandleResult {
     data object AlreadyHandled : WaveHandleResult
 }
 
-@Singleton
-class WaveBookingService @Inject constructor(
-    @ApplicationContext private val context: Context,
+class WaveBookingService(
+    private val context: Context,
     private val waveSuggestionRepository: WaveSuggestionRepository,
     private val suggestCategoryForMerchantUseCase: SuggestCategoryForMerchantUseCase,
     private val resolveDefaultCategoryIdUseCase: ResolveDefaultCategoryIdUseCase,

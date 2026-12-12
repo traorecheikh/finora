@@ -3,9 +3,8 @@ package com.finora.app.data.repository
 import com.finora.app.data.local.dao.MerchantCategoryLearningDao
 import com.finora.app.domain.model.MerchantCategoryLearning
 import com.finora.app.domain.repository.MerchantCategoryLearningRepository
-import javax.inject.Inject
 
-class MerchantCategoryLearningRepositoryImpl @Inject constructor(
+class MerchantCategoryLearningRepositoryImpl(
     private val dao: MerchantCategoryLearningDao
 ) : MerchantCategoryLearningRepository {
 

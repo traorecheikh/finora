@@ -1,5 +1,6 @@
 package com.finora.app.features.plans
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.core.ui.formatFcfaFr
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
@@ -37,7 +38,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.ActionRow
 import com.finora.app.core.ui.FinoraCard
 import com.finora.app.core.ui.FinoraCardTone
@@ -57,7 +57,7 @@ import com.finora.app.ui.theme.lead
  */
 @Composable
 fun PlansScreen(
-    viewModel: PlansViewModel = hiltViewModel(),
+    viewModel: PlansViewModel = koinViewModel(),
     onNavigateToBudgets: () -> Unit,
     onNavigateToGoals: () -> Unit,
     onNavigateToDebts: () -> Unit,

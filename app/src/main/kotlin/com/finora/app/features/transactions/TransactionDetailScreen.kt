@@ -2,6 +2,7 @@
 
 package com.finora.app.features.transactions
 
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -42,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraConfirmDialog
 import com.finora.app.core.ui.FinoraEmptyState
@@ -74,7 +74,7 @@ import kotlinx.coroutines.flow.collectLatest
 @Composable
 fun TransactionDetailScreen(
     transactionId: Long,
-    viewModel: TransactionDetailViewModel = hiltViewModel(),
+    viewModel: TransactionDetailViewModel = koinViewModel(),
     onNavigateBack: () -> Unit,
     onNavigateToEdit: (Long) -> Unit,
     onDeleteRequested: ((Long) -> Unit)? = null,

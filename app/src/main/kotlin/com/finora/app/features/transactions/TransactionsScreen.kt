@@ -1,5 +1,6 @@
 package com.finora.app.features.transactions
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.core.ui.formatTimeOrNullFr
 import com.finora.app.ui.theme.card
 import com.finora.app.core.ui.groupedItem
@@ -61,7 +62,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
@@ -102,7 +102,7 @@ fun TransactionsScreen(
     waveSuggestionId: Long? = null,
     transactionId: Long? = null,
     duplicatesOnly: Boolean = false,
-    viewModel: TransactionsViewModel = hiltViewModel(),
+    viewModel: TransactionsViewModel = koinViewModel(),
     onNavigateToDetail: (Long) -> Unit = {},
     onNavigateBack: () -> Unit = {},
     /** Set by the detail screen: delete this id here so "Annuler" is offered. */

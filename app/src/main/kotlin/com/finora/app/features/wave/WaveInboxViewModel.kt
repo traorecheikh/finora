@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finora.app.domain.model.WaveSuggestion
 import com.finora.app.domain.repository.WaveSuggestionRepository
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -15,7 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /** What the last accept/ignore did, so the UI can offer "Annuler". */
 data class WaveUndoToken(
@@ -32,8 +30,7 @@ sealed interface WaveInboxEvent {
     data class Message(val text: String) : WaveInboxEvent
 }
 
-@HiltViewModel
-class WaveInboxViewModel @Inject constructor(
+class WaveInboxViewModel(
     private val waveSuggestionRepository: WaveSuggestionRepository,
     private val waveBookingService: WaveBookingService
 ) : ViewModel() {
