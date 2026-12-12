@@ -2,19 +2,15 @@ package com.finora.app.data.worker
 
 import android.content.Context
 import android.util.Log
-import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.finora.app.data.local.FinoraDatabase
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@HiltWorker
-class DatabaseMaintenanceWorker @AssistedInject constructor(
-    @Assisted context: Context,
-    @Assisted workerParams: WorkerParameters,
+class DatabaseMaintenanceWorker(
+    context: Context,
+    workerParams: WorkerParameters,
     private val database: FinoraDatabase
 ) : CoroutineWorker(context, workerParams) {
 

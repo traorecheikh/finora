@@ -9,8 +9,8 @@ import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.effectiveAnchorDay
 import com.finora.app.domain.model.firstOnOrAfter
 import com.finora.app.domain.model.nextLocalDate
-import java.time.LocalDate
-import java.time.ZoneId
+import com.finora.app.core.time.LocalDate
+import com.finora.app.core.time.ZoneId
 
 /** Keeps a debt's repayment plan and payments in step with the debt. Call inside a DB transaction. */
 internal object DebtRuleSync {

@@ -6,14 +6,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
 import com.finora.app.BuildConfig
-import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Runtime side of the Gemini key protection set up in app/build.gradle.kts.
@@ -26,9 +23,8 @@ import javax.inject.Singleton
  *
  * The key is never logged and never leaves this class except to build request headers.
  */
-@Singleton
-class KeyVault @Inject constructor(
-    @ApplicationContext private val context: Context
+class KeyVault(
+    private val context: Context
 ) {
     @Volatile private var cached: Lookup? = null
 

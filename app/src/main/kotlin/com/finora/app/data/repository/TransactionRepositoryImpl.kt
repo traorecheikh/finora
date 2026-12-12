@@ -16,9 +16,8 @@ import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.repository.TransactionRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
-import javax.inject.Inject
 
-class TransactionRepositoryImpl @Inject constructor(
+class TransactionRepositoryImpl(
     private val dao: TransactionDao,
     private val debtDao: DebtDao,
     private val recurringRuleDao: RecurringRuleDao,

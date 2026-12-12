@@ -137,7 +137,7 @@ class PagingSearchStressTest {
      */
     @Test
     fun `fixed - period filter end is inclusive although the screen passes an exclusive end`() {
-        val today = java.time.LocalDate.now(DAKAR)
+        val today = com.finora.app.core.time.LocalDate.now(DAKAR)
         val start = today.minusDays(6).ms()
         val endExclusive = today.plusDays(1).ms()
         DbHarness().use { h ->

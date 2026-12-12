@@ -1,5 +1,7 @@
 package com.finora.app.stress.db
 
+import com.finora.app.core.compat.format
+
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -13,8 +15,8 @@ import kotlinx.coroutines.runBlocking
 import java.io.Closeable
 import java.math.BigInteger
 import java.security.MessageDigest
-import java.time.LocalDate
-import java.time.ZoneId
+import com.finora.app.core.time.LocalDate
+import com.finora.app.core.time.ZoneId
 import java.util.TimeZone
 import kotlin.random.Random
 
@@ -22,7 +24,7 @@ import kotlin.random.Random
 val DAKAR: ZoneId = ZoneId.of("Africa/Dakar")
 
 fun useDakar() {
-    TimeZone.setDefault(TimeZone.getTimeZone(DAKAR))
+    TimeZone.setDefault(TimeZone.getTimeZone(DAKAR.id))
 }
 
 fun LocalDate.ms(zone: ZoneId = DAKAR): Long = atStartOfDay(zone).toInstant().toEpochMilli()
@@ -227,7 +229,7 @@ object Metrics {
         System.gc()
         val base = rt.totalMemory() - rt.freeMemory()
         val peakRef = java.util.concurrent.atomic.AtomicLong(base)
-        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val running = com.finora.app.core.compat.AtomicBoolean(true)
         val sampler = Thread {
             while (running.get()) {
                 peakRef.accumulateAndGet(rt.totalMemory() - rt.freeMemory()) { a, b -> maxOf(a, b) }

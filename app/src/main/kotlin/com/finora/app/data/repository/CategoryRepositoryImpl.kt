@@ -14,9 +14,8 @@ import com.finora.app.domain.model.MerchantCategoryLearning
 import com.finora.app.domain.repository.CategoryRemoval
 import com.finora.app.domain.repository.CategoryRepository
 import kotlinx.coroutines.flow.Flow
-import javax.inject.Inject
 
-class CategoryRepositoryImpl @Inject constructor(
+class CategoryRepositoryImpl(
     private val dao: CategoryDao,
     private val database: FinoraDatabase,
     private val transactionDao: TransactionDao,

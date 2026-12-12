@@ -1,5 +1,7 @@
 package com.finora.app.stress.db
 
+import com.finora.app.core.compat.currentTimeMillis
+
 import android.app.Application
 import com.finora.app.domain.model.Transaction
 import com.finora.app.domain.model.TransactionType
@@ -41,7 +43,7 @@ class DuplicateDetectionStressTest {
         DbHarness().use { h ->
             h.insertCategories(DataGen.categories())
             h.bulkInsert(rows)
-            val since = System.currentTimeMillis() - PossibleDuplicates.LOOKBACK_MS
+            val since = currentTimeMillis() - PossibleDuplicates.LOOKBACK_MS
             val recent = Metrics.timeWithPeak("SQL observeTransactionsSince(30d) on 1M ledger", 1_000_000) {
                 runBlocking { h.txDao.observeTransactionsSince(since).first() }
             }
@@ -54,7 +56,7 @@ class DuplicateDetectionStressTest {
     }
 
     private fun scenario(n: Int) {
-        val now = System.currentTimeMillis()
+        val now = currentTimeMillis()
         val windowStart = now - PossibleDuplicates.LOOKBACK_MS + 3_600_000L // keep every row inside the lookback
         val span = now - windowStart - 3_600_000L
         val rnd = Random(11)

@@ -6,7 +6,6 @@ import android.util.Base64
 import androidx.room.withTransaction
 import com.finora.app.data.local.FinoraDatabase
 import com.finora.app.data.local.datastore.PreferenceManager
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -18,8 +17,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Snapshot format v2: a full, table-by-table dump of the Room database (every row, every column,
@@ -48,9 +45,8 @@ enum class SnapshotKind(val filePrefix: String) {
 }
 
 /** Where snapshots live and how many are kept. */
-@Singleton
-class SnapshotStore @Inject constructor(
-    @ApplicationContext private val context: Context
+class SnapshotStore(
+    private val context: Context
 ) {
     val backupDir: File get() = File(context.filesDir, "backups").also { it.mkdirs() }
 
@@ -97,7 +93,7 @@ internal val snapshotJson = Json {
     ignoreUnknownKeys = true
 }
 
-class CreateSnapshotUseCase @Inject constructor(
+class CreateSnapshotUseCase(
     private val database: FinoraDatabase,
     private val store: SnapshotStore,
     private val preferenceManager: PreferenceManager

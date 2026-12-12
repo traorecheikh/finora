@@ -12,23 +12,19 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.TaskStackBuilder
 import androidx.core.content.ContextCompat
-import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.finora.app.R
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.MainActivity
 import com.finora.app.domain.repository.TransactionRepository
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedInject
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.first
 
-@HiltWorker
-class BehavioralReminderWorker @AssistedInject constructor(
-    @Assisted context: Context,
-    @Assisted params: WorkerParameters,
+class BehavioralReminderWorker(
+    context: Context,
+    params: WorkerParameters,
     private val transactionRepository: TransactionRepository,
     private val preferenceManager: PreferenceManager
 ) : CoroutineWorker(context, params) {

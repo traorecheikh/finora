@@ -11,9 +11,8 @@ import com.finora.app.domain.repository.WaveSuggestionRepository.Companion.STATU
 import com.finora.app.domain.repository.WaveSuggestionRepository.Companion.STATUS_IGNORED
 import com.finora.app.domain.repository.WaveSuggestionRepository.Companion.STATUS_PENDING
 import kotlinx.coroutines.flow.Flow
-import javax.inject.Inject
 
-class WaveSuggestionRepositoryImpl @Inject constructor(
+class WaveSuggestionRepositoryImpl(
     private val dao: WaveSuggestionDao,
     private val transactionDao: TransactionDao,
     private val database: FinoraDatabase

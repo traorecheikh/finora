@@ -9,9 +9,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 import java.time.Instant
 import java.time.ZoneId
-import javax.inject.Inject
 
-class RecurringRuleRepositoryImpl @Inject constructor(
+class RecurringRuleRepositoryImpl(
     private val dao: RecurringRuleDao
 ) : RecurringRuleRepository {
     override fun getAllRecurringRules(): Flow<List<RecurringRule>> = dao.getAllRules().onEach { rules ->

@@ -11,7 +11,6 @@ import com.finora.app.data.local.FinoraDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import javax.inject.Inject
 
 /** Restore failure with a short French message for the UI. */
 class RestoreException(val userMessage: String, cause: Throwable? = null) : Exception(userMessage, cause)
@@ -26,7 +25,7 @@ data class RestoreSummary(val restoredRows: Int, val safetySnapshot: File)
  *     any error rolls everything back, so the user never ends up with a half-empty database.
  * Files are streamed row by row, so a 1M-row backup never sits in memory.
  */
-class RestoreSnapshotUseCase @Inject constructor(
+class RestoreSnapshotUseCase(
     private val database: FinoraDatabase,
     private val createSnapshotUseCase: CreateSnapshotUseCase
 ) {

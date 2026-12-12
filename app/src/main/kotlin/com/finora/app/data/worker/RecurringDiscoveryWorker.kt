@@ -2,20 +2,16 @@ package com.finora.app.data.worker
 
 import android.content.Context
 import android.util.Log
-import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.finora.app.data.local.dao.TransactionDao
 import com.finora.app.data.local.datastore.PreferenceManager
 import com.finora.app.domain.model.TransactionType
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
 
-@HiltWorker
-class RecurringDiscoveryWorker @AssistedInject constructor(
-    @Assisted context: Context,
-    @Assisted workerParams: WorkerParameters,
+class RecurringDiscoveryWorker(
+    context: Context,
+    workerParams: WorkerParameters,
     private val transactionDao: TransactionDao,
     private val preferenceManager: PreferenceManager
 ) : CoroutineWorker(context, workerParams) {

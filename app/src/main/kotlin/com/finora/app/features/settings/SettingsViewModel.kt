@@ -1,5 +1,6 @@
 package com.finora.app.features.settings
 
+import com.finora.app.core.time.toFinora
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -34,7 +35,6 @@ import com.finora.app.domain.usecase.category.SuggestCategoryForMerchantUseCase
 import com.finora.app.domain.usecase.transaction.SanitizeMerchantUseCase
 import com.finora.app.features.wave.WaveParser
 import com.github.doyaaaaaken.kotlincsv.dsl.csvWriter
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -49,10 +49,8 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import javax.inject.Inject
 
-@HiltViewModel
-class SettingsViewModel @Inject constructor(
+class SettingsViewModel(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val budgetRepository: com.finora.app.domain.repository.BudgetRepository,
@@ -483,7 +481,7 @@ class SettingsViewModel @Inject constructor(
             fun onDay(month: java.time.YearMonth) = month.atDay(day.coerceAtMost(month.lengthOfMonth()))
             val fromToday = onDay(java.time.YearMonth.from(today)).let { if (it.isBefore(today)) onDay(java.time.YearMonth.from(today).plusMonths(1)) else it }
             return rules
-                .filter { it.isActive && it.type == TransactionType.INCOME && it.cadence == Cadence.MONTHLY && it.effectiveAnchorDay(zoneId) == oldDay }
+                .filter { it.isActive && it.type == TransactionType.INCOME && it.cadence == Cadence.MONTHLY && it.effectiveAnchorDay(zoneId.toFinora()) == oldDay }
                 .map { rule ->
                     val pending = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
                     val sameMonth = onDay(java.time.YearMonth.from(pending))

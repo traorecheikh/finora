@@ -1,5 +1,7 @@
 package com.finora.app.stress.db
 
+import com.finora.app.core.compat.format
+
 import android.app.Application
 import android.database.sqlite.SQLiteException
 import com.finora.app.domain.model.Budget
@@ -19,11 +21,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.math.BigInteger
-import java.time.DayOfWeek
-import java.time.Instant
-import java.time.LocalDate
-import java.time.YearMonth
-import java.time.temporal.TemporalAdjusters
+import com.finora.app.core.time.DayOfWeek
+import com.finora.app.core.time.Instant
+import com.finora.app.core.time.LocalDate
+import com.finora.app.core.time.YearMonth
+import com.finora.app.core.time.TemporalAdjusters
 
 /**
  * Every SUM/COUNT/GROUP BY the app relies on (SQL aggregates, plus the Kotlin aggregation done on

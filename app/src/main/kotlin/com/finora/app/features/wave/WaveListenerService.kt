@@ -15,19 +15,16 @@ import com.finora.app.domain.model.TransactionType
 import com.finora.app.domain.model.WaveSuggestion
 import com.finora.app.domain.repository.WaveSuggestionRepository
 import com.finora.app.core.util.formatFcfa
-import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import javax.inject.Inject
-import dagger.Lazy
 
-@AndroidEntryPoint
 class WaveListenerService : NotificationListenerService() {
 
-    @Inject lateinit var waveSuggestionRepository: Lazy<WaveSuggestionRepository>
+    private val waveSuggestionRepository: WaveSuggestionRepository by inject()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -83,7 +80,7 @@ class WaveListenerService : NotificationListenerService() {
         Log.d(TAG, "Wave parser hit kind=${parsedDraft.kind}")
 
         CoroutineScope(Dispatchers.IO).launch {
-            val repository = waveSuggestionRepository.get()
+            val repository = waveSuggestionRepository
             // Check-then-insert under one lock so two copies of the same notification
             // (posted/updated within milliseconds) cannot both pass the duplicate check.
             val suggestionId = dedupMutex.withLock {
