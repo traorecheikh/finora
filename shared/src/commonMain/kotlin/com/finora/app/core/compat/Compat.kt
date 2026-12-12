@@ -2,6 +2,8 @@
 
 package com.finora.app.core.compat
 
+import com.finora.app.core.compat.Synchronized
+
 // Multiplatform stand-ins for the few java.util / java.text helpers Finora's shared code uses.
 
 import kotlin.math.abs
@@ -102,3 +104,62 @@ expect class AtomicBoolean(initialValue: Boolean) {
     fun compareAndSet(expectedValue: Boolean, newValue: Boolean): Boolean
     fun getAndSet(newValue: Boolean): Boolean
 }
+
+/**
+ * Rounds a plain decimal string ("-1234.56") half-up (away from zero) to a Long, like
+ * BigDecimal(s).setScale(0, HALF_UP).longValueExact(). Throws on malformed input or overflow.
+ */
+fun decimalStringToLongHalfUp(text: String): Long {
+    val negative = text.startsWith("-")
+    val body = text.removePrefix("-").removePrefix("+")
+    val dot = body.indexOf('.')
+    val intDigits = if (dot < 0) body else body.substring(0, dot)
+    val fracDigits = if (dot < 0) "" else body.substring(dot + 1)
+    require(intDigits.isNotEmpty() || fracDigits.isNotEmpty()) { "Not a number: $text" }
+    require(intDigits.all { it in '0'..'9' } && fracDigits.all { it in '0'..'9' }) { "Not a number: $text" }
+    val digits = intDigits.trimStart('0').ifEmpty { "0" }
+    var value = (if (negative) "-$digits" else digits).toLongOrNull()
+        ?: throw ArithmeticException("Overflow: $text")
+    if (fracDigits.isNotEmpty() && fracDigits[0] >= '5') {
+        if (value == Long.MAX_VALUE || value == Long.MIN_VALUE) throw ArithmeticException("Overflow: $text")
+        value += if (negative) -1 else 1
+    }
+    return value
+}
+
+/** java.util.concurrent.ConcurrentHashMap stand-in (a plain map on single-threaded Wasm). */
+expect class ConcurrentHashMap<K, V>() : MutableMap<K, V>
+
+/** The java.lang.Math functions Finora uses. */
+object Math {
+    fun floorMod(a: Int, b: Int): Int = ((a % b) + b) % b
+    fun floorMod(a: Long, b: Long): Long = ((a % b) + b) % b
+    fun round(a: Double): Long = kotlin.math.floor(a + 0.5).toLong()
+    fun round(a: Float): Int = kotlin.math.floor(a + 0.5f).toInt()
+    fun multiplyExact(a: Long, b: Long): Long {
+        val r = a * b
+        if (a != 0L && (r / a != b || (a == -1L && b == Long.MIN_VALUE))) throw ArithmeticException("long overflow")
+        return r
+    }
+    fun multiplyExact(a: Int, b: Int): Int {
+        val r = a.toLong() * b
+        if (r != r.toInt().toLong()) throw ArithmeticException("integer overflow")
+        return r.toInt()
+    }
+    fun addExact(a: Long, b: Long): Long {
+        val r = a + b
+        if (((a xor r) and (b xor r)) < 0) throw ArithmeticException("long overflow")
+        return r
+    }
+}
+
+/** Locale-taking case helpers (French and root locales behave like the default here). */
+fun String.lowercase(locale: Locale): String = lowercase()
+fun String.uppercase(locale: Locale): String = uppercase()
+fun Char.titlecase(locale: Locale): String = titlecase()
+
+/** @Synchronized on Android; ignored on single-threaded Wasm. */
+@OptIn(ExperimentalMultiplatform::class)
+@OptionalExpectation
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.PROPERTY_SETTER)
+expect annotation class Synchronized()

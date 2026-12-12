@@ -6,8 +6,8 @@ import com.finora.app.domain.model.TransactionType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
-import java.time.ZoneId
+import com.finora.app.core.time.LocalDate
+import com.finora.app.core.time.ZoneId
 
 class DebtRuleSyncTest {
     private val zone = ZoneId.systemDefault()

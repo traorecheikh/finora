@@ -1,5 +1,6 @@
 package com.finora.app.features.settings
 
+import com.finora.app.core.time.toFinora
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -480,7 +481,7 @@ class SettingsViewModel(
             fun onDay(month: java.time.YearMonth) = month.atDay(day.coerceAtMost(month.lengthOfMonth()))
             val fromToday = onDay(java.time.YearMonth.from(today)).let { if (it.isBefore(today)) onDay(java.time.YearMonth.from(today).plusMonths(1)) else it }
             return rules
-                .filter { it.isActive && it.type == TransactionType.INCOME && it.cadence == Cadence.MONTHLY && it.effectiveAnchorDay(zoneId) == oldDay }
+                .filter { it.isActive && it.type == TransactionType.INCOME && it.cadence == Cadence.MONTHLY && it.effectiveAnchorDay(zoneId.toFinora()) == oldDay }
                 .map { rule ->
                     val pending = Instant.ofEpochMilli(rule.nextDate).atZone(zoneId).toLocalDate()
                     val sameMonth = onDay(java.time.YearMonth.from(pending))

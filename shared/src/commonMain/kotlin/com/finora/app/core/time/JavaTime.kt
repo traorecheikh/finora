@@ -115,6 +115,8 @@ class Instant private constructor(private val epochMs: Long) : Comparable<Instan
     fun plusMillis(ms: Long) = Instant(epochMs + ms)
     fun minusMillis(ms: Long) = Instant(epochMs - ms)
     fun plusSeconds(s: Long) = Instant(epochMs + s * 1000)
+    fun minusSeconds(s: Long) = Instant(epochMs - s * 1000)
+    val nano: Int get() = (Math2.floorMod(epochMs, 1000L) * 1_000_000).toInt()
     fun plus(d: Duration) = Instant(epochMs + d.toMillis())
     fun minus(d: Duration) = Instant(epochMs - d.toMillis())
     fun plus(amount: Long, unit: ChronoUnit) = Instant(epochMs + amount * unit.millis())
@@ -180,6 +182,8 @@ class LocalDate internal constructor(internal val d: KLocalDate) : Comparable<Lo
     fun atTime(time: LocalTime): LocalDateTime =
         LocalDateTime(KLocalDateTime(d.year, d.monthNumber, d.dayOfMonth, time.hour, time.minute, time.second))
     fun atTime(hour: Int, minute: Int): LocalDateTime = atTime(LocalTime.of(hour, minute))
+    fun atTime(hour: Int, minute: Int, second: Int): LocalDateTime = atTime(LocalTime.of(hour, minute, second))
+    fun with(adjuster: TemporalAdjuster): LocalDate = adjuster.adjustInto(this)
 
     fun isBefore(o: LocalDate) = d < o.d
     fun isAfter(o: LocalDate) = d > o.d
@@ -217,6 +221,7 @@ internal fun isLeap(year: Int) = (year % 4 == 0 && year % 100 != 0) || year % 40
 // ------------------------------------------------------------------- localtime & datetime
 
 class LocalTime private constructor(val hour: Int, val minute: Int, val second: Int) : Comparable<LocalTime> {
+    val nano: Int get() = 0
     fun format(f: DateTimeFormatter) = f.format(this)
     fun isBefore(o: LocalTime) = this < o
     fun isAfter(o: LocalTime) = this > o
@@ -247,6 +252,7 @@ class LocalDateTime internal constructor(internal val dt: KLocalDateTime) : Comp
     val hour get() = dt.hour
     val minute get() = dt.minute
     val second get() = dt.second
+    val nano get() = dt.nanosecond
 
     fun toLocalDate() = LocalDate(dt.date)
     fun toLocalTime() = LocalTime.of(dt.hour, dt.minute, dt.second)
@@ -284,6 +290,7 @@ class ZonedDateTime internal constructor(private val local: LocalDateTime, val z
     val hour get() = local.hour
     val minute get() = local.minute
     val second get() = local.second
+    val nano get() = local.nano
 
     fun toInstant(): Instant = Instant.ofEpochMilli(local.dt.toInstant(zone.tz).toEpochMilliseconds())
     fun toLocalDate() = local.toLocalDate()
@@ -347,6 +354,21 @@ class YearMonth private constructor(val year: Int, val monthValue: Int) : Compar
             return of(y, m)
         }
     }
+}
+
+// ------------------------------------------------------------------------------ adjusters
+
+fun interface TemporalAdjuster {
+    fun adjustInto(date: LocalDate): LocalDate
+}
+
+object TemporalAdjusters {
+    fun previousOrSame(dow: DayOfWeek) = TemporalAdjuster { d -> d.minusDays(((d.dayOfWeek.value - dow.value + 7) % 7).toLong()) }
+    fun previous(dow: DayOfWeek) = TemporalAdjuster { d -> d.minusDays(((d.dayOfWeek.value - dow.value + 6) % 7 + 1).toLong()) }
+    fun nextOrSame(dow: DayOfWeek) = TemporalAdjuster { d -> d.plusDays(((dow.value - d.dayOfWeek.value + 7) % 7).toLong()) }
+    fun next(dow: DayOfWeek) = TemporalAdjuster { d -> d.plusDays(((dow.value - d.dayOfWeek.value + 6) % 7 + 1).toLong()) }
+    fun firstDayOfMonth() = TemporalAdjuster { d -> d.withDayOfMonth(1) }
+    fun lastDayOfMonth() = TemporalAdjuster { d -> d.withDayOfMonth(d.lengthOfMonth()) }
 }
 
 // --------------------------------------------------------------------- units & durations

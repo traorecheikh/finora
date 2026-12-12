@@ -40,7 +40,7 @@ class BackupStressTest {
 
     private class Kit(val h: DbHarness) {
         val store = SnapshotStore(h.context)
-        val create = CreateSnapshotUseCase(h.db, store, PreferenceManager(h.context))
+        val create = CreateSnapshotUseCase(h.db, store, PreferenceManager(com.finora.app.data.local.datastore.DataStorePreferenceStore(h.context)))
         val restore = RestoreSnapshotUseCase(h.db, create)
     }
 

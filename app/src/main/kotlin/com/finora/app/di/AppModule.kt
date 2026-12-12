@@ -74,6 +74,15 @@ import com.finora.app.features.transactions.TransactionsViewModel
 import com.finora.app.features.wave.WaveBookingService
 import com.finora.app.features.wave.WaveInboxViewModel
 import com.finora.app.ui.RootViewModel
+import com.finora.app.core.platform.AssistantAi
+import com.finora.app.core.platform.AutoBackup
+import com.finora.app.core.platform.DbTransactionRunner
+import com.finora.app.core.platform.WaveNotifications
+import com.finora.app.data.local.datastore.DataStorePreferenceStore
+import com.finora.app.data.local.datastore.PreferenceStore
+import com.finora.app.platform.AndroidWaveNotifications
+import com.finora.app.platform.RoomTransactionRunner
+import com.finora.app.platform.SnapshotAutoBackup
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.dsl.workerOf
 import org.koin.core.module.dsl.bind
@@ -109,9 +118,13 @@ val appModule = module {
     singleOf(::SimulationRepository)
 
     // Platform services
+    single<PreferenceStore> { DataStorePreferenceStore(androidContext()) }
     singleOf(::PreferenceManager)
+    singleOf(::RoomTransactionRunner) { bind<DbTransactionRunner>() }
+    singleOf(::SnapshotAutoBackup) { bind<AutoBackup>() }
+    singleOf(::AndroidWaveNotifications) { bind<WaveNotifications>() }
     singleOf(::KeyVault)
-    singleOf(::GeminiService)
+    singleOf(::GeminiService) { bind<AssistantAi>() }
     singleOf(::CoreIdentityEngine)
     singleOf(::AppUpdater)
     singleOf(::AndroidDeviceSecurity) { bind<DeviceSecurity>() }

@@ -4,8 +4,8 @@ name: Web (PWA)
 # One-time setup: repo Settings → Pages → Source: "GitHub Actions".
 on:
   push:
-    branches: [main]
-    paths: ["web/**", "gradle/**", "*.gradle.kts", ".github/workflows/web.yml"]
+    branches: [main, feat/kmp-pwa]
+    paths: ["web/**", "shared/**", "gradle/**", "*.gradle.kts", ".github/workflows/web.yml"]
   workflow_dispatch:
 
 permissions:

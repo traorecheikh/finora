@@ -34,9 +34,26 @@ kotlin {
             api(compose.materialIconsExtended)
             api(compose.ui)
             api(compose.components.resources)
+            api(compose.components.uiToolingPreview)
             api(libs.jb.lifecycle.viewmodel.compose)
             api(libs.jb.lifecycle.runtime.compose)
             api(libs.jb.navigation.compose)
+        }
+        val androidUnitTest by getting {
+            dependencies {
+                implementation(libs.junit)
+                implementation(libs.robolectric)
+                implementation(libs.androidx.test.core)
+            }
+        }
+        androidMain.dependencies {
+            api(libs.androidx.datastore.preferences)
+            api(libs.androidx.paging.runtime.ktx)
+            api(libs.androidx.paging.compose)
+            api(libs.androidx.activity.compose)
+            api(libs.koin.android)
+            implementation(libs.androidx.biometric)
+            implementation(libs.androidx.core.ktx)
         }
     }
 }
@@ -45,8 +62,24 @@ android {
     namespace = "com.finora.shared"
     compileSdk = 35
     defaultConfig { minSdk = 26 }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+}
+
+compose.resources {
+    publicResClass = true
+    packageOfResClass = "com.finora.app.resources"
+    generateResClass = always
+}
+
+// Scale tests (up to 1M rows) run only with -Pstress, like in :app.
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "4g"
+    if (!project.hasProperty("stress")) exclude("**/stress/scale/**")
 }

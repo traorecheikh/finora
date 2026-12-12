@@ -1,5 +1,7 @@
 package com.finora.app.core.ai
 
+import com.finora.app.core.platform.AssistantAi
+
 import com.finora.app.core.security.KeyVault
 import com.finora.app.data.local.datastore.PreferenceManager
 import kotlinx.coroutines.Dispatchers
@@ -27,29 +29,14 @@ import java.net.URL
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
-/** Error carrying a short French message that can be shown to the user as-is. */
-class AssistantException(val userMessage: String, cause: Throwable? = null) : Exception(userMessage, cause)
-
-object AssistantMessages {
-    const val UNAVAILABLE = "L'assistant IA n'est pas disponible dans cette version de l'application."
-    const val CONSENT_REQUIRED = "Autorisez d'abord l'envoi de vos données à l'assistant IA."
-    const val OFFLINE = "Pas de connexion Internet. Vérifiez votre connexion, puis réessayez."
-    const val TIMEOUT = "L'assistant met trop de temps à répondre. Réessayez dans un moment."
-    const val ACCESS_DENIED = "L'assistant IA est momentanément indisponible."
-    const val RATE_LIMITED = "L'assistant est très sollicité. Réessayez dans quelques instants."
-    const val SERVER = "Le service IA ne répond pas. Réessayez plus tard."
-    const val BLOCKED = "Je ne peux pas répondre à cette demande."
-    const val GENERIC = "Une erreur s'est produite avec l'assistant. Réessayez dans un moment."
-}
-
 class GeminiService(
     private val keyVault: KeyVault,
     private val preferenceManager: PreferenceManager
-) {
+) : AssistantAi {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** False when the APK carries no usable key (missing, or signature mismatch). */
-    fun isAvailable(): Boolean = keyVault.geminiApiKey() != null
+    override fun isAvailable(): Boolean = keyVault.geminiApiKey() != null
 
     suspend fun generateResponse(prompt: String, contextData: String): String {
         val builder = StringBuilder()
@@ -61,7 +48,7 @@ class GeminiService(
      * Streams the assistant answer. Throws [AssistantException] (French message) on any failure,
      * including when the user has not consented to sending financial data.
      */
-    fun generateStreamingResponse(prompt: String, contextData: String): Flow<String> = flow {
+    override fun generateStreamingResponse(prompt: String, contextData: String): Flow<String> = flow {
         val fullPrompt = """
             # SYSTEM IDENTITY: FINORA KERNEL v3.1 (AGENTIC CORE)
             Tu es l'Intelligence Centrale de Finora, propulsée par Gemini.

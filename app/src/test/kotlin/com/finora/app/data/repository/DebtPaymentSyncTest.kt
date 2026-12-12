@@ -1,5 +1,7 @@
 package com.finora.app.data.repository
 
+import com.finora.app.core.compat.currentTimeMillis
+
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -125,7 +127,7 @@ class DebtPaymentSyncTest {
     @Test fun switchingWhoOwesFlipsPaymentsAndPlan() = runBlocking {
         val ruleId = db.recurringRuleDao().insertRuleAndGetId(
             RecurringRule(label = "Remboursement · Awa", type = TransactionType.EXPENSE, amountPositive = 10_000,
-                cadence = Cadence.MONTHLY, nextDate = System.currentTimeMillis() + 86_400_000L * 40)
+                cadence = Cadence.MONTHLY, nextDate = currentTimeMillis() + 86_400_000L * 40)
         )
         val id = newDebt(ruleId = ruleId)
         val pay = debts.recordPayment(id, 30_000, categoryId, 1_000L)!!
@@ -149,6 +151,6 @@ class DebtPaymentSyncTest {
         tx.deleteTransaction(row(pay.transactionId!!))
         val rule = db.recurringRuleDao().getRuleById(ruleId)!!
         assertTrue(rule.isActive)
-        assertTrue("next date is after today", rule.nextDate > System.currentTimeMillis())
+        assertTrue("next date is after today", rule.nextDate > currentTimeMillis())
     }
 }

@@ -25,8 +25,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.math.BigInteger
-import java.time.LocalDate
-import java.time.YearMonth
+import com.finora.app.core.time.LocalDate
+import com.finora.app.core.time.YearMonth
 import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
@@ -193,7 +193,7 @@ class DebtGoalRecurringStressTest {
             val errors = mutableListOf<String>()
             expected.forEach { (id, exp) ->
                 val got = booked[id].orEmpty().sortedBy { it.occurredAt }
-                val gotDates = got.map { java.time.Instant.ofEpochMilli(it.occurredAt).atZone(DAKAR).toLocalDate() }
+                val gotDates = got.map { com.finora.app.core.time.Instant.ofEpochMilli(it.occurredAt).atZone(DAKAR).toLocalDate() }
                 if (gotDates != exp.dates) errors += "rule $id dates: expected ${exp.dates.size} (${exp.dates.firstOrNull()}..${exp.dates.lastOrNull()}) got ${gotDates.size} (${gotDates.firstOrNull()}..${gotDates.lastOrNull()})"
                 if (got.map { it.amountPositive } != exp.amounts) errors += "rule $id amounts differ"
                 if (gotDates.toSet().size != gotDates.size) errors += "rule $id has duplicate days"

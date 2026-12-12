@@ -31,6 +31,10 @@ class FinoraApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        com.finora.app.core.platform.BuildInfo.isDebug = BuildConfig.DEBUG
+        com.finora.app.core.platform.BuildInfo.versionName = BuildConfig.VERSION_NAME
+        com.finora.app.core.platform.AndroidWaveListener.isEnabled = { com.finora.app.features.wave.isWaveListenerEnabled(it) }
+        com.finora.app.core.platform.AndroidWaveListener.openSettings = { com.finora.app.features.wave.openNotificationListenerSettings(it) }
         startKoin {
             androidContext(this@FinoraApp)
             modules(appModule)

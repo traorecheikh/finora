@@ -12,3 +12,5 @@ actual class AtomicBoolean actual constructor(initialValue: Boolean) {
         if (value == expectedValue) { value = newValue; true } else false
     actual fun getAndSet(newValue: Boolean): Boolean { val old = value; value = newValue; return old }
 }
+
+actual class ConcurrentHashMap<K, V> actual constructor() : MutableMap<K, V> by HashMap()

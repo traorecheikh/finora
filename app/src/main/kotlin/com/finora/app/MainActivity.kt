@@ -77,7 +77,11 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    RootScreen()
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.finora.app.core.platform.LocalPlatformUi provides com.finora.app.platform.AndroidPlatformUi
+                    ) {
+                        RootScreen()
+                    }
                 }
             }
         }
