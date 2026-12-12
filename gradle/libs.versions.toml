@@ -1,4 +1,5 @@
 [versions]
+composeMultiplatform    = "1.7.3"
 agp                     = "8.8.0"
 kotlin                  = "2.1.0"
 ksp                     = "2.1.0-1.0.29"
@@ -89,6 +90,8 @@ androidx-room-testing               = { group = "androidx.room",           name 
 androidx-biometric                  = { group = "androidx.biometric",       name = "biometric",                      version.ref = "biometric" }
 
 [plugins]
+kotlin-multiplatform    = { id = "org.jetbrains.kotlin.multiplatform",          version.ref = "kotlin" }
+compose-multiplatform   = { id = "org.jetbrains.compose",                       version.ref = "composeMultiplatform" }
 android-application     = { id = "com.android.application",                     version.ref = "agp" }
 kotlin-android          = { id = "org.jetbrains.kotlin.android",                version.ref = "kotlin" }
 kotlin-compose          = { id = "org.jetbrains.kotlin.plugin.compose",         version.ref = "kotlin" }
