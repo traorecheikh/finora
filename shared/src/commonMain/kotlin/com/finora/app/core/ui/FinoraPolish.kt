@@ -135,7 +135,7 @@ fun String.frTypo(): String {
 
 // Compiled once: compiling a Regex costs far more than running it.
 private val TYPO_HIGH_PUNCT = Regex("""\s*([?!;])""")
-private val TYPO_COLON = Regex("""(?<=[\p{L}\p{N}»)]) ?:(?=\s|$)""")
+private val TYPO_COLON = Regex("""(?<=[\p{L}\p{Nd}\p{Nl}\p{No}»)]) ?:(?=\s|$)""")
 private val TYPO_GUILLEMET_OPEN = Regex("""«\s*""")
 private val TYPO_GUILLEMET_CLOSE = Regex("""\s*»""")
 private val TYPO_PERCENT = Regex("""(\d)[ \u00A0]?%""")

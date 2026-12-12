@@ -70,7 +70,7 @@ class SanitizeMerchantUseCase() {
         val LETTER_PLUS = Regex("""(?<=\p{L})\+""")
         val MARKS = Regex("""\p{M}+""")
         val SYMBOLS = Regex("""[*#_]+""")
-        val NON_WORD = Regex("""[^\p{L}\p{N}\s-]""")
+        val NON_WORD = Regex("""[^\p{L}\p{Nd}\p{Nl}\p{No}\s-]""")
         val LONG_NUMBER = Regex("""\b\d{4,}\b""")
         val SPACES = Regex("""\s+""")
     }
