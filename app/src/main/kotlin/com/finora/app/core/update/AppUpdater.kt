@@ -7,7 +7,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.finora.app.BuildConfig
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -22,8 +21,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /** A GitHub release newer than the installed app. */
 data class AppRelease(
@@ -41,9 +38,8 @@ data class AppRelease(
  * digest and handed to the system installer. Android itself refuses an APK signed with another
  * key, so only builds signed with the Finora release key can replace the app.
  */
-@Singleton
-class AppUpdater @Inject constructor(
-    @ApplicationContext private val context: Context,
+class AppUpdater(
+    private val context: Context,
 ) {
     /** Newest release if it is newer than this build, null otherwise. Network errors -> failure. */
     suspend fun check(): Result<AppRelease?> = withContext(Dispatchers.IO) {

@@ -1,11 +1,11 @@
 package com.finora.app
 
+import org.koin.androidx.viewmodel.ext.android.viewModel
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,13 +23,11 @@ import com.finora.app.ui.RootScreen
 import com.finora.app.ui.RootViewModel
 import com.finora.app.ui.navigation.Screen
 import com.finora.app.ui.theme.FinoraTheme
-import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
-@AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
-    private val rootViewModel: RootViewModel by viewModels()
+    private val rootViewModel: RootViewModel by viewModel()
 
     /**
      * Finora is French only: run the Activity in French whatever the phone's language, so the
@@ -79,7 +77,11 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    RootScreen()
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.finora.app.core.platform.LocalPlatformUi provides com.finora.app.platform.AndroidPlatformUi
+                    ) {
+                        RootScreen()
+                    }
                 }
             }
         }

@@ -4,9 +4,8 @@ import com.finora.app.data.local.dao.GoalDao
 import com.finora.app.domain.model.Goal
 import com.finora.app.domain.repository.GoalRepository
 import kotlinx.coroutines.flow.Flow
-import javax.inject.Inject
 
-class GoalRepositoryImpl @Inject constructor(
+class GoalRepositoryImpl(
     private val dao: GoalDao
 ) : GoalRepository {
     override fun getAllGoals(): Flow<List<Goal>> = dao.getAllGoals()

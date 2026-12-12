@@ -1,5 +1,6 @@
 package com.finora.app.features.settings
 
+import org.koin.compose.viewmodel.koinViewModel
 import com.finora.app.core.ui.FinoraTextButton
 import com.finora.app.ui.theme.negative
 import androidx.compose.material.icons.rounded.Tune
@@ -76,7 +77,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.finora.app.core.ui.ActionRow
 import com.finora.app.core.ui.FinoraButton
 import com.finora.app.core.ui.FinoraButtonVariant
@@ -134,8 +134,8 @@ private const val EXPORT_FAILED = "Export impossible"
 
 @Composable
 fun SettingsScreen(
-    viewModel: SettingsViewModel = hiltViewModel(),
-    updateViewModel: UpdateViewModel = hiltViewModel(),
+    viewModel: SettingsViewModel = koinViewModel(),
+    updateViewModel: UpdateViewModel = koinViewModel(),
     onNavigateBack: (() -> Unit)? = null,
     onNavigateToBudgets: () -> Unit = {},
     onNavigateToRecurringRules: () -> Unit = {},

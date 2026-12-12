@@ -10,6 +10,8 @@
 .DS_Store
 /build
 /app/build
+/shared/build
+/web/build
 /captures
 .externalNativeBuild
 .cxx
